@@ -256,7 +256,8 @@ impl App {
     pub(crate) fn show_workspace(&mut self, ui: &mut egui::Ui) -> (Option<Params>, Option<Params>) {
         let mut edit = None;
         let mut collection = None;
-        egui::CentralPanel::default().show(ui, |ui| {
+        let frame = egui::Frame::central_panel(ui.style()).inner_margin(0);
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let blocked = self.workspace_blocked();
             let asset_drag = egui::DragAndDrop::payload::<DraggedAsset>(ui.ctx()).is_some();
             if blocked {

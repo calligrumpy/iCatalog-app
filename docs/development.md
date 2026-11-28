@@ -421,6 +421,9 @@ D105 dependencies use exact Git revisions rather than the unreleased upstream v0
 
 ### Dockable desktop workspace (D112)
 
+The workspace fills the area between the menu and status bars without an outer
+margin. Panel content retains its inset spacing and docking resize handles.
+
 Drag the Folders, Collections or Details tabs to rearrange them, combine them into
 tab groups or float them inside the window. View → Panels shows/restores hidden
 panels; View → Reset Layout returns to the built-in arrangement. The browser

@@ -373,6 +373,35 @@ pub fn decode_rgba_with_orientation(
     })
 }
 
+/// Decode a stored grid thumbnail with limits applied before pixel allocation.
+/// This is narrower than the general source-media decoder used by import.
+pub fn decode_thumbnail_rgba_with_orientation(
+    bytes: &[u8],
+    orientation: Option<i64>,
+) -> Result<DecodedImage> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(1024);
+    limits.max_image_height = Some(1024);
+    limits.max_alloc = Some(16 * 1024 * 1024);
+    reader.limits(limits);
+    let mut img = reader.decode()?;
+    if img.width() == 0 || img.height() == 0 || img.width() > 1024 || img.height() > 1024 {
+        return Err(MediaError::Decode(
+            "invalid stored thumbnail dimensions".into(),
+        ));
+    }
+    if let Some(orientation) = exif_orientation(orientation) {
+        img.apply_orientation(orientation);
+    }
+    let rgba = img.to_rgba8();
+    Ok(DecodedImage {
+        width: rgba.width(),
+        height: rgba.height(),
+        rgba: rgba.into_raw(),
+    })
+}
+
 fn decode_image(bytes: &[u8]) -> Result<DynamicImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = Limits::default();
@@ -655,5 +684,14 @@ mod tests {
         assert_eq!(offset_to_minutes("bogus"), None);
         assert_eq!(exif_datetime_to_iso("bad"), None);
         assert_eq!(exif_datetime_to_iso("é:::::::::::::::::"), None);
+    }
+
+    #[test]
+    fn stored_thumbnail_rejects_compressed_oversized_geometry_before_decode() {
+        let small = png(16, 8);
+        let decoded = decode_thumbnail_rgba_with_orientation(&small, Some(6)).unwrap();
+        assert_eq!((decoded.width, decoded.height), (8, 16));
+        let wide = png(1025, 1);
+        assert!(decode_thumbnail_rgba_with_orientation(&wide, None).is_err());
     }
 }

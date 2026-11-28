@@ -30,6 +30,7 @@ mod selection;
 mod smart_collection;
 mod spacing;
 mod sync_ui;
+mod thumbnail_loader;
 mod typography;
 #[cfg(test)]
 mod ui_tests;
@@ -255,6 +256,11 @@ struct App {
     dates: dates::DateFormatter,
     path: PathBuf,
     assets: Vec<Asset>,
+    asset_total: i64,
+    asset_page: i64,
+    loaded_asset_page: i64,
+    reset_asset_scroll: bool,
+    asset_filter: Option<AssetQuery>,
     folders: Vec<Folder>,
     sources: Vec<Source>,
     collections: Vec<Collection>,
@@ -276,6 +282,7 @@ struct App {
     pending_asset_selection: Option<selection::SelectedUids>,
     marquee: Option<selection::Marquee>,
     textures: HashMap<i64, egui::TextureHandle>,
+    thumbnail_loader: thumbnail_loader::Loader,
     preview: preview::Viewer,
     annotation: Option<Annotation>,
     keywords: Vec<String>,
@@ -296,6 +303,8 @@ struct App {
     sync_dialog: Option<sync_ui::SyncDialog>,
     sync_job: Option<sync_ui::SyncJob>,
     sync_progress: Option<icatalog_engine::SyncProgress>,
+    scan_progress: Option<icatalog_engine::ScanProgress>,
+    scan_cancel_requested: bool,
     opening_check: bool,
     opening_recovery: bool,
     recovering_snapshot: bool,
@@ -513,6 +522,11 @@ impl App {
             dates: dates::DateFormatter::system(),
             path,
             assets: Vec::new(),
+            asset_total: 0,
+            asset_page: 0,
+            loaded_asset_page: 0,
+            reset_asset_scroll: false,
+            asset_filter: None,
             folders: Vec::new(),
             sources: Vec::new(),
             collections: Vec::new(),
@@ -534,6 +548,7 @@ impl App {
             pending_asset_selection: None,
             marquee: None,
             textures: HashMap::new(),
+            thumbnail_loader: thumbnail_loader::Loader::new(),
             preview: preview::Viewer::default(),
             annotation: None,
             keywords: Vec::new(),
@@ -551,6 +566,8 @@ impl App {
             sync_dialog: None,
             sync_job: None,
             sync_progress: None,
+            scan_progress: None,
+            scan_cancel_requested: false,
             opening_check: false,
             opening_recovery: false,
             recovering_snapshot: false,
@@ -678,12 +695,34 @@ impl App {
             },
             ..Default::default()
         };
-        let assets = self.ctx.catalog().query_assets(&q)?;
+        const PAGE_SIZE: i64 = 512;
+        let scope_changed = self.asset_filter.as_ref() != Some(&q);
+        let page = if !scope_changed { self.asset_page } else { 0 };
+        let mut result =
+            self.ctx
+                .catalog()
+                .query_assets_page(&q, page.saturating_mul(PAGE_SIZE), PAGE_SIZE)?;
+        let last_page = result.total.saturating_sub(1) / PAGE_SIZE;
+        let page = page.min(last_page);
+        if page != self.asset_page && result.assets.is_empty() {
+            result = self.ctx.catalog().query_assets_page(
+                &q,
+                page.saturating_mul(PAGE_SIZE),
+                PAGE_SIZE,
+            )?;
+        }
         self.folders = folders;
         self.sources = sources;
         self.collections = collections;
         self.collection_counts = collection_counts;
-        self.assets = assets;
+        self.assets = result.assets;
+        self.asset_total = result.total;
+        if scope_changed || page != self.loaded_asset_page {
+            self.reset_asset_scroll = true;
+        }
+        self.asset_page = page;
+        self.loaded_asset_page = page;
+        self.asset_filter = Some(q);
         self.replica = replica;
         self.set_menu_enabled(
             self.worker.is_none() && self.create_collection.is_none() && self.sync_dialog.is_none(),
@@ -739,6 +778,8 @@ impl App {
         match worker::Worker::start(self.path.clone(), id.to_string(), params.clone()) {
             Ok(worker) => {
                 self.worker = Some(worker);
+                self.scan_progress = None;
+                self.scan_cancel_requested = false;
                 self.selection_membership_for = None;
                 self.selection_membership_loaded = false;
                 self.set_menu_enabled(false);
@@ -994,6 +1035,9 @@ impl App {
                 self.backup_return_path = Some(self.path.clone());
                 self.path = backup;
                 self.ctx = ctx;
+                self.textures.clear();
+                self.attempted_thumbnails.clear();
+                self.thumbnail_loader.invalidate();
                 self.sync_read_only = true;
                 self.sync_latch_error = None;
                 self.sync_check_error = None;
@@ -1019,6 +1063,9 @@ impl App {
             Ok(ctx) => {
                 self.path = path;
                 self.ctx = ctx;
+                self.textures.clear();
+                self.attempted_thumbnails.clear();
+                self.thumbnail_loader.invalidate();
                 self.sync_read_only = false;
                 self.sync_latch_error = None;
                 self.sync_check_error = None;
@@ -1140,6 +1187,13 @@ impl App {
         if let Some(progress) = self
             .worker
             .as_ref()
+            .and_then(worker::Worker::take_latest_scan_progress)
+        {
+            self.scan_progress = Some(progress);
+        }
+        if let Some(progress) = self
+            .worker
+            .as_ref()
             .and_then(worker::Worker::take_latest_progress)
         {
             self.sync_progress = Some(progress);
@@ -1148,6 +1202,8 @@ impl App {
             return;
         };
         self.worker = None;
+        self.scan_progress = None;
+        self.scan_cancel_requested = false;
         if self.opening_recovery {
             self.opening_recovery = false;
             self.finish_local_recovery(result);
@@ -1238,6 +1294,7 @@ impl App {
         self.dirty = true;
         self.textures.clear();
         self.attempted_thumbnails.clear();
+        self.thumbnail_loader.invalidate();
         self.detail_for = None;
     }
 
@@ -1942,47 +1999,50 @@ impl App {
         let mut origin = None;
         let mut cell = egui::vec2(1.0, height);
         let mut rects = Vec::new();
-        let output = egui::ScrollArea::both()
+        let mut scroll = egui::ScrollArea::both()
             .id_salt("asset_list")
-            .auto_shrink([false, false])
-            .show_rows(ui, height, self.assets.len(), |ui, rows| {
-                ui.set_min_width(list_row::MIN_WIDTH);
-                for index in rows {
-                    if let Some(asset) = self.assets.get(index).cloned() {
-                        let (id, name) = (asset.id, asset.name.clone());
-                        self.ensure_texture(ui.ctx(), id);
-                        if self.worker.is_none() && !self.list_metadata.contains_key(&id) {
-                            let metadata = list_row::Metadata::load(self.ctx.catalog(), id);
-                            let metadata = match metadata {
-                                Ok(metadata) => Some(metadata),
-                                Err(error) => {
-                                    self.status = format!("Cannot load list metadata: {error}");
-                                    None
-                                }
-                            };
-                            self.list_metadata.insert(id, metadata);
-                        }
-                        let response = list_row::draw(
-                            ui,
-                            &asset,
-                            self.textures.get(&id),
-                            self.list_metadata.get(&id).and_then(Option::as_ref),
-                            &self.dates,
-                            self.selection.ids.contains(&id),
-                            index,
-                        );
-                        rects.push(response.rect);
-                        cell = response.rect.size();
-                        origin.get_or_insert(
-                            response.rect.min
-                                - egui::vec2(0.0, index as f32 * (height + spacing.y)),
-                        );
-                        if let Some(params) = self.asset_interactions(&response, id, &name) {
-                            command = Some(params);
-                        }
+            .auto_shrink([false, false]);
+        if self.reset_asset_scroll {
+            scroll = scroll.vertical_scroll_offset(0.0);
+        }
+        let output = scroll.show_rows(ui, height, self.assets.len(), |ui, rows| {
+            ui.set_min_width(list_row::MIN_WIDTH);
+            for index in rows {
+                if let Some(asset) = self.assets.get(index).cloned() {
+                    let (id, name) = (asset.id, asset.name.clone());
+                    self.ensure_texture(ui.ctx(), id);
+                    if self.worker.is_none() && !self.list_metadata.contains_key(&id) {
+                        let metadata = list_row::Metadata::load(self.ctx.catalog(), id);
+                        let metadata = match metadata {
+                            Ok(metadata) => Some(metadata),
+                            Err(error) => {
+                                self.status = format!("Cannot load list metadata: {error}");
+                                None
+                            }
+                        };
+                        self.list_metadata.insert(id, metadata);
+                    }
+                    let response = list_row::draw(
+                        ui,
+                        &asset,
+                        self.textures.get(&id),
+                        self.list_metadata.get(&id).and_then(Option::as_ref),
+                        &self.dates,
+                        self.selection.ids.contains(&id),
+                        index,
+                    );
+                    rects.push(response.rect);
+                    cell = response.rect.size();
+                    origin.get_or_insert(
+                        response.rect.min - egui::vec2(0.0, index as f32 * (height + spacing.y)),
+                    );
+                    if let Some(params) = self.asset_interactions(&response, id, &name) {
+                        command = Some(params);
                     }
                 }
-            });
+            }
+        });
+        self.reset_asset_scroll = false;
         self.handle_marquee(
             ui,
             &output,
@@ -1999,19 +2059,42 @@ impl App {
 
     fn ensure_texture(&mut self, ctx: &egui::Context, id: i64) {
         self.visible_thumbnails.insert(id);
-        if self.worker.is_some() || !self.attempted_thumbnails.insert(id) {
+        if self.worker.is_some() || self.attempted_thumbnails.contains(&id) {
             return;
         }
-        if let Some(texture) = self.load_thumbnail(ctx, id) {
-            self.textures.insert(id, texture);
+        if !self.thumbnail_loader.has_capacity() {
+            if !self.thumbnail_loader.is_available() {
+                self.attempted_thumbnails.insert(id);
+                self.status =
+                    format!("Cannot start thumbnail decoder; restart {APP_NAME} to retry.");
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(25));
+            }
+            return;
+        }
+        let Some((bytes, orientation)) = self.thumbnail_request(id) else {
+            self.attempted_thumbnails.insert(id);
+            return;
+        };
+        if self.thumbnail_loader.submit(id, bytes, orientation) {
+            self.attempted_thumbnails.insert(id);
+        } else if !self.thumbnail_loader.is_available() {
+            self.attempted_thumbnails.insert(id);
+            self.status = format!("Cannot start thumbnail decoder; restart {APP_NAME} to retry.");
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(25));
         }
     }
 
-    fn load_thumbnail(&self, ctx: &egui::Context, id: i64) -> Option<egui::TextureHandle> {
+    fn thumbnail_request(&self, id: i64) -> Option<(Vec<u8>, Option<i64>)> {
         let t = self
             .ctx
             .catalog()
-            .thumbnail(id, i64::from(icatalog_media::GRID_LONG_EDGE))
+            .thumbnail_bounded(
+                id,
+                i64::from(icatalog_media::GRID_LONG_EDGE),
+                thumbnail_loader::MAX_ENCODED_BYTES,
+            )
             .ok()
             .flatten()?;
         let orientation = if t.orientation_applied {
@@ -2023,12 +2106,30 @@ impl App {
                 .ok()?
                 .and_then(|m| m.orientation)
         };
-        let img = icatalog_media::decode_rgba_with_orientation(&t.bytes, orientation).ok()?;
-        let color = egui::ColorImage::from_rgba_unmultiplied(
-            [img.width as usize, img.height as usize],
-            &img.rgba,
-        );
-        Some(ctx.load_texture(format!("thumb-{id}"), color, egui::TextureOptions::LINEAR))
+        Some((t.bytes, orientation))
+    }
+
+    fn poll_thumbnails(&mut self, ctx: &egui::Context) {
+        for decoded in self.thumbnail_loader.poll() {
+            if !self.attempted_thumbnails.contains(&decoded.id) {
+                continue;
+            }
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [decoded.width, decoded.height],
+                &decoded.rgba,
+            );
+            self.textures.insert(
+                decoded.id,
+                ctx.load_texture(
+                    format!("thumb-{}", decoded.id),
+                    image,
+                    egui::TextureOptions::LINEAR,
+                ),
+            );
+        }
+        if self.thumbnail_loader.is_pending() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(25));
+        }
     }
 
     fn grid(&mut self, ui: &mut egui::Ui) -> Option<Params> {
@@ -2041,57 +2142,60 @@ impl App {
         let spacing = ui.spacing().item_spacing;
         let mut origin = None;
         let mut rects = Vec::new();
-        let output = egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show_rows(ui, height, row_count, |ui, rows| {
-                for row in rows {
-                    ui.horizontal(|ui| {
-                        for index in row.saturating_mul(cols)
-                            ..row
-                                .saturating_add(1)
-                                .saturating_mul(cols)
-                                .min(self.assets.len())
-                        {
-                            let Some(asset) = self.assets.get(index) else {
-                                continue;
-                            };
-                            let (id, name) = (asset.id, asset.name.clone());
-                            self.ensure_texture(ui.ctx(), id);
-                            let (rect, response) = ui.allocate_exact_size(
-                                egui::vec2(tile, height),
-                                egui::Sense::click_and_drag(),
-                            );
-                            rects.push(rect);
-                            origin.get_or_insert(
-                                rect.min
-                                    - egui::vec2(
-                                        (index % cols) as f32 * (tile + spacing.x),
-                                        row as f32 * (height + spacing.y),
-                                    ),
-                            );
-                            response.widget_info(|| {
-                                egui::WidgetInfo::selected(
-                                    egui::Role::Button,
-                                    ui.is_enabled(),
-                                    self.selection.ids.contains(&id),
-                                    &name,
-                                )
-                            });
-                            draw_tile(
-                                ui,
-                                rect,
-                                self.textures.get(&id),
-                                &name,
+        let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+        if self.reset_asset_scroll {
+            scroll = scroll.vertical_scroll_offset(0.0);
+        }
+        let output = scroll.show_rows(ui, height, row_count, |ui, rows| {
+            for row in rows {
+                ui.horizontal(|ui| {
+                    for index in row.saturating_mul(cols)
+                        ..row
+                            .saturating_add(1)
+                            .saturating_mul(cols)
+                            .min(self.assets.len())
+                    {
+                        let Some(asset) = self.assets.get(index) else {
+                            continue;
+                        };
+                        let (id, name) = (asset.id, asset.name.clone());
+                        self.ensure_texture(ui.ctx(), id);
+                        let (rect, response) = ui.allocate_exact_size(
+                            egui::vec2(tile, height),
+                            egui::Sense::click_and_drag(),
+                        );
+                        rects.push(rect);
+                        origin.get_or_insert(
+                            rect.min
+                                - egui::vec2(
+                                    (index % cols) as f32 * (tile + spacing.x),
+                                    row as f32 * (height + spacing.y),
+                                ),
+                        );
+                        response.widget_info(|| {
+                            egui::WidgetInfo::selected(
+                                egui::Role::Button,
+                                ui.is_enabled(),
                                 self.selection.ids.contains(&id),
-                            );
-                            if let Some(params) = self.asset_interactions(&response, id, &name) {
-                                command = Some(params);
-                            }
-                            response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                &name,
+                            )
+                        });
+                        draw_tile(
+                            ui,
+                            rect,
+                            self.textures.get(&id),
+                            &name,
+                            self.selection.ids.contains(&id),
+                        );
+                        if let Some(params) = self.asset_interactions(&response, id, &name) {
+                            command = Some(params);
                         }
-                    });
-                }
-            });
+                        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    }
+                });
+            }
+        });
+        self.reset_asset_scroll = false;
         self.handle_marquee(
             ui,
             &output,
@@ -2565,6 +2669,7 @@ impl eframe::App for App {
             ui.disable();
         }
         self.poll_worker();
+        self.poll_thumbnails(ui.ctx());
         self.preview.poll(ui.ctx());
         #[cfg(target_os = "macos")]
         self.handle_mac_events(ui.ctx());
@@ -2860,6 +2965,28 @@ impl eframe::App for App {
                 if self.worker.is_some() {
                     ui.spinner();
                 }
+                if let Some(progress) = self.scan_progress {
+                    let phase = match progress.phase {
+                        icatalog_engine::ScanPhase::Discovering => "Finding files",
+                        icatalog_engine::ScanPhase::Processing => "Processing files",
+                        icatalog_engine::ScanPhase::CheckingMissing => "Checking missing files",
+                    };
+                    ui.label(match progress.total {
+                        Some(total) => format!("{phase}: {} of {total}", progress.completed),
+                        None => format!("{phase}: {}", progress.completed),
+                    });
+                    if ui
+                        .add_enabled(
+                            !self.scan_cancel_requested,
+                            egui::Button::new("Cancel scan"),
+                        )
+                        .clicked()
+                        && self.worker.as_ref().is_some_and(worker::Worker::cancel)
+                    {
+                        self.scan_cancel_requested = true;
+                        self.status = "Cancelling scan…".into();
+                    }
+                }
                 ui.label(if self.status.is_empty() {
                     "Ready".to_string()
                 } else {
@@ -2944,6 +3071,8 @@ mod tests {
     #[test]
     fn grid_only_requests_visible_thumbnails_in_large_catalogue() {
         let mut app = app();
+        assert_eq!(app.asset_total, 10_000);
+        assert_eq!(app.assets.len(), 512);
         let context = egui::Context::default();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -2983,8 +3112,36 @@ mod tests {
             .execute_batch("ALTER TABLE source RENAME TO unavailable_source")
             .unwrap();
         app.refresh();
-        assert_eq!(app.assets.len(), 10000);
+        assert_eq!(app.assets.len(), 512);
+        assert_eq!(app.asset_total, 10_000);
         assert!(app.status.contains("Cannot refresh catalogue"));
+    }
+
+    #[test]
+    fn browser_pages_large_results_and_resets_after_filter_change() {
+        let mut app = app();
+        assert_eq!(app.asset_total, 10_000);
+        assert_eq!(app.assets.first().map(|asset| asset.id), Some(1));
+        app.reset_asset_scroll = false;
+        app.asset_page = 1;
+        app.refresh();
+        assert_eq!(app.assets.first().map(|asset| asset.id), Some(513));
+        assert!(app.reset_asset_scroll);
+        let context = egui::Context::default();
+        let mut output = context.run_ui(egui::RawInput::default(), |ui| {
+            app.list(ui);
+        });
+        output.textures_delta.clear();
+        assert!(!app.reset_asset_scroll);
+        app.search = "10000.png".into();
+        app.refresh();
+        assert_eq!(app.asset_page, 0);
+        assert_eq!(app.asset_total, 1);
+        assert!(app.reset_asset_scroll);
+        assert_eq!(
+            app.assets.first().map(|asset| asset.name.as_str()),
+            Some("10000.png")
+        );
     }
 
     #[test]

@@ -369,3 +369,13 @@ file generation/digest have been verified and the journal finalized. Main-file
 handles remain read-only during that interval, including replacement reopens;
 normal migration resumes after successful recovery. An unreadable companion
 also prevents migration until its state can be inspected safely.
+
+
+D122 keeps large-library browsing in the existing layers. The catalogue owns
+filtered count and bounded asset-page queries. The native shell holds only the
+current 512-row page and page-local selection, while its thumbnail worker
+decodes bounded visible rows and returns pixels for UI-thread texture upload.
+Import/Update commands report scan progress through a task-local Context sink;
+the shell worker requests cancellation through an atomic flag. Command dispatch
+rolls back the entire scan transaction if cancellation is observed. No schema,
+sync transport or new command id is involved.

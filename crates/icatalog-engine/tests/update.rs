@@ -458,3 +458,30 @@ fn adversarial_params() {
     p.set("recursive", "banana");
     assert!(dispatch(&mut ctx, "update", &p).is_err());
 }
+
+#[test]
+fn cancelled_update_rolls_back_changed_assets_after_file_progress() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let (mut ctx, dir) = setup("cancelled-update");
+    let before = all(&ctx);
+    png(&dir.join("a.png"), 42, 22, 51);
+    png(&dir.join("sub/b.png"), 32, 52, 91);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    ctx.set_cancel_flag(Some(cancelled.clone()));
+    ctx.set_scan_progress_sink(Some(Arc::new(move |p| {
+        if p.phase == ScanPhase::Processing && p.completed == 1 {
+            cancelled.store(true, Ordering::Relaxed);
+        }
+    })));
+    let mut params = Params::new();
+    params.set("path", dir.to_str().unwrap());
+    assert!(matches!(
+        dispatch(&mut ctx, "update", &params),
+        Err(EngineError::Cancelled)
+    ));
+    assert_eq!(all(&ctx), before);
+    assert!(ctx.catalog().connection().is_autocommit());
+}

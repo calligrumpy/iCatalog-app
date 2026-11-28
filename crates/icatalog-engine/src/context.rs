@@ -1,6 +1,11 @@
+use crate::command::ScanProgress;
 use crate::command::SyncProgress;
 use crate::error::{EngineError, Result};
 use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 
 /// An open catalogue session.
 pub struct Context {
@@ -9,6 +14,8 @@ pub struct Context {
     read_only: bool,
     migrations_deferred: bool,
     progress: Option<std::sync::Arc<dyn Fn(SyncProgress) + Send + Sync>>,
+    scan_progress: Option<Arc<dyn Fn(ScanProgress) + Send + Sync>>,
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Context {
@@ -20,6 +27,8 @@ impl Context {
             read_only: false,
             migrations_deferred: false,
             progress: None,
+            scan_progress: None,
+            cancel: None,
         })
     }
 
@@ -32,6 +41,8 @@ impl Context {
             read_only: false,
             migrations_deferred: false,
             progress: None,
+            scan_progress: None,
+            cancel: None,
         })
     }
 
@@ -45,6 +56,8 @@ impl Context {
             read_only: false,
             migrations_deferred,
             progress: None,
+            scan_progress: None,
+            cancel: None,
         })
     }
 
@@ -66,6 +79,8 @@ impl Context {
             read_only: false,
             migrations_deferred,
             progress: None,
+            scan_progress: None,
+            cancel: None,
         })
     }
 
@@ -79,6 +94,8 @@ impl Context {
             read_only: true,
             migrations_deferred: false,
             progress: None,
+            scan_progress: None,
+            cancel: None,
         })
     }
 
@@ -114,6 +131,37 @@ impl Context {
         sink: Option<std::sync::Arc<dyn Fn(SyncProgress) + Send + Sync>>,
     ) {
         self.progress = sink;
+    }
+
+    /// Install a bounded, task-local scan progress callback.
+    pub fn set_scan_progress_sink(
+        &mut self,
+        sink: Option<Arc<dyn Fn(ScanProgress) + Send + Sync>>,
+    ) {
+        self.scan_progress = sink;
+    }
+
+    pub fn report_scan_progress(&self, progress: ScanProgress) {
+        if let Some(sink) = &self.scan_progress {
+            sink(progress);
+        }
+    }
+
+    /// Cooperative cancellation for local scans only; other commands ignore it.
+    pub fn set_cancel_flag(&mut self, flag: Option<Arc<AtomicBool>>) {
+        self.cancel = flag;
+    }
+
+    pub fn check_cancelled(&self) -> Result<()> {
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            Err(EngineError::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 
     pub fn report_progress(&self, progress: SyncProgress) {

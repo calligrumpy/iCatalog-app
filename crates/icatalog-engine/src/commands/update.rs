@@ -2,7 +2,9 @@ use super::folders::{source_for, Folderizer};
 use super::is_initialised;
 use super::require_catalogue;
 use super::scan::{ingest, note_skip, parse_recursive, skip_rows, walk, Ingested, SkipReason};
-use crate::{Command, Context, EngineError, Outcome, ParamSpec, Params, Result};
+use crate::{
+    Command, Context, EngineError, Outcome, ParamSpec, Params, Result, ScanPhase, ScanProgress,
+};
 use icatalog_catalog::{Asset, AssetQuery};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
@@ -91,10 +93,16 @@ impl Command for Update {
         let mut seen: HashSet<String> = HashSet::new();
         // One folder chain per source root, created on demand.
         let mut folderizers: HashMap<i64, Folderizer> = HashMap::new();
+        ctx.report_scan_progress(ScanProgress {
+            phase: ScanPhase::Discovering,
+            completed: 0,
+            total: None,
+        });
         for (root, rec) in &scopes {
-            let w = walk(root, *rec);
+            let w = walk(root, *rec, ctx)?;
             errors += w.errors;
             for f in &w.files {
+                ctx.check_cancelled()?;
                 if f.to_str().is_none() {
                     // Older imports could store this lossy spelling. Keep it
                     // out of the missing set even though we cannot refresh it.
@@ -102,6 +110,11 @@ impl Command for Update {
                     scanned += 1;
                     skipped += 1;
                     note_skip(&mut skips, SkipReason::NonUtf8Path);
+                    ctx.report_scan_progress(ScanProgress {
+                        phase: ScanPhase::Processing,
+                        completed: scanned,
+                        total: None,
+                    });
                     continue;
                 }
                 seen.insert(f.to_string_lossy().into_owned());
@@ -137,12 +150,31 @@ impl Command for Update {
                     // Propagate it so dispatch rolls back the whole rescan.
                     Err(error) => return Err(error),
                 }
+                ctx.report_scan_progress(ScanProgress {
+                    phase: ScanPhase::Processing,
+                    completed: scanned,
+                    total: None,
+                });
             }
         }
         // Missing: catalogued files in scope that were not walked and are gone
         // from disk. Assets of an offline source are never considered missing.
         let mut missing = 0u64;
+        let total_known = u64::try_from(all.len()).unwrap_or(u64::MAX);
+        ctx.report_scan_progress(ScanProgress {
+            phase: ScanPhase::CheckingMissing,
+            completed: 0,
+            total: Some(total_known),
+        });
+        let mut checked = 0u64;
         for a in &all {
+            ctx.check_cancelled()?;
+            checked = checked.saturating_add(1);
+            ctx.report_scan_progress(ScanProgress {
+                phase: ScanPhase::CheckingMissing,
+                completed: checked,
+                total: Some(total_known),
+            });
             if offline_asset(a) {
                 continue;
             }
@@ -167,6 +199,7 @@ impl Command for Update {
                 Ok(_) => {}
             }
         }
+        ctx.check_cancelled()?;
         let mut rows: Vec<Vec<String>> = [
             ("scanned", scanned),
             ("added", added),

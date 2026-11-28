@@ -301,3 +301,39 @@ fn fatal_database_error_rolls_back_entire_import() {
     drop(ctx);
     let _ = std::fs::remove_dir_all(base);
 }
+
+#[test]
+fn cancelled_import_rolls_back_source_folders_and_assets_after_file_progress() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    };
+    let (mut ctx, base, dir) = setup("cancelled-import");
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    ctx.set_cancel_flag(Some(cancelled.clone()));
+    let observed_sink = observed.clone();
+    ctx.set_scan_progress_sink(Some(Arc::new(move |p| {
+        observed_sink.lock().unwrap().push(p);
+        if p.phase == ScanPhase::Processing && p.completed == 1 {
+            cancelled.store(true, Ordering::Relaxed);
+        }
+    })));
+    let result = run(&mut ctx, &dir, None);
+    assert!(matches!(result, Err(EngineError::Cancelled)));
+    assert!(ctx.catalog().all_sources().unwrap().is_empty());
+    assert!(ctx
+        .catalog()
+        .query_assets(&AssetQuery::default())
+        .unwrap()
+        .is_empty());
+    assert!(ctx.catalog().connection().is_autocommit());
+    let events = observed.lock().unwrap();
+    assert!(events.iter().any(|p| p.phase == ScanPhase::Discovering));
+    assert!(events
+        .iter()
+        .any(|p| p.phase == ScanPhase::Processing && p.completed == 1 && p.total == Some(4)));
+    drop(events);
+    drop(ctx);
+    let _ = std::fs::remove_dir_all(base);
+}

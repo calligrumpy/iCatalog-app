@@ -840,6 +840,7 @@ impl App {
                 if self.catalogue_error.is_none() {
                     self.textures.clear();
                     self.attempted_thumbnails.clear();
+                    self.thumbnail_loader.invalidate();
                     self.detail_for = None;
                     if let Some(assets) = self.recovery_selected_assets.take() {
                         self.selection = Default::default();
@@ -1155,6 +1156,9 @@ impl App {
         match worker::open_initialized_existing(&self.path) {
             Ok(ctx) => {
                 self.ctx = ctx;
+                self.textures.clear();
+                self.attempted_thumbnails.clear();
+                self.thumbnail_loader.invalidate();
                 self.catalogue_error = None;
                 self.dirty = true;
             }
@@ -1383,6 +1387,7 @@ impl App {
         }
         self.textures.clear();
         self.attempted_thumbnails.clear();
+        self.thumbnail_loader.invalidate();
         self.detail_for = None;
         self.dirty = true;
     }

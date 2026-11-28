@@ -1,11 +1,37 @@
 //! Background command execution; all catalogue behaviour stays in the engine.
 use icatalog_engine::{dispatch_guarded, Context, EngineError, Outcome, Params, Result};
 use std::path::{Path, PathBuf};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::thread::JoinHandle;
 
 pub struct Worker {
     handle: Option<JoinHandle<Result<Outcome>>>,
     progress: std::sync::Arc<std::sync::Mutex<Option<icatalog_engine::SyncProgress>>>,
+    scan_progress: Arc<Mutex<Option<icatalog_engine::ScanProgress>>>,
+    cancel: Arc<AtomicBool>,
+    cancellable: bool,
+}
+
+#[derive(Clone, Default)]
+struct LatestScanProgress(Arc<Mutex<Option<icatalog_engine::ScanProgress>>>);
+
+impl LatestScanProgress {
+    fn store(&self, progress: icatalog_engine::ScanProgress) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(progress);
+    }
+
+    fn take(&self) -> Option<icatalog_engine::ScanProgress> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
 }
 
 #[derive(Clone, Default)]
@@ -53,12 +79,20 @@ impl Worker {
                 Ok(Outcome::Text("test worker finished".into()))
             })),
             progress: LatestProgress::default().0,
+            scan_progress: LatestScanProgress::default().0,
+            cancel: Arc::new(AtomicBool::new(false)),
+            cancellable: false,
         }
     }
 
     pub fn start(path: PathBuf, id: String, params: Params) -> std::io::Result<Self> {
         let progress = LatestProgress::default();
         let progress_sink = progress.clone();
+        let scan_progress = LatestScanProgress::default();
+        let scan_progress_sink = scan_progress.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_for_thread = cancel.clone();
+        let cancellable = matches!(id.as_str(), "import" | "update");
         let handle = std::thread::Builder::new()
             .name("icatalog-command".into())
             .spawn(move || {
@@ -74,6 +108,12 @@ impl Worker {
                 context.set_progress_sink(Some(std::sync::Arc::new(move |event| {
                     progress_sink.store(event);
                 })));
+                if matches!(id.as_str(), "import" | "update") {
+                    context.set_cancel_flag(Some(cancel_for_thread));
+                    context.set_scan_progress_sink(Some(Arc::new(move |event| {
+                        scan_progress_sink.store(event);
+                    })));
+                }
                 if icatalog_engine::find_command(&id).is_some() {
                     dispatch_guarded(&mut context, &id, &params)
                 } else {
@@ -83,11 +123,26 @@ impl Worker {
         Ok(Self {
             handle: Some(handle),
             progress: progress.0,
+            scan_progress: scan_progress.0,
+            cancel,
+            cancellable,
         })
     }
 
     pub fn take_latest_progress(&self) -> Option<icatalog_engine::SyncProgress> {
         LatestProgress(self.progress.clone()).take()
+    }
+
+    pub fn take_latest_scan_progress(&self) -> Option<icatalog_engine::ScanProgress> {
+        LatestScanProgress(self.scan_progress.clone()).take()
+    }
+
+    /// Request cooperative cancellation. The worker remains owned until it rolls back.
+    pub fn cancel(&self) -> bool {
+        if self.cancellable {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+        self.cancellable
     }
 
     pub fn poll(&mut self) -> Option<Result<Outcome>> {

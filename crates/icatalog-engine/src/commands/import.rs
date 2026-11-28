@@ -1,7 +1,9 @@
 use super::folders::Folderizer;
 use super::is_initialised;
 use super::scan::{ingest, note_skip, parse_recursive, skip_rows, walk, Ingested, SkipReason};
-use crate::{Command, Context, EngineError, Outcome, ParamSpec, Params, Result};
+use crate::{
+    Command, Context, EngineError, Outcome, ParamSpec, Params, Result, ScanPhase, ScanProgress,
+};
 use std::path::Path;
 
 pub(crate) struct Import;
@@ -63,13 +65,30 @@ impl Command for Import {
         let (mut scanned, mut imported, mut duplicates, mut skipped, mut errors) =
             (0u64, 0u64, 0u64, 0u64, 0u64);
         let mut skips: Vec<(SkipReason, u64)> = Vec::new();
-        let w = walk(&root_abs, recursive);
+        ctx.report_scan_progress(ScanProgress {
+            phase: ScanPhase::Discovering,
+            completed: 0,
+            total: None,
+        });
+        let w = walk(&root_abs, recursive, ctx)?;
         errors += w.errors;
+        let total = u64::try_from(w.files.len()).unwrap_or(u64::MAX);
+        ctx.report_scan_progress(ScanProgress {
+            phase: ScanPhase::Processing,
+            completed: 0,
+            total: Some(total),
+        });
         for f in &w.files {
+            ctx.check_cancelled()?;
             scanned += 1;
             if f.to_str().is_none() {
                 skipped += 1;
                 note_skip(&mut skips, SkipReason::NonUtf8Path);
+                ctx.report_scan_progress(ScanProgress {
+                    phase: ScanPhase::Processing,
+                    completed: scanned,
+                    total: Some(total),
+                });
                 continue;
             }
             let folder_id = folderizer.folder_for(ctx, f)?;
@@ -87,7 +106,13 @@ impl Command for Import {
                 Ok(Ingested::Changed { .. } | Ingested::Unchanged) => {}
                 Err(e) => return Err(e),
             }
+            ctx.report_scan_progress(ScanProgress {
+                phase: ScanPhase::Processing,
+                completed: scanned,
+                total: Some(total),
+            });
         }
+        ctx.check_cancelled()?;
         let mut rows: Vec<Vec<String>> = [
             ("scanned", scanned),
             ("imported", imported),

@@ -78,18 +78,20 @@ pub(super) struct Walked {
 }
 
 /// Bounded walk: depth <= `MAX_DEPTH`, symlinks never followed.
-pub(super) fn walk(root: &Path, recursive: bool) -> Walked {
+pub(super) fn walk(root: &Path, recursive: bool, ctx: &Context) -> Result<Walked> {
     let mut out = Walked {
         files: Vec::new(),
         errors: 0,
     };
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
     while let Some((dir, depth)) = stack.pop() {
+        ctx.check_cancelled()?;
         let Ok(rd) = std::fs::read_dir(&dir) else {
             out.errors += 1;
             continue;
         };
         for entry in rd {
+            ctx.check_cancelled()?;
             let Ok(entry) = entry else {
                 out.errors += 1;
                 continue;
@@ -110,7 +112,7 @@ pub(super) fn walk(root: &Path, recursive: bool) -> Walked {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 pub(super) fn has_image_ext(path: &Path) -> bool {
@@ -370,6 +372,7 @@ pub(super) fn ingest(
     refresh: bool,
     folder_id: Option<i64>,
 ) -> Result<Ingested> {
+    ctx.check_cancelled()?;
     if !has_image_ext(path) {
         return Ok(Ingested::Skipped(SkipReason::UnsupportedExt));
     }
@@ -473,6 +476,7 @@ pub(super) fn ingest(
             }))
         }
     };
+    ctx.check_cancelled()?;
     let format = prepared.format.clone();
     let (width, height) = (prepared.width, prepared.height);
     let hash = icatalog_media::content_hash(&bytes);

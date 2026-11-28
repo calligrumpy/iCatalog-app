@@ -5,7 +5,7 @@ use rusqlite::types::Value;
 use crate::{asset_from_row, Asset, Catalog, Result};
 
 /// Filters for [`Catalog::query_assets`]. All set fields are ANDed together.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AssetQuery {
     /// Case-insensitive substring matched against `name` OR `path`.
     pub text_like: Option<String>,
@@ -56,113 +56,153 @@ pub struct CatalogStats {
     pub schema_version: i64,
 }
 
+/// One bounded, id-ordered window and the number of assets matching its filters.
+#[derive(Debug, Clone)]
+pub struct AssetPage {
+    pub assets: Vec<Asset>,
+    pub total: i64,
+}
+
+fn asset_filter(q: &AssetQuery) -> Result<(String, Vec<Value>)> {
+    let mut where_sql = String::from("WHERE 1=1");
+    let mut args: Vec<Value> = Vec::new();
+    if let Some(t) = &q.text_like {
+        where_sql.push_str(" AND (icatalog_contains_ci(name, ?) OR icatalog_contains_ci(path, ?))");
+        args.push(Value::Text(t.clone()));
+        args.push(Value::Text(t.clone()));
+    }
+    if let Some(t) = &q.name_like {
+        where_sql.push_str(" AND icatalog_contains_ci(name, ?)");
+        args.push(Value::Text(t.clone()));
+    }
+    if let Some(t) = &q.path_like {
+        where_sql.push_str(" AND icatalog_contains_ci(path, ?)");
+        args.push(Value::Text(t.clone()));
+    }
+    if let Some(k) = &q.keyword {
+        where_sql.push_str(
+            " AND EXISTS (SELECT 1 FROM asset_keyword ak JOIN keyword k ON k.id = ak.keyword_id WHERE ak.asset_id = asset.id AND k.name = ?)",
+        );
+        args.push(Value::Text(k.clone()));
+    }
+    if let Some(id) = q.collection_id {
+        where_sql.push_str(&format!(" AND EXISTS (SELECT 1 FROM collection c LEFT JOIN smart_collection sc ON sc.collection_id=c.id WHERE c.id=? AND {})", crate::smart::membership_sql()));
+        args.push(Value::Integer(id));
+    }
+    if let Some(ids) = &q.collection_ids {
+        if ids.len() > 32_000 {
+            return Err(crate::CatalogError::InvalidQuery(
+                "select at most 32000 collections at once",
+            ));
+        }
+        if ids.is_empty() {
+            where_sql.push_str(" AND 0");
+        } else {
+            let marks = std::iter::repeat_n("?", ids.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            where_sql.push_str(&format!(
+                " AND EXISTS (SELECT 1 FROM collection c LEFT JOIN smart_collection sc ON sc.collection_id=c.id WHERE c.id IN ({marks}) AND {})", crate::smart::membership_sql()
+            ));
+            args.extend(ids.iter().copied().map(Value::Integer));
+        }
+    }
+    if let Some(r) = q.min_rating {
+        where_sql.push_str(
+            " AND COALESCE((SELECT rating FROM annotation WHERE asset_id = asset.id), 0) >= ?",
+        );
+        args.push(Value::Integer(r));
+    }
+    if let Some(l) = q.label {
+        where_sql.push_str(
+            " AND COALESCE((SELECT label FROM annotation WHERE asset_id = asset.id), 0) = ?",
+        );
+        args.push(Value::Integer(l));
+    }
+    if q.folder_id_null == Some(true) {
+        where_sql.push_str(" AND asset.folder_id IS NULL");
+    } else if let Some(fid) = q.folder_id {
+        if q.folder_recursive {
+            // UNION deduplicates visited ids, so even cyclic parent links terminate.
+            where_sql.push_str(
+                " AND asset.folder_id IN (
+                    WITH RECURSIVE subtree(id) AS (
+                        SELECT id FROM folder WHERE id = ?
+                        UNION
+                        SELECT f.id FROM folder f JOIN subtree s ON f.parent_id = s.id
+                    ) SELECT id FROM subtree
+                )",
+            );
+        } else {
+            where_sql.push_str(" AND asset.folder_id = ?");
+        }
+        args.push(Value::Integer(fid));
+    }
+    if let Some(sids) = &q.source_ids {
+        if sids.is_empty() {
+            where_sql.push_str(" AND 0");
+        } else {
+            let marks = std::iter::repeat_n("?", sids.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            where_sql.push_str(&format!(
+                " AND asset.folder_id IN (SELECT id FROM folder WHERE source_id IN ({marks}))"
+            ));
+            for sid in sids {
+                args.push(Value::Integer(*sid));
+            }
+        }
+    }
+    if let Some(d) = &q.captured_from {
+        where_sql.push_str(
+            " AND EXISTS (SELECT 1 FROM asset_meta m WHERE m.asset_id = asset.id AND m.captured_local >= ?)",
+        );
+        args.push(Value::Text(d.clone()));
+    }
+    if let Some(d) = &q.captured_to {
+        where_sql.push_str(
+            " AND EXISTS (SELECT 1 FROM asset_meta m WHERE m.asset_id = asset.id AND m.captured_local <= ?)",
+        );
+        args.push(Value::Text(d.clone()));
+    }
+    Ok((where_sql, args))
+}
+
 impl Catalog {
+    /// Count assets matching the same predicates as [`Self::query_assets`].
+    /// The query's row limit and offset do not affect this count.
+    pub fn count_assets(&self, q: &AssetQuery) -> Result<i64> {
+        let (where_sql, args) = asset_filter(q)?;
+        let sql = format!("SELECT COUNT(*) FROM asset {where_sql}");
+        Ok(self
+            .connection()
+            .query_row(&sql, rusqlite::params_from_iter(args.iter()), |row| {
+                row.get(0)
+            })?)
+    }
+
+    /// Return at most 512 assets from a stable id-ordered query window.
+    /// The explicit offset and limit replace any paging fields in `q`.
+    pub fn query_assets_page(&self, q: &AssetQuery, offset: i64, limit: i64) -> Result<AssetPage> {
+        if offset < 0 || !(1..=512).contains(&limit) {
+            return Err(crate::CatalogError::InvalidQuery(
+                "asset page requires nonnegative offset and limit from 1 to 512",
+            ));
+        }
+        let total = self.count_assets(q)?;
+        let mut page_query = q.clone();
+        page_query.offset = Some(offset);
+        page_query.limit = Some(limit);
+        let assets = self.query_assets(&page_query)?;
+        Ok(AssetPage { assets, total })
+    }
+
     /// List assets matching all set filters, ordered by id.
     pub fn query_assets(&self, q: &AssetQuery) -> Result<Vec<Asset>> {
-        let mut sql = String::from(
-            "SELECT id, uid, folder_id, path, path_raw, name, name_raw, format, file_size, width, height, color_space, mtime, content_hash, missing
-             FROM asset WHERE 1=1",
+        let (where_sql, mut args) = asset_filter(q)?;
+        let mut sql = format!(
+            "SELECT id, uid, folder_id, path, path_raw, name, name_raw, format, file_size, width, height, color_space, mtime, content_hash, missing FROM asset {where_sql}"
         );
-        let mut args: Vec<Value> = Vec::new();
-        if let Some(t) = &q.text_like {
-            sql.push_str(" AND (icatalog_contains_ci(name, ?) OR icatalog_contains_ci(path, ?))");
-            args.push(Value::Text(t.clone()));
-            args.push(Value::Text(t.clone()));
-        }
-        if let Some(t) = &q.name_like {
-            sql.push_str(" AND icatalog_contains_ci(name, ?)");
-            args.push(Value::Text(t.clone()));
-        }
-        if let Some(t) = &q.path_like {
-            sql.push_str(" AND icatalog_contains_ci(path, ?)");
-            args.push(Value::Text(t.clone()));
-        }
-        if let Some(k) = &q.keyword {
-            sql.push_str(
-                " AND EXISTS (SELECT 1 FROM asset_keyword ak JOIN keyword k ON k.id = ak.keyword_id WHERE ak.asset_id = asset.id AND k.name = ?)",
-            );
-            args.push(Value::Text(k.clone()));
-        }
-        if let Some(id) = q.collection_id {
-            sql.push_str(&format!(" AND EXISTS (SELECT 1 FROM collection c LEFT JOIN smart_collection sc ON sc.collection_id=c.id WHERE c.id=? AND {})", crate::smart::membership_sql()));
-            args.push(Value::Integer(id));
-        }
-        if let Some(ids) = &q.collection_ids {
-            if ids.len() > 32_000 {
-                return Err(crate::CatalogError::InvalidQuery(
-                    "select at most 32000 collections at once",
-                ));
-            }
-            if ids.is_empty() {
-                sql.push_str(" AND 0");
-            } else {
-                let marks = std::iter::repeat_n("?", ids.len())
-                    .collect::<Vec<_>>()
-                    .join(",");
-                sql.push_str(&format!(
-                    " AND EXISTS (SELECT 1 FROM collection c LEFT JOIN smart_collection sc ON sc.collection_id=c.id WHERE c.id IN ({marks}) AND {})", crate::smart::membership_sql()
-                ));
-                args.extend(ids.iter().copied().map(Value::Integer));
-            }
-        }
-        if let Some(r) = q.min_rating {
-            sql.push_str(
-                " AND COALESCE((SELECT rating FROM annotation WHERE asset_id = asset.id), 0) >= ?",
-            );
-            args.push(Value::Integer(r));
-        }
-        if let Some(l) = q.label {
-            sql.push_str(
-                " AND COALESCE((SELECT label FROM annotation WHERE asset_id = asset.id), 0) = ?",
-            );
-            args.push(Value::Integer(l));
-        }
-        if q.folder_id_null == Some(true) {
-            sql.push_str(" AND asset.folder_id IS NULL");
-        } else if let Some(fid) = q.folder_id {
-            if q.folder_recursive {
-                // UNION deduplicates visited ids, so even cyclic parent links terminate.
-                sql.push_str(
-                    " AND asset.folder_id IN (
-                        WITH RECURSIVE subtree(id) AS (
-                            SELECT id FROM folder WHERE id = ?
-                            UNION
-                            SELECT f.id FROM folder f JOIN subtree s ON f.parent_id = s.id
-                        ) SELECT id FROM subtree
-                    )",
-                );
-            } else {
-                sql.push_str(" AND asset.folder_id = ?");
-            }
-            args.push(Value::Integer(fid));
-        }
-        if let Some(sids) = &q.source_ids {
-            if sids.is_empty() {
-                sql.push_str(" AND 0");
-            } else {
-                let marks = std::iter::repeat_n("?", sids.len())
-                    .collect::<Vec<_>>()
-                    .join(",");
-                sql.push_str(&format!(
-                    " AND asset.folder_id IN (SELECT id FROM folder WHERE source_id IN ({marks}))"
-                ));
-                for sid in sids {
-                    args.push(Value::Integer(*sid));
-                }
-            }
-        }
-        if let Some(d) = &q.captured_from {
-            sql.push_str(
-                " AND EXISTS (SELECT 1 FROM asset_meta m WHERE m.asset_id = asset.id AND m.captured_local >= ?)",
-            );
-            args.push(Value::Text(d.clone()));
-        }
-        if let Some(d) = &q.captured_to {
-            sql.push_str(
-                " AND EXISTS (SELECT 1 FROM asset_meta m WHERE m.asset_id = asset.id AND m.captured_local <= ?)",
-            );
-            args.push(Value::Text(d.clone()));
-        }
         sql.push_str(" ORDER BY id");
         let limit = q.limit.filter(|n| *n >= 0);
         let offset = q.offset.filter(|o| *o > 0);
@@ -383,6 +423,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(ids(c.query_assets(&q).unwrap()), vec![i[0], i[2]]);
+        assert_eq!(c.count_assets(&q).unwrap(), 2);
+        assert_eq!(
+            ids(c.query_assets_page(&q, 1, 1).unwrap().assets),
+            vec![i[2]]
+        );
         q.limit = Some(1);
         q.offset = Some(1);
         assert_eq!(ids(c.query_assets(&q).unwrap()), vec![i[2]]);
@@ -390,6 +435,7 @@ mod tests {
         q.offset = None;
         q.text_like = Some("beach".into());
         assert_eq!(ids(c.query_assets(&q).unwrap()), vec![i[0]]);
+        assert_eq!(c.count_assets(&q).unwrap(), 1);
         q.text_like = None;
         let keyword = c.ensure_keyword("keep", None).unwrap();
         c.add_asset_keyword(i[2], keyword).unwrap();
@@ -400,6 +446,7 @@ mod tests {
         assert_eq!(ids(c.query_assets(&q).unwrap()), vec![i[2]]);
         c.remove_from_collection(album, i[2]).unwrap();
         assert!(c.query_assets(&q).unwrap().is_empty());
+        assert_eq!(c.count_assets(&q).unwrap(), 0);
         assert_eq!(c.collection_assets(other).unwrap(), vec![i[0]]);
         c.connection()
             .execute("DELETE FROM asset WHERE id = ?1", [i[0]])
@@ -558,6 +605,33 @@ mod tests {
         assert_eq!(run(None, Some(2)), vec![i[2]]);
         assert_eq!(run(Some(-1), Some(-5)), i);
         assert!(run(Some(0), None).is_empty());
+    }
+
+    #[test]
+    fn bounded_pages_and_counts_share_filters_and_ignore_legacy_paging() {
+        let (c, i) = setup();
+        let q = AssetQuery {
+            name_like: Some("o".into()),
+            limit: Some(0),
+            offset: Some(99),
+            ..Default::default()
+        };
+        assert_eq!(c.count_assets(&q).unwrap(), 2);
+        let first = c.query_assets_page(&q, 0, 1).unwrap();
+        assert_eq!(first.total, 2);
+        assert_eq!(ids(first.assets), vec![i[0]]);
+        let second = c.query_assets_page(&q, 1, 1).unwrap();
+        assert_eq!(second.total, 2);
+        assert_eq!(ids(second.assets), vec![i[1]]);
+        let beyond = c.query_assets_page(&q, 2, 1).unwrap();
+        assert_eq!(beyond.total, 2);
+        assert!(beyond.assets.is_empty());
+        for (offset, limit) in [(-1, 1), (0, 0), (0, 513), (i64::MAX, -1)] {
+            assert!(matches!(
+                c.query_assets_page(&q, offset, limit),
+                Err(crate::CatalogError::InvalidQuery(_))
+            ));
+        }
     }
 
     #[test]

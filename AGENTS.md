@@ -267,3 +267,10 @@ cannot use legacy kinds 2/3; old baselines remain readable. Grouped conflicts
 choose a complete Rules expression, with Name independent. Update server and
 clients together; older builds reject the new schema/record. NOT and new field
 comparisons are not implemented.
+
+
+D122 bounds desktop browsing to 512 assets per page, with filtered counts and
+Previous/Next controls. Visible thumbnails decode in a bounded background
+worker; stale results are ignored after refresh. Import/Update show per-file
+progress and support cooperative Cancel scan, which rolls back the whole command
+transaction. Selection is page-scoped. CLI list/find remain unchanged.

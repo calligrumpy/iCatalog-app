@@ -182,6 +182,21 @@ pub struct SyncProgress {
     pub total: Option<u64>,
 }
 
+/// Bounded progress for a local import or update. Paths are never sent to the UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanPhase {
+    Discovering,
+    Processing,
+    CheckingMissing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanProgress {
+    pub phase: ScanPhase,
+    pub completed: u64,
+    pub total: Option<u64>,
+}
+
 impl Outcome {
     /// Text outcome.
     pub fn text(s: impl Into<String>) -> Self {

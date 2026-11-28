@@ -32,7 +32,7 @@ pub use model::{
     device_of, Annotation, AssetMeta, Collection, Folder, Keyword, MetadataRaw, Source, Thumbnail,
 };
 pub use preview::{valid_hash as valid_preview_hash, Preview, MAX_PREVIEW_BYTES};
-pub use query::{AssetQuery, CatalogStats};
+pub use query::{AssetPage, AssetQuery, CatalogStats};
 pub use replication::{AnnotationState, CollectionState};
 pub use replication::{MAX_SYNC_BYTES, MAX_SYNC_ROWS};
 pub use smart::{SmartExpr, SmartPredicate, SmartRules};

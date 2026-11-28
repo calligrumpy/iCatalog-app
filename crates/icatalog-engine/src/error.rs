@@ -17,6 +17,8 @@ pub enum EngineError {
     Internal(String),
     /// A referenced preview has invalid bytes.
     CorruptPreview,
+    /// A local scan was cancelled before its transaction committed.
+    Cancelled,
 }
 
 /// Engine result type.
@@ -32,6 +34,7 @@ impl fmt::Display for EngineError {
             EngineError::Unsupported(m) => write!(f, "unsupported: {m}"),
             EngineError::Internal(m) => write!(f, "internal error: {m}"),
             EngineError::CorruptPreview => write!(f, "preview failed its size or SHA-256 check"),
+            EngineError::Cancelled => write!(f, "scan cancelled; catalogue changes rolled back"),
         }
     }
 }

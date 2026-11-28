@@ -467,6 +467,20 @@ fn thumbnail_round_trip_and_constraint() {
 }
 
 #[test]
+fn thumbnail_bounded_skips_oversized_stored_blob() {
+    let c = Catalog::open_in_memory().unwrap();
+    let a = c.insert_asset(&asset("oversized", "p")).unwrap();
+    let mut t = thumb(a, 1);
+    t.bytes = vec![0; 8 * 1024 * 1024 + 1];
+    c.insert_thumbnail(&t).unwrap();
+    assert!(c
+        .thumbnail_bounded(a, 1, 8 * 1024 * 1024)
+        .unwrap()
+        .is_none());
+    assert_eq!(c.thumbnail_bounded(a, 1, t.bytes.len()).unwrap(), Some(t));
+}
+
+#[test]
 fn metadata_raw_round_trip_and_replace() {
     let c = Catalog::open_in_memory().unwrap();
     let a = c.insert_asset(&asset("u", "p")).unwrap();

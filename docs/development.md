@@ -476,3 +476,16 @@ The expanded D121 native suites additionally exercise catalogue migrations,
 media decoders and engine commands; container checks now preserve nested grouped
 Smart Collection rules and membership through sync and replacement.
 The final [artifact-only release matrix](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46172707782) passed the expanded suites on Windows x64/ARM64, macOS ARM64, desktop Linux x64 and native NAS musl x64/ARM64; Debian 12, Fedora 43 and Arch package installation checks also passed. [Branch UI checks](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477437) and [grouped Collection container lifecycle checks](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477461) passed. The first expanded Windows runs exposed Unix-only assumptions in two catalogue test assertions; those tests now verify host-specific paths. No release was published. These checks validate build, synthetic tests and package installation, not native Windows/Linux GUI interaction, real camera libraries or wasm.
+
+
+## Large-library browsing and scans (D122)
+
+The desktop browser queries at most 512 asset records per page. Previous/Next
+buttons appear for larger result sets; search and folder/Collection changes
+return to the first page, and selection applies to the visible page. The
+filtered count shares the SQL predicate with the page query. Visible thumbnail
+bytes are read from the catalogue and decoded in a bounded worker; texture
+creation remains on the UI thread. Import/Update report file counts in the
+status bar. Cancel scan requests cooperative cancellation; when the worker
+finishes, its transaction rolls back and the catalogue refreshes. CLI behavior
+and schema/sync protocol are unchanged.

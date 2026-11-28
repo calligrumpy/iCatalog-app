@@ -1682,3 +1682,29 @@ that expected Unix mount roots from macOS-style fixture paths. The host-specific
 paths. Tests now assert each host behavior without changing production code.
 
 Final D121 validation: [artifact-only release run 46172707782](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46172707782) passed Windows x64/ARM64, macOS ARM64, desktop Linux x64, native NAS musl x64/ARM64 and Debian/Fedora/Arch install checks. [UI run 46147477437](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477437), [NAS run 46147477451](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477451) and [container run 46147477461](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477461) passed on the validation branch. Local `task ci` and `task ui:visual` passed. No release was published.
+
+
+## D122 — Bounded browsing and cancellable scans (2026-11-28)
+
+Large libraries load at most 512 asset rows in the desktop browser per page.
+The catalogue exposes a filtered count and bounded page query using the same
+SQL predicate, including recursive folders and Smart Collections. Previous/Next
+controls expose the complete result set; search and navigation reset to page one.
+Selection is scoped to the loaded page, so changing pages clears selections
+that are no longer present. Page/filter changes reset browser scroll to the top.
+CLI list/find behavior is unchanged.
+
+Visible thumbnail bytes are read from SQLite on the UI thread but decoded by
+a bounded background worker; texture upload stays on the egui thread. Queue
+capacity and result polling are bounded; a 1024-pixel/16 MiB decode limit is
+applied before pixel allocation. The UI checks queue capacity and filters out
+stored blobs above 8 MiB in SQLite before copying them into Rust. Generation
+keys discard stale results after refresh or sync. Stored preview viewing is
+separate.
+
+Import and Update report file counts through a task-local callback. The desktop
+shows phase/count and a Cancel scan control. Cancellation is cooperative between
+filesystem entries and media operations; it returns a distinct error, and the
+existing per-command transaction rolls back all writes from that scan. The worker
+remains owned until rollback completes. CLI commands remain synchronous and do
+not accept an extra cancellation option.

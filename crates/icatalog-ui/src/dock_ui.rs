@@ -344,6 +344,27 @@ impl App {
         if !full {
             ui.horizontal(|ui| self.search_controls(ui));
         }
+        if self.asset_total > 512 {
+            let pages = self.asset_total.saturating_add(511) / 512;
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(self.asset_page > 0, egui::Button::new("Previous page"))
+                    .clicked()
+                {
+                    self.asset_page -= 1;
+                    self.dirty = true;
+                }
+                ui.label(format!("Page {} of {pages}", self.asset_page + 1))
+                    .on_hover_text("Asset selection applies to this page");
+                if ui
+                    .add_enabled(self.asset_page + 1 < pages, egui::Button::new("Next page"))
+                    .clicked()
+                {
+                    self.asset_page += 1;
+                    self.dirty = true;
+                }
+            });
+        }
         ui.separator();
         ui.painter().rect_filled(
             ui.available_rect_before_wrap(),

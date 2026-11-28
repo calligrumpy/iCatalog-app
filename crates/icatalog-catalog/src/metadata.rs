@@ -24,12 +24,24 @@ impl Catalog {
     }
 
     pub fn thumbnail(&self, asset_id: i64, size_class: i64) -> Result<Option<Thumbnail>> {
+        self.thumbnail_bounded(asset_id, size_class, usize::MAX)
+    }
+
+    /// Read a thumbnail only when its stored blob fits the caller's limit.
+    /// SQLite checks the BLOB length before copying the bytes into Rust.
+    pub fn thumbnail_bounded(
+        &self,
+        asset_id: i64,
+        size_class: i64,
+        max_bytes: usize,
+    ) -> Result<Option<Thumbnail>> {
+        let max_bytes = i64::try_from(max_bytes).unwrap_or(i64::MAX);
         Ok(self
             .conn
             .query_row(
                 "SELECT asset_id, size_class, source, format, width, height, orientation_applied, bytes, derived_from, generator_version
-                 FROM thumbnail WHERE asset_id = ?1 AND size_class = ?2",
-                params![asset_id, size_class],
+                 FROM thumbnail WHERE asset_id = ?1 AND size_class = ?2 AND length(bytes) <= ?3",
+                params![asset_id, size_class, max_bytes],
                 |r| {
                     let oa: i64 = r.get(6)?;
                     Ok(Thumbnail {

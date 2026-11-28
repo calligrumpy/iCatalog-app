@@ -310,6 +310,7 @@ fn settle(h: &mut Harness<'_, App>) {
     h.run_steps(3);
     while h.state().worker.is_some()
         || h.state().preview.is_loading()
+        || h.state().thumbnail_loader.is_pending()
         || h.state().pending_collection_toggle.is_some()
         || h.state()
             .create_collection
@@ -328,6 +329,11 @@ fn settle(h: &mut Harness<'_, App>) {
         h.run_steps(2);
     } else {
         h.run();
+    }
+    while h.state().thumbnail_loader.is_pending() {
+        assert!(Instant::now() < deadline, "thumbnail decode timeout");
+        std::thread::sleep(Duration::from_millis(2));
+        h.step();
     }
 }
 
@@ -984,6 +990,7 @@ fn stored_thumbnail_orientation_supports_old_catalogues_without_double_rotation(
         let before = ctx.catalog().thumbnail(1, 256).unwrap().unwrap();
         // Fixture media paths do not exist: fallback only needs SQLite data.
         let mut h = fixture.harness([1100.0, 800.0]);
+        settle(&mut h);
         assert_eq!(h.state().textures.get(&1).unwrap().size(), expected);
         h.get(By::new().label("List")).click();
         h.run();
@@ -2907,6 +2914,18 @@ fn interaction_busy_controls_and_failed_edit_recover() {
     assert!(h.state().status.contains("test write failure"));
     assert_eq!(h.state().annotation.as_ref().unwrap().rating, 5);
     assert!(!h.get_by_label("Rating 4").accesskit_node().is_disabled());
+}
+
+#[test]
+fn oversized_stored_thumbnail_is_skipped_before_decode() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let mut thumbnail = ctx.catalog().thumbnail(1, 256).unwrap().unwrap();
+    thumbnail.bytes = vec![0; super::thumbnail_loader::MAX_ENCODED_BYTES + 1];
+    ctx.catalog().insert_thumbnail(&thumbnail).unwrap();
+    drop(ctx);
+    let h = fixture.harness([800.0, 600.0]);
+    assert!(h.state().thumbnail_request(1).is_none());
 }
 
 #[test]

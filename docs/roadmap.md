@@ -13,8 +13,10 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 - **M0 housekeeping** — repo under git; root `.gitignore` (`target/`, `log/`, `*.sqlite`, `*.icatalog`); `crates/*` workspace members; `log/devlog.md` (local, gitignored).
 - **Development agents (D59/D120)** — six project-scoped Codex roles in `.codex/agents/`: legacy-format research, media formats, catalogue/sync, native UI, release/deployment and independent read-only review. [Scope and usage](agents.md); roles run on demand and do not change feature priorities.
 - **M1 schema** — `icatalog-catalog`: schema v1-v9 with migrations, the model + CRUD for every table (including `source` with device provenance and source-rooted folders, D21), `AssetQuery`/`CatalogStats`; round-trip, FK-cascade, constraint, raw-bytes, migration and never-panic tests. The one open piece — the `ivc` import mapping — is M2 work, not schema work.
+- **Native platform qualification (D121)** — expanded migration/media/engine suites passed on Windows x64/ARM64, macOS ARM64, desktop Linux x64 and NAS musl x64/ARM64, alongside grouped Collection container persistence and three Linux package installation checks. [Evidence and limits](development.md#current-platform-qualification-d121). This covers builds, synthetic tests and packaging; browser, real-library benchmarks and native Windows/Linux GUI interaction remain open.
+- **Browsing and scan responsiveness (D122)** — 512-item desktop paging, background visible-thumbnail decoding, and per-file Import/Update progress with cooperative cancellation and transactional rollback are implemented.
 
-## 3. In progress
+## 3. Implemented milestones and remaining gaps
 
 - **M2 engine + CLI** — *landed:* the `icatalog-engine` command registry + `dispatch_guarded` panic guard; the `icatalog` commands `init`, `open`, `import` (D13, now source-rooted folders with `--kind`, D21), `list`, `find`, `status`, `update` (D14, offline sources are not marked missing, D21), `edit` (D16), `previews` generation/storage actions (D20/D44) and manual `collection` actions (D25, including `list`/`find --collection`); the layer test; `icatalog-media` raster ingest (`image`), EXIF (`kamadak-exif`) and grid thumbnails; per-reason skip reporting in `import`/`update`; the adversarial-params fuzz test (`crates/icatalog-engine/tests/adversarial.rs`); non-UTF-8 OS arguments are handled without a CLI panic (D61). *Open:* a `source`/`folder` command surface, legacy `.ivc`/`.mpcatalog` import (deprioritised) and the PICT pixel decoder (`ivc` work, tracked in `ivc-file-research/AGENTS.md`).
 - **M4 egui (desktop)** — *landed:* `icatalog-ui`, a thin native egui shell (D15) that browses assets, shows a stored thumbnail + metadata, edits rating/label/keywords, and dispatches `init`/`import`/`update`/`edit`/`collection` as engine commands. The left panel has a source-rooted folder tree grouped under collapsible device headers (D21; selecting a device shows all its sources' assets), the centre a grid/list view with search, and the right a details panel. Selecting a folder includes all descendants, including collapsed branches, and search narrows the subtree (D43). Manual Collections can be created through the sidebar's New Collection modal (D26), show catalogue-wide asset counts (D30), and are selected in the sidebar, with grid/list drag-and-drop (D27), multiple asset selection and tri-state collection membership checkboxes in the context submenu (D29). Shift-click ranges and Ctrl/⌘-click toggles combine selected collections without duplicate assets (D28). *Open:* the wasm build (trunk + wasm-bindgen; the target is not installed and no wasm status is claimed).
@@ -34,13 +36,13 @@ Smart Collection selection stays stable between double-clicks (D40): only plain-
 
 D23 hardening is implemented: atomic engine command dispatch, reported UI refresh/startup errors, background import/update/edit/collection, visible-row rendering and bounded thumbnail caching. Regression coverage includes partial writes, panic/commit rollback and 10,000-row viewport bounds; `task test:scale` adds opt-in generated-image and sync workloads. D122 adds 512-item desktop paging, asynchronous visible-thumbnail decoding, and per-file Import/Update progress with cooperative cancellation and command rollback. Representative RAW-library benchmarks remain open.
 
-D24 UI checks exist: real-widget interaction/persistence tests in the workspace gate, opt-in GPU screenshot comparisons (including populated/multiple collections, creation modal, context menu, drop target and long-name collection counts, D25-D30), and a separately invoked native macOS menu/picker-cancellation/quit smoke test. Regression coverage includes membership-cache invalidation and busy/read-error handling, count/name spacing and rectangle selection while scrolling. D96 resolved six Linux screenshots that differed from reviewed baselines by at most two channel levels, using measured Linux-only tolerances of 1.0 or 3.0 while retaining 0.6 elsewhere, zero failed pixels and unchanged baselines. The hosted workspace, visual and Windows hard-link checks passed. Manual self-hosted execution and broader native interaction/platform coverage remain open.
+D24 UI checks exist: real-widget interaction/persistence tests in the workspace gate, opt-in GPU screenshot comparisons (including populated/multiple collections, creation modal, context menu, drop target and long-name collection counts, D25-D30), and a separately invoked native macOS menu/picker-cancellation/quit smoke test. Regression coverage includes membership-cache invalidation and busy/read-error handling, count/name spacing and rectangle selection while scrolling. D96 resolved six Linux screenshots that differed from reviewed baselines by at most two channel levels, using measured Linux-only tolerances of 1.0 or 3.0 while retaining 0.6 elsewhere, zero failed pixels and unchanged baselines. The hosted workspace, visual and Windows hard-link checks passed. Self-hosted native workflow execution and native Windows/Linux GUI interaction coverage remain open; D121 completed native build, synthetic-test and package qualification.
 
 The native Update smoke timeout is resolved: the test uses a unique temporary app identity with guarded PID targeting to avoid confusing another running iCatalog, and waits for foreground/menu readiness and picker dismissal. Three consecutive final local smoke runs passed Update persistence, Import cancellation and Command-Q; the workspace gate passed. Automation stage logs now survive failures/timeouts. Self-hosted native workflow execution remains unverified.
 
 List rows (D32) show thumbnails plus filename/rating/captured and modified dates/filesize; document/camera/lens/focal length; dimensions/colour/ICC profile. List uses the browser pane width and horizontal scrolling in narrow windows. Details is initially visible, with visibility shared across Grid and List (D112). Import/update capture supported source colour information, and Update fills older entries without regenerating unchanged thumbnails. RAW source colour remains unavailable rather than inferred from its preview. Tests cover layout, missing metadata, edit refresh, profile removal/backfill/reopen and narrow/list visual baselines.
 
-Collections fill the remaining sidebar height (D49), with scrolling for long lists and retained per-Collection member counts. The standalone asset-total footer and separator are removed. Checks cover short/tall windows, later-row selection after scrolling and populated-list screenshots.
+Collections fill their own resizable dock panel (D112, superseding D49), with scrolling for long lists and retained per-Collection member counts. The standalone asset-total footer and separator are removed. Checks cover short/tall windows, later-row selection after scrolling and populated-list screenshots.
 
 Folders navigation fills the available sidebar width (D42), including All/Unassigned, device headers and indented folder names. Disclosure arrows remain separate; long names truncate with hover text. Headless checks cover right-edge selection, nesting, collapse/reopen, both themes and display scales; screenshots cover device headers in both themes.
 
@@ -75,7 +77,7 @@ ZIP includes an opt-in per-user registration helper for Open with and Default
 apps; Windows retains the user's default-app choice. Existing `.sqlite` names
 remain supported and are verified from their contents before migration.
 
-Docker/Compose NAS packaging (D60) exists for x86-64/ARM64 static CLI builds. The scratch image uses a non-root numeric user and a minimal generated build context. Compose persists the catalogue directory, mounts media/rootfs read-only, injects init for stop-signal forwarding and defaults to loopback publication. `serve` refuses missing catalogues without SQLite creation; initialization/import remain explicit. Disposable runtime checks cover previews, permissions, clone/edit/Collection sync and persistence after server replacement; native CI also exercises the supplied Compose lifecycle. [Setup and maintenance](nas-docker.md). Native Docker/Compose checks passed on both architectures in [run 43113311871](https://github.com/atwright147/iCatalog/actions/runs/43113311871). Registry publication and a systemd installer remain unbuilt.
+Docker/Compose NAS packaging (D60) exists for x86-64/ARM64 static CLI builds. The scratch image uses a non-root numeric user and a minimal generated build context. Compose persists the catalogue directory, mounts media/rootfs read-only, injects init for stop-signal forwarding and defaults to loopback publication. `serve` refuses missing catalogues without SQLite creation; initialization/import remain explicit. Disposable runtime checks cover previews, permissions, clone/edit/Collection sync and persistence after server replacement; native CI also exercises the supplied Compose lifecycle. [Setup and maintenance](nas-docker.md). Native Docker/Compose checks passed on both architectures in [run 43113311871](https://github.com/atwright147/iCatalog/actions/runs/43113311871). Registry publication remains open. D100 supplies a systemd unit and manual setup guide; an automatic installer is not implemented.
 
 HTTPS and shared-token authentication (D98) protect native server and client
 connections. Serve accepts a PEM certificate/key pair and optional token file;
@@ -95,26 +97,56 @@ passed Docker/Compose lifecycle checks on both architectures with that build.
 
 D100 adds a non-root systemd unit with token-protected loopback HTTP, an optional HTTPS drop-in, and explicit installation/upgrade/removal instructions. D101 adds double-click/context-menu stored-preview viewing with Fit/100%, background bounded decoding and read-only access. Missing previews remain actionable errors; no original-media loading or automatic preview fetch is introduced. D102 adds an explicit Fetch preview action to eligible replica viewers.
 
+D112 adds the saved Craft workspace: independent Folders, Collections and Details
+panels, movable/tabbed/floating inside the main window, with View → Panels and
+Reset Layout controls. Grid/List stays protected in the centre. D119 supplies
+the current typography at the existing Craft pin; toolbar overflow and
+WidgetPalette extend shared-component use. One bounded local workspace file follows catalogue switches;
+invalid settings are preserved with a visible fallback. Native detached windows
+and named presets remain outside scope.
+
+D113 styles that workspace with PhotoCraft/LightCraft-inspired charcoal/silver
+surfaces, recessed inputs, neutral thumbnail cards/selection and accessible
+Grid/List icon controls. D119 subsequently updated typography; command paths
+and the Craft pin remain unchanged.
+
+D114 extends the desktop styling to the Folders hierarchy: unboxed disclosure
+chevrons, original monochrome icons and aligned branch/leaf indentation, retaining
+separate expansion/selection targets and keyboard controls.
+
+D116 identifies Smart Collections with the bundled monochrome sparkle icon in
+place of the visible `(Smart)` suffix. Accessible names and tooltips retain the
+type, and member counts keep their reserved space. Manual Collections use a
+matching bundled briefcase icon.
+
+The workspace now meets the window edges and menu/status bars without an outer
+margin; panel content insets and docking resize handles remain.
+
 ## 4. Next
 
-D121 native qualification passed: expanded migration/media/engine suites on
-Windows x64/ARM64, macOS ARM64, desktop Linux x64 and NAS musl x64/ARM64;
-grouped Collection container persistence and three Linux package installs passed.
-[Evidence and limits](development.md#current-platform-qualification-d121).
+Close the remaining M2/M3 gaps: dedicated source/folder commands, incremental
+catalogue pulls and the Collection/recovery operations listed below. Legacy
+catalogue import remains deprioritised. Install `wasm32-unknown-unknown` and run
+the first wasm check before claiming browser compatibility.
 
-
-- **D20/D44, D98 and D99 are implemented**, including Collection edits, HTTPS/shared-token authentication, opt-in opening checks and durable conflict recovery. Automatic background sync remains out of scope. See `docs/sync.md` for protocol and recovery behavior.
-- **M3 sync, deployment half** — static NAS archives (D58) and Docker/Compose packaging (D60) are implemented. Native hosted archive, HTTPS/authentication and Docker/Compose checks passed on both architectures at `f59b12b` on 2026-11-13. D99 passed both native architectures at `a117808` on 2026-11-14. D100 supplies explicit systemd service setup. [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0) includes completed sync, service setup and stored-preview viewing (D101); the [release workflow](https://github.com/atwright147/iCatalog/actions/runs/43758179438) passed all native and package installation checks. Container registry publication remains open.
-- Then close the M2/M3 gaps above; `wasm32-unknown-unknown` install and the first wasm check join the gate once the target is available.
+D121 native build/package qualification and D122 browsing/scan responsiveness
+are complete. Remaining validation work is representative media-library
+benchmarking, broader fixtures, browser qualification and native Windows/Linux
+GUI interaction. Automatic background sync remains a future backlog item;
+it is outside the completed D20/D44/D98/D99 scope. The owner sets the order of
+these remaining tasks.
 
 ## 5. Open backlog
 
-- Extend D105 media coverage and fixtures; qualify the new graph on wasm and representative media libraries. Remaining creative-document families are listed below.
+- Engine/CLI: dedicated source/folder commands; legacy `.ivc`/`.mpcatalog` import mapping and PICT pixel decoding (deprioritised).
+- Media: sidecar XMP, HEIC/AVIF, video and broader D105 coverage/fixtures. Remaining creative-document families are listed below.
+- Validation: representative media-library benchmarks, native Windows/Linux GUI interaction and self-hosted native workflow execution. D121 native build/package qualification is complete.
+- Distribution: container registry publication, macOS Developer ID signing/notarization and Windows publisher signing.
 - Sync: automatic background sync; incremental pulls; Collection deletion/conversion; recovery for conflict entities deleted on the server; automatic GUI preview fetching/garbage collection; share-file mode vs a mandatory service.
 - cargo-deny. `ATTRIBUTION.md` records the patched HTTP dependency (D98), Craft libraries/forks and embedded font/profile notices (D105).
 - Per-crate `clippy.toml`.
 - `xtask` (`layers`, `ci`).
-- Install `wasm32-unknown-unknown` and run the first wasm check.
+- Browser: install `wasm32-unknown-unknown`, run the first wasm check, decide local SQLite storage and build/qualify the shared egui browser client.
 
 ### Creative-document thumbnails and Craft adoption (D103–D105)
 
@@ -145,7 +177,7 @@ Remaining work:
 - Additional PSD compression/colour modes and format-specific renderers where useful.
 - PDF embedded-thumbnail extraction and broader text/font/scanned/encrypted-file fixtures.
 - Browser/wasm qualification and representative native media-library benchmarks; D121 covers native builds, synthetic tests and container lifecycle.
-- Per-file progress/cancellation and stronger total decode memory/time isolation.
+- Stronger total decode memory/time isolation. D122 already supplies per-file Import/Update progress and cooperative cancellation between filesystem entries and media operations; interrupting an active decoder remains outside that guarantee.
 
 Conversion runs only where originals are accessible; replicas retain stored-pixel
 sync. There are no interactive RAW recipes or original-media transfers.
@@ -153,25 +185,3 @@ sync. There are no interactive RAW recipes or original-media transfers.
 ## 6. How priority is decided
 
 The owner sets order (recorded in `docs/decisions.md` and `AGENTS.md`); crash-safety fixes outrank feature work (**Decided** golden rule). New decisions get a numbered entry in `docs/decisions.md`; this file then follows.
-
-
-D112 adds the saved Craft workspace: independent Folders, Collections and Details
-panels, movable/tabbed/floating inside the main window, with View → Panels and
-Reset Layout controls. Grid/List stays protected in the centre. The existing
-Craft pin and typography are retained; toolbar overflow and WidgetPalette extend
-shared-component use. One bounded local workspace file follows catalogue switches;
-invalid settings are preserved with a visible fallback. Native detached windows
-and named presets remain outside scope.
-
-D113 styles that workspace with PhotoCraft/LightCraft-inspired charcoal/silver
-surfaces, recessed inputs, neutral thumbnail cards/selection and accessible
-Grid/List icon controls. Fonts, command paths and the Craft pin remain unchanged.
-
-D114 extends the desktop styling to the Folders hierarchy: unboxed disclosure
-chevrons, original monochrome icons and aligned branch/leaf indentation, retaining
-separate expansion/selection targets and keyboard controls.
-
-D116 identifies Smart Collections with the bundled monochrome sparkle icon in
-place of the visible `(Smart)` suffix. Accessible names and tooltips retain the
-type, and member counts keep their reserved space. Manual Collections use a
-matching bundled briefcase icon.

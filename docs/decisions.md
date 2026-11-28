@@ -1708,3 +1708,18 @@ filesystem entries and media operations; it returns a distinct error, and the
 existing per-command transaction rolls back all writes from that scan. The worker
 remains owned until rollback completes. CLI commands remain synchronous and do
 not accept an extra cancellation option.
+
+## D123 — Reconcile roadmap status before task completion (2026-11-28)
+
+Completed D122 progress/cancellation work remained in the roadmap's open backlog,
+and completed validation appeared under Next. The existing docs-track-code rule
+was not applied across all matching status statements.
+
+Make reconciliation an explicit coordinator completion step: identify relevant
+entries at task start, then search the roadmap and related guides for feature
+names, decision IDs and pending claims before reporting completion. Remove or
+move completed entries, split partial work and preserve validation limits and
+historical evidence. Workers identify affected entries in their handoffs; the
+coordinator records the result in the devlog, including a reason when no status
+change is needed. No separate user request is required. This is an agent workflow
+requirement; automated Rust checks cannot establish semantic accuracy of prose.

@@ -74,6 +74,12 @@ versions or promise planned features.
 - Workers run relevant checks and report exact commands, results and skipped checks.
   The coordinator runs `task ci` after integration, plus relevant visual, native or
   packaging checks, updates matching docs and appends `log/devlog.md`.
+- Before reporting completion, the coordinator reconciles all roadmap entries
+  affected by the task, following AGENTS.md section 7 (D123). Search existing
+  pending claims as well as adding completion evidence: remove completed work
+  from Next/backlog and retain only the unfinished portion of partial items.
+  Record the reconciliation in the devlog. This is required without a separate
+  user request; passing tests do not verify prose status.
 - Obtain an independent `reviewer` pass for changes to migrations, imports, catalogue
   replacement or sync recovery. Run it after the relevant implementation settles;
   its findings do not replace tests. The coordinator resolves findings before finishing.
@@ -85,7 +91,10 @@ as read-only. Success means `<observable behaviour>`. Verify with `<checks>` and
 report any dependency on another role.”
 
 Implementation handoffs include changed files and behaviour, test evidence,
-compatibility/recovery implications, and unresolved questions. Format findings also
+compatibility/recovery implications, unresolved questions, and affected roadmap
+entries/decision IDs with any status claims that need updating. Workers without
+shared-doc ownership report those changes for the coordinator to apply.
+Format findings also
 include sample names and byte offsets; UI changes identify inspected screenshots;
 release work identifies host/target and artifacts. Reviewer handoffs lead with
 concrete findings ordered by severity, with file/line, trigger and user impact.

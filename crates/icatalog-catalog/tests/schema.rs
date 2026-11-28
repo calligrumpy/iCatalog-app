@@ -404,9 +404,15 @@ fn source_round_trip_and_idempotent_ensure() {
         c.source(id).unwrap().unwrap().last_mount_path.as_deref(),
         Some("/mnt/disc")
     );
+    #[cfg(not(windows))]
     assert_eq!(
         c.source(id).unwrap().unwrap().device_label.as_deref(),
         Some("disc")
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        c.source(id).unwrap().unwrap().device_label.as_deref(),
+        Some("This Mac")
     );
     assert!(c.source_by_identity("nope").unwrap().is_none());
     assert!(c.source(999).unwrap().is_none());

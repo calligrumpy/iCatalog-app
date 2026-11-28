@@ -250,6 +250,16 @@ A 500 ms debounce and atomic temporary-file replacement handle saves. Geometry
 and visibility remain shell state, separate from catalogues and sync preferences.
 Tests inject temporary paths or use in-memory workspace controllers.
 
+Desktop Settings (D124) adds UI-only appearance and connection-preference sections.
+The appearance controller reads bounded versioned settings.json beside workspace.json,
+sets egui's System/Light/Dark preference and atomically saves explicit selections.
+It survives catalogue switches; headless fixtures use memory or injected temporary
+paths. Sync settings reuse the existing catalogue-bound .sync.toml helpers, with
+an explicit save and draft-only editing. Session-only security paths live in the
+active shell and are omitted from disk unless remembering is enabled. Commands,
+network transfers and catalogue data remain owned by their existing layers.
+
+
 Picker results carry typed intent and are applied only while the originating
 interaction remains valid. Existing engine command dispatch and annotation/replica
 permissions remain authoritative. egui/eframe and kittest remain at 0.37 with the

@@ -2,6 +2,29 @@
 
 Purpose: how to build, test, run and debug. Status vocabulary: **Decided** (owner decision or golden rule), **Proposed** (designed, not built), **Open** (unresolved). The `ivc`, `icatalog-catalog`, `icatalog-media`, `icatalog-engine`, `icatalog-sync`, `icatalog-cli` and `icatalog-ui` crates build today; `icatalog` also provides `sync-check` and `sync-resolve` for explicit, read-only sync inspection and durable conflict recovery.
 
+## Desktop Settings (D124)
+
+Open **iCatalog → Settings…** on macOS, or **File → Settings…** in the fallback
+menu; Command-comma (Ctrl-comma elsewhere) opens the same modal. Appearance offers
+System, Light and Dark, saved immediately for this computer across catalogues.
+`settings.json` is versioned, bounded to 4 KiB and stored beside `workspace.json`
+in the per-user application-data directory. `ICATALOG_UI_STATE_DIR` isolates both
+files for tests. Invalid files remain untouched until an explicit selection;
+failed saves leave the previous appearance active. View still owns panel controls.
+
+Under **Sync — current catalogue**, edit the server address, opening check and
+security paths, then choose **Save connection settings**. Saving performs no
+network operation. Close, X and Escape discard unsaved connection changes.
+The catalogue path identifies the scope; preferences remain in `.sync.toml` and
+never enter catalogue snapshots. Without path remembering, security files are
+available only during the current catalogue session. Opening checks with selected
+security files require remembering those paths. Connection settings are disabled
+while browsing a recovery backup. Sync and Connect retain their explicit actions.
+
+`task ui:test` covers persistence, failure/retry, keyboard/modal interactions,
+security paths and both themes/scales. `task ui:visual` includes Appearance and
+Sync settings; `task ui:smoke` checks native Settings and Command-comma.
+
 ## 1. Prerequisites
 
 - **Decided:** Rust toolchain, one Cargo workspace at the repo root.

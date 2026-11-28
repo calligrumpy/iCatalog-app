@@ -14,6 +14,7 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 - **Development agents (D59/D120)** — six project-scoped Codex roles in `.codex/agents/`: legacy-format research, media formats, catalogue/sync, native UI, release/deployment and independent read-only review. [Scope and usage](agents.md); roles run on demand and do not change feature priorities.
 - **M1 schema** — `icatalog-catalog`: schema v1-v9 with migrations, the model + CRUD for every table (including `source` with device provenance and source-rooted folders, D21), `AssetQuery`/`CatalogStats`; round-trip, FK-cascade, constraint, raw-bytes, migration and never-panic tests. The one open piece — the `ivc` import mapping — is M2 work, not schema work.
 - **Native platform qualification (D121)** — expanded migration/media/engine suites passed on Windows x64/ARM64, macOS ARM64, desktop Linux x64 and NAS musl x64/ARM64, alongside grouped Collection container persistence and three Linux package installation checks. [Evidence and limits](development.md#current-platform-qualification-d121). This covers builds, synthetic tests and packaging; browser, real-library benchmarks and native Windows/Linux GUI interaction remain open.
+- **Desktop Settings (D124)** — Appearance System/Light/Dark with computer-local persistence; explicit per-catalogue connection settings, opening-check and opt-in security paths; native menu and Command-comma shortcut. Saving preferences does not start sync.
 - **Browsing and scan responsiveness (D122)** — 512-item desktop paging, background visible-thumbnail decoding, and per-file Import/Update progress with cooperative cancellation and transactional rollback are implemented.
 
 ## 3. Implemented milestones and remaining gaps
@@ -108,7 +109,7 @@ and named presets remain outside scope.
 D113 styles that workspace with PhotoCraft/LightCraft-inspired charcoal/silver
 surfaces, recessed inputs, neutral thumbnail cards/selection and accessible
 Grid/List icon controls. D119 subsequently updated typography; command paths
-and the Craft pin remain unchanged.
+and the Craft pin remain unchanged. D124 adds a persistent System/Light/Dark choice in Settings.
 
 D114 extends the desktop styling to the Folders hierarchy: unboxed disclosure
 chevrons, original monochrome icons and aligned branch/leaf indentation, retaining

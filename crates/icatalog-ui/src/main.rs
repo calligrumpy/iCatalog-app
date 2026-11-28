@@ -12,6 +12,7 @@
     clippy::unreachable
 )]
 
+mod appearance;
 mod dates;
 mod dialog;
 mod dock_ui;
@@ -27,6 +28,7 @@ mod preview;
 mod rating;
 mod search_control;
 mod selection;
+mod settings;
 mod smart_collection;
 mod spacing;
 mod sync_ui;
@@ -247,6 +249,7 @@ struct NativeMenu {
     sync: muda::MenuItem,
     panels: Vec<(workspace::Panel, muda::CheckMenuItem)>,
     reset_layout: muda::MenuItem,
+    settings: muda::MenuItem,
 }
 #[cfg(not(target_os = "macos"))]
 type NativeMenu = ();
@@ -277,6 +280,8 @@ struct App {
     collapsed_devices: HashSet<String>,
     view_mode: ViewMode,
     workspace: workspace::Controller,
+    appearance: appearance::Controller,
+    settings_dialog: Option<settings::Dialog>,
     list_metadata: HashMap<i64, Option<list_row::Metadata>>,
     selection: selection::AssetSelection,
     pending_asset_selection: Option<selection::SelectedUids>,
@@ -412,6 +417,12 @@ fn install_native_menu(
         view_menu
             .append_items(&[&panels_menu, &reset_layout])
             .ok()?;
+        let settings = MenuItem::with_id(
+            "app.settings",
+            "Settings…",
+            true,
+            Some(Accelerator::new(Modifiers::META, Code::Comma)),
+        );
         let quit = MenuItem::with_id(
             "app.quit",
             format!("Quit {APP_NAME}"),
@@ -430,7 +441,7 @@ fn install_native_menu(
 
         // Route Quit/⌘Q through the same pending-worker close guard as the
         // window button. The predefined item calls NSApp terminate directly.
-        let built = app_menu.append(&quit).is_ok()
+        let built = app_menu.append_items(&[&settings, &quit]).is_ok()
             && file_menu
                 .append_items(&[&import, &update, &connect, &sync])
                 .is_ok()
@@ -474,6 +485,7 @@ fn install_native_menu(
             sync,
             panels,
             reset_layout,
+            settings,
         })
     }
     #[cfg(not(target_os = "macos"))]
@@ -491,6 +503,11 @@ impl App {
         let menu = install_native_menu(&cc.egui_ctx, menu_tx);
         let mut app = Self::with_menu(ctx, path, menu, menu_events);
         app.workspace = workspace::Controller::load_default();
+        app.appearance = appearance::Controller::load_default();
+        app.appearance.apply(&cc.egui_ctx);
+        if let Some(warning) = app.appearance.warning() {
+            app.status = warning.to_owned();
+        }
         app
     }
 
@@ -543,6 +560,8 @@ impl App {
             collapsed_devices: HashSet::new(),
             view_mode: ViewMode::Grid,
             workspace: workspace::Controller::default(),
+            appearance: appearance::Controller::default(),
+            settings_dialog: None,
             list_metadata: HashMap::new(),
             selection: selection::AssetSelection::default(),
             pending_asset_selection: None,
@@ -725,7 +744,10 @@ impl App {
         self.asset_filter = Some(q);
         self.replica = replica;
         self.set_menu_enabled(
-            self.worker.is_none() && self.create_collection.is_none() && self.sync_dialog.is_none(),
+            self.worker.is_none()
+                && self.settings_dialog.is_none()
+                && self.create_collection.is_none()
+                && self.sync_dialog.is_none(),
         );
         self.list_metadata.clear();
         if let Some(selected) = self.pending_asset_selection.take() {
@@ -831,6 +853,7 @@ impl App {
         self.can_edit_catalogue()
             && !self.pickers.pending()
             && self.worker.is_none()
+            && self.settings_dialog.is_none()
             && self.create_collection.is_none()
             && !self.preview.is_open()
     }
@@ -838,6 +861,7 @@ impl App {
     fn can_open_preview(&self) -> bool {
         !self.pickers.pending()
             && self.worker.is_none()
+            && self.settings_dialog.is_none()
             && self.create_collection.is_none()
             && self.sync_dialog.is_none()
             && self.conflict_dialog.is_none()
@@ -874,12 +898,11 @@ impl App {
         let disabled_reason = if !self.can_edit_catalogue() {
             Some("Preview fetching is unavailable while this catalogue is read-only or awaiting sync recovery. Cached previews remain viewable.".into())
         } else if url.is_empty() {
-            Some("Set the server address in File → Sync before fetching previews.".into())
+            Some("Set the server address in Settings before fetching previews.".into())
         } else {
             None
         };
-        let remembered =
-            self.sync_preferences.remember_security_files && self.sync_preferences.url == url;
+        let remembered = self.sync_preferences.url == url;
         Some(preview::FetchSource {
             path: self.path.clone(),
             asset_id: id,
@@ -898,21 +921,6 @@ impl App {
                 .flatten(),
             disabled_reason,
         })
-    }
-
-    fn set_check_on_open(&mut self, enabled: bool) {
-        let previous = self.sync_preferences.check_on_open;
-        self.sync_preferences.check_on_open = enabled;
-        if enabled
-            && (self.sync_preferences.token_file.is_some()
-                || self.sync_preferences.ca_file.is_some())
-        {
-            self.sync_preferences.remember_security_files = true;
-        }
-        if let Err(error) = sync_ui::save_preferences(&self.path, &self.sync_preferences) {
-            self.sync_preferences.check_on_open = previous;
-            self.status = format!("Cannot save sync preferences: {error}");
-        }
     }
 
     fn set_read_only(&mut self, enabled: bool) {
@@ -968,13 +976,11 @@ impl App {
         self.offline_editable = false;
         let mut params = Params::new();
         params.set("url", self.sync_url.clone());
-        if self.sync_preferences.remember_security_files {
-            if let Some(path) = &self.sync_preferences.token_file {
-                params.set("token-file", path);
-            }
-            if let Some(path) = &self.sync_preferences.ca_file {
-                params.set("ca-file", path);
-            }
+        if let Some(path) = &self.sync_preferences.token_file {
+            params.set("token-file", path);
+        }
+        if let Some(path) = &self.sync_preferences.ca_file {
+            params.set("ca-file", path);
         }
         match worker::Worker::start(self.path.clone(), "sync-check".into(), params) {
             Ok(worker) => {
@@ -1083,9 +1089,10 @@ impl App {
     }
 
     fn set_menu_enabled(&self, enabled: bool) {
-        let enabled = enabled && !self.pickers.pending();
+        let enabled = enabled && !self.pickers.pending() && self.settings_dialog.is_none();
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.menu {
+            menu.settings.set_enabled(self.can_open_settings());
             menu.import
                 .set_enabled(enabled && !self.replica && self.can_edit_catalogue());
             menu.update
@@ -1144,6 +1151,7 @@ impl App {
         if self.pickers.pending()
             || self.worker.is_some()
             || self.sync_job.is_some()
+            || self.settings_dialog.is_some()
             || self.create_collection.is_some()
             || self.sync_dialog.is_some()
             || self.catalogue_error.is_some()
@@ -1171,6 +1179,7 @@ impl App {
             return;
         }
         next.workspace = std::mem::take(&mut self.workspace);
+        next.appearance = std::mem::take(&mut self.appearance);
         next.menu = self.menu.take();
         let (_, empty_receiver) = std::sync::mpsc::channel();
         next.menu_events = std::mem::replace(&mut self.menu_events, empty_receiver);
@@ -1463,6 +1472,7 @@ impl App {
 
     fn ensure_selection_collection_membership(&mut self, retry_failed: bool) {
         if self.worker.is_some()
+            || self.settings_dialog.is_some()
             || self.create_collection.is_some()
             || (self.selection_membership_for.as_ref() == Some(&self.selection.ids)
                 && (self.selection_membership_loaded || !retry_failed))
@@ -1710,6 +1720,7 @@ impl App {
             return;
         };
         if self.worker.is_some()
+            || self.settings_dialog.is_some()
             || self.create_collection.is_some()
             || !matches!(&self.folder_sel, FolderSelection::Collections(ids) if ids == &[pending.id])
         {
@@ -2217,7 +2228,11 @@ impl App {
         mut layout: selection::AssetLayout,
         cells: &[egui::Rect],
     ) {
-        if self.worker.is_some() || self.create_collection.is_some() || self.preview.is_open() {
+        if self.worker.is_some()
+            || self.settings_dialog.is_some()
+            || self.create_collection.is_some()
+            || self.preview.is_open()
+        {
             return;
         }
         let (pressed, down, released, pointer, modifiers) = ui.input(|i| {
@@ -2726,7 +2741,11 @@ impl eframe::App for App {
             self.dirty = false;
         }
         let ctx = ui.ctx().clone();
-        if self.worker.is_some() || self.create_collection.is_some() || self.preview.is_open() {
+        if self.worker.is_some()
+            || self.settings_dialog.is_some()
+            || self.create_collection.is_some()
+            || self.preview.is_open()
+        {
             egui::DragAndDrop::clear_payload(&ctx);
             if let Some(marquee) = self.marquee.take() {
                 self.selection = marquee.base;
@@ -2747,6 +2766,7 @@ impl eframe::App for App {
             }
             if self.pickers.pending()
                 || self.worker.is_some()
+                || self.settings_dialog.is_some()
                 || self.create_collection.is_some()
                 || self.sync_dialog.is_some()
                 || self.preview.is_open()
@@ -2760,11 +2780,15 @@ impl eframe::App for App {
                 "file.update" if !self.replica && self.can_edit_catalogue() => {
                     action = Some(Action::Update)
                 }
+                "app.settings" => self.open_settings(),
                 "file.connect" => self.open_sync_dialog(true),
                 "file.sync" => self.open_sync_dialog(false),
                 id if id.starts_with("view.") => self.workspace_action(id),
                 _ => {}
             }
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
+            self.open_settings();
         }
         // Fallback toolbar menu when no native menu bar could be installed
         // (non-macOS today).
@@ -2773,6 +2797,7 @@ impl eframe::App for App {
                 egui::MenuBar::new().ui(ui, |ui| {
                     ui.menu_button("File", |ui| {
                         let available = self.worker.is_none()
+                            && self.settings_dialog.is_none()
                             && self.create_collection.is_none()
                             && self.sync_dialog.is_none()
                             && !self.ctx.is_read_only();
@@ -2790,15 +2815,13 @@ impl eframe::App for App {
                             ui.close();
                             self.open_sync_dialog(false);
                         }
-                        ui.add_enabled_ui(available && !self.sync_url.trim().is_empty(), |ui| {
-                            let mut check_on_open = self.sync_preferences.check_on_open;
-                            if ui
-                                .checkbox(&mut check_on_open, "Check for updates when opening")
-                                .changed()
-                            {
-                                self.set_check_on_open(check_on_open);
-                            }
-                        });
+                        if ui
+                            .add_enabled(self.can_open_settings(), egui::Button::new("Settings…"))
+                            .clicked()
+                        {
+                            ui.close();
+                            self.open_settings();
+                        }
                         ui.separator();
                         if ui
                             .add_enabled(
@@ -2852,7 +2875,7 @@ impl eframe::App for App {
                             self.start_opening_sync_check();
                         }
                         if ui.button("Connection settings…").clicked() {
-                            self.open_sync_dialog(false);
+                            self.open_connection_settings();
                         }
                     });
                     ui.collapsing("Details", |ui| {
@@ -2930,7 +2953,7 @@ impl eframe::App for App {
                             self.open_sync_dialog(false);
                         }
                         if ui.button("Connection settings…").clicked() {
-                            self.open_sync_dialog(false);
+                            self.open_connection_settings();
                         }
                         if let Some(backup) = self.recovery_backup.clone() {
                             if ui.button("Open recovery backup read-only").clicked() {
@@ -3026,6 +3049,7 @@ impl eframe::App for App {
         if let Some(params) = collection_command {
             self.run_command("collection", &params);
         }
+        self.settings_modal(&ctx);
         self.create_collection_modal(&ctx);
         self.sync_modal(&ctx);
         self.conflict_modal(&ctx);

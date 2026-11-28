@@ -8,6 +8,8 @@ pub(super) enum Intent {
     Destination,
     SyncToken,
     SyncCa,
+    SettingsToken,
+    SettingsCa,
     ConflictToken,
     ConflictCa,
     PreviewToken,
@@ -90,6 +92,7 @@ impl App {
         if !answers.is_empty() {
             self.set_menu_enabled(
                 self.worker.is_none()
+                    && self.settings_dialog.is_none()
                     && self.create_collection.is_none()
                     && self.sync_dialog.is_none()
                     && !self.preview.is_open(),
@@ -120,6 +123,17 @@ impl App {
                                 }
                             }
                         }
+                        Intent::SettingsToken | Intent::SettingsCa => {
+                            if let Some(dialog) = &mut self.settings_dialog {
+                                match intent {
+                                    Intent::SettingsToken => dialog.token_file = Some(path),
+                                    Intent::SettingsCa => dialog.ca_file = Some(path),
+                                    _ => {}
+                                }
+                                dialog.error = None;
+                                dialog.saved = false;
+                            }
+                        }
                         Intent::ConflictToken | Intent::ConflictCa => {
                             if let Some(dialog) = &mut self.conflict_dialog {
                                 if self.worker.is_none() {
@@ -143,6 +157,11 @@ impl App {
                     match intent {
                         Intent::Destination | Intent::SyncToken | Intent::SyncCa => {
                             if let Some(dialog) = &mut self.sync_dialog {
+                                dialog.error = Some(message.clone());
+                            }
+                        }
+                        Intent::SettingsToken | Intent::SettingsCa => {
+                            if let Some(dialog) = &mut self.settings_dialog {
                                 dialog.error = Some(message.clone());
                             }
                         }
@@ -230,6 +249,49 @@ mod tests {
             Some("replacement.token".into())
         );
         assert!(app.sync_dialog.as_ref().unwrap().error.is_none());
+    }
+
+    #[test]
+    fn settings_picker_routes_drafts_and_ignores_late_answers() {
+        let mut app = app();
+        app.open_settings();
+        answer(
+            &mut app,
+            Intent::SettingsToken,
+            Answer::Paths(vec!["/synthetic/token".into()]),
+        );
+        app.poll_pickers();
+        assert_eq!(
+            app.settings_dialog.as_ref().unwrap().token_file,
+            Some("/synthetic/token".into())
+        );
+        assert!(app.sync_preferences.token_file.is_none());
+        answer(&mut app, Intent::SettingsToken, Answer::Cancelled);
+        app.poll_pickers();
+        assert!(app.settings_dialog.as_ref().unwrap().token_file.is_some());
+        answer(
+            &mut app,
+            Intent::SettingsCa,
+            Answer::Unavailable("synthetic".into()),
+        );
+        app.poll_pickers();
+        assert!(app
+            .settings_dialog
+            .as_ref()
+            .unwrap()
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("synthetic"));
+        answer(
+            &mut app,
+            Intent::SettingsCa,
+            Answer::Paths(vec!["/synthetic/ca.pem".into()]),
+        );
+        app.settings_dialog = None;
+        app.poll_pickers();
+        assert!(app.settings_dialog.is_none());
+        assert!(app.sync_preferences.ca_file.is_none());
     }
 
     #[test]

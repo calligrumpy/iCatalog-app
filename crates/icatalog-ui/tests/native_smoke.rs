@@ -294,6 +294,31 @@ fn native_menu_dialog_update_and_quit() {
         if appMenuName is not "{APP_NAME}" then error "Expected {APP_NAME} app menu, got: " & appMenuName
         if not (exists menu item "Quit {APP_NAME}" of menu 1 of menu bar item 2 of menu bar 1) then error "No routed Quit menu item"
         log "Application menu name verified"
+        if not (exists menu item "Settings…" of menu 1 of menu bar item 2 of menu bar 1) then error "No Settings menu item"
+        click menu item "Settings…" of menu 1 of menu bar item 2 of menu bar 1
+        repeat 200 times
+            if not (enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1) then exit repeat
+            delay 0.05
+        end repeat
+        if enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then error "Settings did not open"
+        key code 53
+        repeat 200 times
+            if enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
+            delay 0.05
+        end repeat
+        keystroke "," using command down
+        repeat 200 times
+            if not (enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1) then exit repeat
+            delay 0.05
+        end repeat
+        if enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then error "Settings shortcut did not open"
+        key code 53
+        repeat 200 times
+            if enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
+            delay 0.05
+        end repeat
+        if not (enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1) then error "Settings did not close"
+
         click menu bar item "File" of menu bar 1
         click menu item "Update" of menu "File" of menu bar item "File" of menu bar 1
         log "Update clicked"

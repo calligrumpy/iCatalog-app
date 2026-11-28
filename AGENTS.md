@@ -275,3 +275,12 @@ Previous/Next controls. Visible thumbnails decode in a bounded background
 worker; stale results are ignored after refresh. Import/Update show per-file
 progress and support cooperative Cancel scan, which rolls back the whole command
 transaction. Selection is page-scoped. CLI list/find remain unchanged.
+
+
+D124 adds Settings… (native macOS app menu/Command-comma; fallback File menu).
+Appearance System/Light/Dark persists in bounded local settings.json beside the
+workspace file. Sync — current catalogue explicitly saves .sync.toml preferences
+without starting a transfer; unsaved connection drafts are discarded on close.
+Security paths can remain session-only or be remembered by opt-in; opening checks
+with selected files require remembering paths. View keeps layout controls.
+No catalogue/schema/protocol change. See docs/development.md for behavior/tests.

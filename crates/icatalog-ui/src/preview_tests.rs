@@ -422,3 +422,23 @@ fn pending_preview_fetch_blocks_dismissal_quit_and_other_commands() {
     settle(&mut h);
     assert!(h.state_mut().close_allowed());
 }
+
+#[test]
+fn preview_uses_session_only_security_for_the_matching_server() {
+    let fixture = Fixture::new();
+    make_uncached_replica(&fixture);
+    let mut h = fixture.harness([800.0, 600.0]);
+    let token = fixture.dir.path().join("token.txt");
+    let ca = fixture.dir.path().join("ca.pem");
+    h.state_mut().sync_url = "https://nas.example".into();
+    h.state_mut().sync_preferences.url = "https://nas.example".into();
+    h.state_mut().sync_preferences.token_file = Some(token.to_str().unwrap().into());
+    h.state_mut().sync_preferences.ca_file = Some(ca.to_str().unwrap().into());
+    assert!(!h.state().sync_preferences.remember_security_files);
+    let source = h.state_mut().preview_fetch_source(1).unwrap();
+    assert_eq!(source.token_file, Some(token));
+    assert_eq!(source.ca_file, Some(ca));
+    h.state_mut().sync_url = "https://other.example".into();
+    let source = h.state_mut().preview_fetch_source(1).unwrap();
+    assert!(source.token_file.is_none() && source.ca_file.is_none());
+}

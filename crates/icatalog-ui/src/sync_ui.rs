@@ -6,7 +6,7 @@ use icatalog_engine::{EngineError, Outcome};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-const MAX_URL_BYTES: usize = 8192;
+pub(super) const MAX_URL_BYTES: usize = 8192;
 const MAX_SETTINGS_BYTES: usize = MAX_URL_BYTES * 3 + 512;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -166,8 +166,14 @@ pub(super) fn load_preferences(path: &Path, catalogue_id: &str) -> Result<SyncPr
         url: stored.url,
         check_on_open: stored.check_on_open,
         remember_security_files: stored.remember_security_files,
-        token_file: stored.token_file,
-        ca_file: stored.ca_file,
+        token_file: stored
+            .remember_security_files
+            .then_some(stored.token_file)
+            .flatten(),
+        ca_file: stored
+            .remember_security_files
+            .then_some(stored.ca_file)
+            .flatten(),
     })
 }
 
@@ -247,7 +253,10 @@ fn save_url(path: &Path, catalogue_id: &str, url: &str) -> Result<(), String> {
     save_preferences(path, &prefs)
 }
 
-fn preference_file_path(path: Option<&Path>, remember: bool) -> Result<Option<String>, String> {
+pub(super) fn preference_file_path(
+    path: Option<&Path>,
+    remember: bool,
+) -> Result<Option<String>, String> {
     if !remember {
         return Ok(None);
     }
@@ -345,6 +354,7 @@ impl App {
             return;
         }
         if self.worker.is_some()
+            || self.settings_dialog.is_some()
             || self.create_collection.is_some()
             || self.sync_dialog.is_some()
             || self.ctx.is_read_only()
@@ -381,8 +391,6 @@ impl App {
         };
         let mut submit = false;
         let mut close = false;
-        let mut save_settings = false;
-        let mut address_changed = false;
         let modal_id = egui::Id::unique("client_sync");
         let area = egui::Modal::default_area(modal_id)
             .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 32.0))
@@ -414,7 +422,6 @@ impl App {
                     dialog.token_file = None;
                     dialog.ca_file = None;
                     dialog.remember_security_files = false;
-                    address_changed = true;
                 }
                 let enter = address.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.small("Use HTTPS for remote credentials. HTTP is available on trusted networks.");
@@ -465,7 +472,6 @@ impl App {
                 }
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    save_settings = ui.button("Save settings").clicked();
                     close |= ui.button(if dialog.result.is_some() { "Close" } else { "Cancel" }).clicked();
                     let valid = !dialog.url.trim().is_empty()
                         && if dialog.clone { dialog.destination.is_some() && dialog.result.is_none() }
@@ -492,31 +498,6 @@ impl App {
             ctx.request_repaint();
             dialog.last_rect = Some(response.response.rect);
         }
-        if save_settings {
-            let saved = (|| {
-                let mut prefs = self.sync_preferences.clone();
-                prefs.url = dialog.url.trim().to_owned();
-                prefs.remember_security_files = dialog.remember_security_files;
-                prefs.token_file = preference_file_path(
-                    dialog.token_file.as_deref(),
-                    dialog.remember_security_files,
-                )?;
-                prefs.ca_file = preference_file_path(
-                    dialog.ca_file.as_deref(),
-                    dialog.remember_security_files,
-                )?;
-                save_preferences(&self.path, &prefs)?;
-                Ok::<_, String>(prefs)
-            })();
-            match saved {
-                Ok(prefs) => {
-                    self.sync_preferences = prefs;
-                    self.sync_url = self.sync_preferences.url.clone();
-                    dialog.error = None;
-                }
-                Err(error) => dialog.error = Some(format!("Cannot save settings: {error}")),
-            }
-        }
         if !picking
             && !self.pickers.pending()
             && !dialog.pending
@@ -526,9 +507,6 @@ impl App {
             self.set_menu_enabled(self.worker.is_none());
         } else if submit && !self.pickers.pending() && !dialog.pending {
             self.start_sync();
-        }
-        if address_changed {
-            self.set_check_on_open(false);
         }
     }
 
@@ -972,10 +950,7 @@ impl App {
         let mut prefs = self.sync_preferences.clone();
         prefs.url = dialog.url.trim().to_owned();
         prefs.remember_security_files = dialog.remember_security_files;
-        prefs.token_file = match preference_file_path(
-            dialog.token_file.as_deref(),
-            dialog.remember_security_files,
-        ) {
+        prefs.token_file = match preference_file_path(dialog.token_file.as_deref(), true) {
             Ok(path) => path,
             Err(error) => {
                 if let Some(d) = &mut self.conflict_dialog {
@@ -984,16 +959,15 @@ impl App {
                 return;
             }
         };
-        prefs.ca_file =
-            match preference_file_path(dialog.ca_file.as_deref(), dialog.remember_security_files) {
-                Ok(path) => path,
-                Err(error) => {
-                    if let Some(d) = &mut self.conflict_dialog {
-                        d.error = Some(error);
-                    }
-                    return;
+        prefs.ca_file = match preference_file_path(dialog.ca_file.as_deref(), true) {
+            Ok(path) => path,
+            Err(error) => {
+                if let Some(d) = &mut self.conflict_dialog {
+                    d.error = Some(error);
                 }
-            };
+                return;
+            }
+        };
         if let Err(error) = save_preferences(&self.path, &prefs) {
             if let Some(d) = &mut self.conflict_dialog {
                 d.error = Some(format!("Cannot save settings: {error}"));
@@ -1299,29 +1273,22 @@ impl App {
         // A failed clone never changes the current catalogue's connection.
         if !job.clone || result.is_ok() {
             self.sync_url = job.url;
+            if self.sync_preferences.url != self.sync_url {
+                self.sync_preferences.check_on_open = false;
+            }
             self.sync_preferences.url = self.sync_url.clone();
             if let Some(dialog) = &self.sync_dialog {
                 self.sync_preferences.remember_security_files = dialog.remember_security_files;
                 self.sync_preferences.token_file = dialog
-                    .remember_security_files
-                    .then(|| {
-                        dialog
-                            .token_file
-                            .as_deref()
-                            .and_then(Path::to_str)
-                            .map(str::to_owned)
-                    })
-                    .flatten();
+                    .token_file
+                    .as_deref()
+                    .and_then(Path::to_str)
+                    .map(str::to_owned);
                 self.sync_preferences.ca_file = dialog
-                    .remember_security_files
-                    .then(|| {
-                        dialog
-                            .ca_file
-                            .as_deref()
-                            .and_then(Path::to_str)
-                            .map(str::to_owned)
-                    })
-                    .flatten();
+                    .ca_file
+                    .as_deref()
+                    .and_then(Path::to_str)
+                    .map(str::to_owned);
             }
             if let Err(error) = save_preferences(&self.path, &self.sync_preferences) {
                 message.push_str(&format!("\nCannot remember server address: {error}"));

@@ -200,6 +200,7 @@ impl App {
     pub(crate) fn workspace_blocked(&self) -> bool {
         self.worker.is_some()
             || self.pickers.pending()
+            || self.settings_dialog.is_some()
             || self.create_collection.is_some()
             || self.sync_dialog.is_some()
             || self.conflict_dialog.is_some()

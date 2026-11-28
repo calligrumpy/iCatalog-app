@@ -185,11 +185,17 @@ The dialog shows the command result, backup paths and any conflict keys in selec
 
 For CLI use, close the app, run `icatalog sync … --url …`, then reopen it. Supply `--url` on every CLI invocation. Sync is explicit, so other computers see your changes after they run their own sync.
 
+**Settings… → Sync — current catalogue** lets you save the server address and
+connection options without starting a sync. Close, X or Escape discards unsaved
+connection changes. Editing the address clears security paths and the opening
+check in the draft; saving commits those changes.
+
 The desktop remembers the URL and options in a versioned, catalogue-ID-bound `<catalogue>.sync.toml` file beside the local catalogue, using bounded, atomic replacement. **Remember token and CA file paths on this computer** opts in to saving absolute token/CA paths; token contents are never stored. The required-sync marker comes from the recovery journal; choosing to browse read-only is transient rather than a saved preference. The settings file is not part of the synced database. Existing `.sync-url` files migrate with check-on-open and security-path remembering disabled. If saving settings fails, the dialog reports it separately; the completed sync still stands. Moving/renaming a catalogue requires moving its settings too. A malformed or wrong-catalogue settings file is reported rather than applied.
 
 ### Optional check when opening
 
-In File → Sync…, enable **Check for updates when opening** to check this local
+In **Settings… → Sync — current catalogue**, enable **Check for updates when opening**
+and choose **Save connection settings** to check this local
 catalogue against its saved server when you next open it. The check runs for a
 tracked replica after checking local recovery state; an untracked catalogue
 skips it. The check does not replace the catalogue. If it finds server changes
@@ -202,7 +208,8 @@ editing. A required-sync marker cannot be cleared this way.
 
 Security file paths are remembered only when **Remember security file paths**
 is enabled in the dialog; the token contents are never stored. If this option
-is off, the opening check uses only the saved URL. For an authenticated or
+is off, selected files remain available for the current catalogue session only.
+An opening check with selected security files requires remembering their paths. For an authenticated or
 private-CA server, enable path remembering and select the relevant files, or
 open File → Sync… and select them in that dialog.
 

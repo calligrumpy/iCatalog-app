@@ -128,7 +128,7 @@ fn failed_opening_check_without_prior_latch_fails_closed_with_retry_and_details(
     assert!(h.get_by_label("Retry check").rect().is_positive());
     h.get_by_label("Connection settings…").click();
     settle(&mut h);
-    assert!(h.state().sync_dialog.is_some());
+    assert!(h.state().settings_dialog.is_some());
 }
 
 #[test]
@@ -358,14 +358,14 @@ fn remembered_security_paths_are_opt_in_and_restore_without_storing_contents() {
     let fixture = Fixture::new();
     for (theme, scale) in [(egui::Theme::Dark, 1.0), (egui::Theme::Light, 2.0)] {
         let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
-        h.state_mut().open_sync_dialog(false);
+        h.state_mut().open_settings();
         settle(&mut h);
-        h.get_by_label("Security settings").click();
+        h.get_by_label("Sync — current catalogue").click();
         settle(&mut h);
         let token: PathBuf = "/synthetic/security/token.txt".into();
         let ca: PathBuf = "/synthetic/security/ca.pem".into();
         {
-            let dialog = h.state_mut().sync_dialog.as_mut().unwrap();
+            let dialog = h.state_mut().settings_dialog.as_mut().unwrap();
             dialog.token_file = Some(token.clone());
             dialog.ca_file = Some(ca.clone());
         }
@@ -374,22 +374,22 @@ fn remembered_security_paths_are_opt_in_and_restore_without_storing_contents() {
             .rect()
             .is_positive());
         h.state_mut()
-            .sync_dialog
+            .settings_dialog
             .as_mut()
             .unwrap()
             .remember_security_files = true;
-        h.get_by_label("Save settings").click_accesskit();
+        h.get_by_label("Save connection settings").click_accesskit();
         settle(&mut h);
         assert!(
             h.state().sync_preferences.remember_security_files,
             "{} / {:?}",
             h.state().status,
             h.state()
-                .sync_dialog
+                .settings_dialog
                 .as_ref()
                 .and_then(|dialog| dialog.error.clone())
         );
-        h.get_by_label("Cancel").click();
+        h.get_by_label("Close").click();
         settle(&mut h);
         h.state_mut().open_sync_dialog(false);
         settle(&mut h);
@@ -414,7 +414,7 @@ fn remembered_security_paths_are_opt_in_and_restore_without_storing_contents() {
 }
 
 #[test]
-fn changing_server_address_clears_credentials_and_disables_opening_check() {
+fn changing_sync_draft_address_clears_credentials_without_changing_saved_preferences() {
     let fixture = Fixture::new();
     let id = catalogue_id(&fixture.path());
     let old = sync_ui::SyncPreferences {
@@ -435,11 +435,10 @@ fn changing_server_address_clears_credentials_and_disables_opening_check() {
     let dialog = h.state().sync_dialog.as_ref().unwrap();
     assert!(dialog.token_file.is_none() && dialog.ca_file.is_none());
     assert!(!dialog.remember_security_files);
-    assert!(!h.state().sync_preferences.check_on_open);
-    assert!(
-        !sync_ui::load_preferences(&fixture.path(), &id)
-            .unwrap()
-            .check_on_open
+    assert!(h.state().sync_preferences.check_on_open);
+    assert_eq!(
+        sync_ui::load_preferences(&fixture.path(), &id).unwrap(),
+        old
     );
 }
 
@@ -1322,7 +1321,8 @@ fn security_files_reach_clone_and_sync_workers_without_saving_credentials() {
     settle(&mut h);
     menu(&mut h, "Sync…");
     let d = h.state_mut().sync_dialog.as_mut().unwrap();
-    assert!(d.token_file.is_none() && d.ca_file.is_none());
+    assert_eq!(d.token_file.as_ref(), Some(&token_path));
+    assert!(d.ca_file.is_none());
     d.token_file = Some(wrong_path.clone());
     settle(&mut h);
     h.get_by_label("Sync now").click();
@@ -1346,7 +1346,7 @@ fn security_files_reach_clone_and_sync_workers_without_saving_credentials() {
             .rating,
         4
     );
-    h.state_mut().sync_dialog.as_mut().unwrap().token_file = Some(token_path);
+    h.state_mut().sync_dialog.as_mut().unwrap().token_file = Some(token_path.clone());
     settle(&mut h);
     h.get_by_label("Sync now").click();
     settle(&mut h);
@@ -1356,9 +1356,69 @@ fn security_files_reach_clone_and_sync_workers_without_saving_credentials() {
         h.state().status
     );
     assert!(!h.state().status.contains(token));
+    assert_eq!(
+        h.state().sync_preferences.token_file.as_deref(),
+        token_path.to_str()
+    );
+    assert!(
+        sync_ui::load_preferences(&client_path, &catalogue_id(&client_path))
+            .unwrap()
+            .token_file
+            .is_none()
+    );
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    h.state_mut().start_opening_sync_check();
+    settle(&mut h);
+    assert!(
+        h.state().sync_check_error.is_none(),
+        "{:?}",
+        h.state().sync_check_error
+    );
+    assert_eq!(
+        h.state().sync_preferences.token_file.as_deref(),
+        token_path.to_str()
+    );
     let canonical = Context::open(fixture.path()).unwrap();
     assert_eq!(
         canonical.catalog().annotation(1).unwrap().unwrap().rating,
         4
     );
+}
+
+#[test]
+fn conflict_apply_preserves_session_security_paths_without_persisting_them() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    let token = fixture.dir.path().join("session-token.txt");
+    let ca = fixture.dir.path().join("session-ca.pem");
+    h.state_mut().conflict_dialog = Some(sync_ui::ConflictDialog {
+        conflicts: vec![],
+        session_id: Some("synthetic-missing-session".into()),
+        total_conflicts: 0,
+        page: 0,
+        page_size: 25,
+        selected_conflict: 0,
+        all_choices_made: true,
+        error: None,
+        recovery_backup: None,
+        url: "https://127.0.0.1:1".into(),
+        token_file: Some(token.clone()),
+        ca_file: Some(ca.clone()),
+        remember_security_files: false,
+    });
+    settle(&mut h);
+    h.get_by_label("Apply choices and sync").click();
+    settle(&mut h);
+    // Missing session/files make the operation fail normally; even a failed
+    // Apply must retain the selected paths so the same session can retry.
+    assert_eq!(
+        h.state().sync_preferences.token_file.as_deref(),
+        token.to_str()
+    );
+    assert_eq!(h.state().sync_preferences.ca_file.as_deref(), ca.to_str());
+    let stored =
+        sync_ui::load_preferences(&fixture.path(), &catalogue_id(&fixture.path())).unwrap();
+    assert!(stored.token_file.is_none() && stored.ca_file.is_none());
+    assert!(!stored.remember_security_files);
 }

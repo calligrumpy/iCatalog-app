@@ -11,6 +11,8 @@ mod max_rating_tests;
 mod preview_tests;
 #[path = "search_tests.rs"]
 mod search_tests;
+#[path = "settings_tests.rs"]
+mod settings_tests;
 #[path = "../tests/support/mod.rs"]
 mod support;
 #[path = "workspace_tests.rs"]
@@ -2835,6 +2837,29 @@ fn visual_snapshots() {
     security.run();
     security.snapshot("catalogue-sync-security");
     results.extend(security.take_snapshot_results());
+    for (suffix, theme) in [("dark", egui::Theme::Dark), ("light", egui::Theme::Light)] {
+        let mut settings = sync_fixture.harness_with_display([800.0, 600.0], 1.0, theme);
+        settings.state_mut().open_settings();
+        settle(&mut settings);
+        settings.event(egui::Event::PointerGone);
+        settings.run();
+        settings.snapshot(format!("catalogue-settings-appearance-{suffix}"));
+        results.extend(settings.take_snapshot_results());
+        settings.get_by_label("Sync — current catalogue").click();
+        settle(&mut settings);
+        // Stable synthetic display path; no settings save occurs in this fixture.
+        settings.state_mut().path = PathBuf::from("/catalogues/Library.icatalog");
+        let dialog = settings.state_mut().settings_dialog.as_mut().unwrap();
+        dialog.url = "https://nas:8443".into();
+        dialog.token_file = Some("/security/icatalog-token.txt".into());
+        dialog.ca_file = Some("/security/nas-ca.pem".into());
+        dialog.remember_security_files = true;
+        dialog.check_on_open = true;
+        settings.event(egui::Event::PointerGone);
+        settings.run();
+        settings.snapshot(format!("catalogue-settings-sync-{suffix}"));
+        results.extend(settings.take_snapshot_results());
+    }
     let mut docked = rich_fixture.harness([1100.0, 720.0]);
     docked
         .get(

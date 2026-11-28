@@ -1723,3 +1723,41 @@ historical evidence. Workers identify affected entries in their handoffs; the
 coordinator records the result in the devlog, including a reason when no status
 change is needed. No separate user request is required. This is an agent workflow
 requirement; automated Rust checks cannot establish semantic accuracy of prose.
+
+
+## D124 — Desktop Settings modal (2026-11-28)
+
+Add Settings… to the native macOS iCatalog menu (Command-comma) and the fallback
+File menu (platform command-comma). The existing modal style has Appearance and
+Sync — current catalogue sections. Appearance selects System/Light/Dark and saves
+immediately; System is the default. One bounded, versioned settings.json beside
+workspace.json stores this computer's choice across catalogues. Invalid files
+fall back visibly to System and remain untouched until an explicit selection;
+failed atomic saves retain the active preference. This extends D113's original
+system-only appearance. View retains panel visibility and Reset Layout.
+
+Connection settings reuse the catalogue-ID-bound .sync.toml file. Save connection
+settings validates and atomically writes the server address, opening-check option
+and opt-in security paths without dispatching sync. Closing/Escape/X discards
+unsaved connection drafts; changing an address clears security paths and the
+opening-check flag in the draft. Sync/Connect retain operation-specific security
+controls, but their standalone Save settings button is removed. An actual sync
+attempt to a different address disables the saved opening check. Session-only
+security paths remain available to sync, retry checks and preview fetches until
+this catalogue session ends; only opted-in paths survive restart. Enabling an
+opening check with selected security files requires remembering their paths.
+No token contents, appearance choices or connection preferences enter catalogue
+snapshots. No schema, protocol, dependency, CLI or engine-command change: these
+are local shell preferences, and transfers still use existing L3 commands.
+
+Modal guards cover commands, workspace changes, Finder catalogue switching and
+native pickers. Connection settings are unavailable while viewing a recovery
+backup; appearance remains available. Checks cover persistence, invalid input,
+failed writes/retry, explicit save versus discard, session credentials, native
+menu/shortcut routing, and layout in both themes at 1×/1.5×/2×.
+
+Validation: final `task ci` passed (including 189 UI tests), `task ui:visual`
+passed against nine reviewed changed/new snapshots, and native macOS
+`task ui:smoke` passed both checks including Settings menu/Command-comma.
+Independent review found no remaining issues after session-path fixes. Native
+Windows/Linux Settings interaction and wasm were not run.

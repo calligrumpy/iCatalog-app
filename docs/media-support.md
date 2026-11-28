@@ -106,7 +106,8 @@ not certify that the source is corrupt or unsupported by its authoring app.
 Tests use generated synthetic documents: extraction preference, missing/damaged
 preview fallbacks, RAW conversion, orientation, truncation/oversized inputs,
 annotation-preserving Update, cache invalidation and offline stored-preview use.
-Real-camera and application-version coverage remains to be expanded. Native
-Linux x86-64/ARM64 musl and browser runtime qualification must be run before
-claiming those platforms for this new dependency graph; RAW's Rayon use needs
-particular browser review. This change does not establish wasm support.
+Real-camera and application-version coverage remains to be expanded. D121
+passed native Linux x86-64/ARM64 musl build and synthetic media test suites,
+plus container lifecycle tests with generated media. Representative RAW-library
+benchmarks and browser runtime qualification remain open; RAW's Rayon use needs
+particular browser review. This does not establish wasm support.

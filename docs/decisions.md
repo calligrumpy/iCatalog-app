@@ -1680,3 +1680,5 @@ The first expanded Windows runs exposed two pre-existing catalogue test assertio
 that expected Unix mount roots from macOS-style fixture paths. The host-specific
 `device_of` implementation correctly returns the Windows root for those foreign
 paths. Tests now assert each host behavior without changing production code.
+
+Final D121 validation: [artifact-only release run 46172707782](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46172707782) passed Windows x64/ARM64, macOS ARM64, desktop Linux x64, native NAS musl x64/ARM64 and Debian/Fedora/Arch install checks. [UI run 46147477437](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477437), [NAS run 46147477451](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477451) and [container run 46147477461](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477461) passed on the validation branch. Local `task ci` and `task ui:visual` passed. No release was published.

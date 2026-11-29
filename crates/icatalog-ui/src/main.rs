@@ -269,6 +269,7 @@ struct App {
     collections: Vec<Collection>,
     collection_counts: HashMap<i64, i64>,
     create_collection: Option<CreateCollectionDialog>,
+    delete_collection: Option<DeleteCollectionDialog>,
     asset_collections: HashSet<i64>,
     selection_collection_members: HashMap<i64, HashSet<i64>>,
     selection_membership_for: Option<HashSet<i64>>,
@@ -373,6 +374,13 @@ struct CreateCollectionDialog {
     error: Option<String>,
     pending: bool,
     focus_name: bool,
+}
+
+struct DeleteCollectionDialog {
+    id: i64,
+    name: String,
+    pending: bool,
+    error: Option<String>,
 }
 
 struct DraggedAsset {
@@ -549,6 +557,7 @@ impl App {
             collections: Vec::new(),
             collection_counts: HashMap::new(),
             create_collection: None,
+            delete_collection: None,
             asset_collections: HashSet::new(),
             selection_collection_members: HashMap::new(),
             selection_membership_for: None,
@@ -747,6 +756,7 @@ impl App {
             self.worker.is_none()
                 && self.settings_dialog.is_none()
                 && self.create_collection.is_none()
+                && self.delete_collection.is_none()
                 && self.sync_dialog.is_none(),
         );
         self.list_metadata.clear();
@@ -855,6 +865,7 @@ impl App {
             && self.worker.is_none()
             && self.settings_dialog.is_none()
             && self.create_collection.is_none()
+            && self.delete_collection.is_none()
             && !self.preview.is_open()
     }
 
@@ -863,6 +874,7 @@ impl App {
             && self.worker.is_none()
             && self.settings_dialog.is_none()
             && self.create_collection.is_none()
+            && self.delete_collection.is_none()
             && self.sync_dialog.is_none()
             && self.conflict_dialog.is_none()
             && self.sync_decision.is_none()
@@ -1295,7 +1307,30 @@ impl App {
                 }
             }
         }
-        self.set_menu_enabled(self.create_collection.is_none());
+        if let Some(dialog) = self
+            .delete_collection
+            .as_mut()
+            .filter(|dialog| dialog.pending)
+        {
+            match &result {
+                Ok(_) => {
+                    let id = dialog.id;
+                    self.delete_collection = None;
+                    if let FolderSelection::Collections(ids) = &mut self.folder_sel {
+                        ids.retain(|selected| *selected != id);
+                        if ids.is_empty() {
+                            self.folder_sel = FolderSelection::All;
+                        }
+                    }
+                    self.collection_anchor = None;
+                }
+                Err(error) => {
+                    dialog.pending = false;
+                    dialog.error = Some(error.to_string());
+                }
+            }
+        }
+        self.set_menu_enabled(self.create_collection.is_none() && self.delete_collection.is_none());
         self.status = match result {
             Ok(outcome) => outcome.render(),
             Err(error) => error.to_string(),
@@ -1567,6 +1602,7 @@ impl App {
         let mut double_clicked = None;
         let mut edit_rules = None;
         let mut rename = None;
+        let mut delete = None;
         let selected_ids: HashSet<i64> = match &self.folder_sel {
             FolderSelection::Collections(ids) => ids.iter().copied().collect(),
             _ => HashSet::new(),
@@ -1645,6 +1681,16 @@ impl App {
                                     ui.close();
                                 }
                             }
+                            if ui
+                                .add_enabled(enabled && !self.replica, egui::Button::new("Delete…"))
+                                .on_disabled_hover_text(
+                                    "Delete this Collection on the server catalogue",
+                                )
+                                .clicked()
+                            {
+                                delete = Some((collection.id, collection.name.clone()));
+                                ui.close();
+                            }
                         });
                         if self.can_edit() && collection.rules.is_none() {
                             if row.dnd_hover_payload::<DraggedAsset>().is_some() {
@@ -1711,6 +1757,16 @@ impl App {
             });
             self.set_menu_enabled(false);
         }
+        if let Some((id, name)) = delete {
+            self.pending_collection_toggle = None;
+            self.delete_collection = Some(DeleteCollectionDialog {
+                id,
+                name,
+                pending: false,
+                error: None,
+            });
+            self.set_menu_enabled(false);
+        }
         self.finish_collection_toggle(ui.ctx());
         command
     }
@@ -1741,6 +1797,7 @@ impl App {
         };
         let mut submit = false;
         let mut cancel = false;
+        let mut delete = None;
         let response = egui::Modal::new(egui::Id::unique("create_collection"))
             .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(12))
             .show(ctx, |ui| {
@@ -1824,6 +1881,17 @@ impl App {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         cancel |= ui.button("Cancel").clicked();
+                        if let Some(id) = dialog.editing_id.or(dialog.rename_id) {
+                            if ui
+                                .add_enabled(!self.replica, egui::Button::new("Delete…"))
+                                .on_disabled_hover_text(
+                                    "Delete this Collection on the server catalogue",
+                                )
+                                .clicked()
+                            {
+                                delete = Some((id, dialog.name.clone()));
+                            }
+                        }
                         let valid = !dialog.name.trim().is_empty();
                         submit = ui
                             .add_enabled(
@@ -1853,7 +1921,15 @@ impl App {
                     });
                 }
             });
-        if !dialog.pending && (cancel || response.should_close()) {
+        if let Some((id, name)) = delete {
+            self.create_collection = None;
+            self.delete_collection = Some(DeleteCollectionDialog {
+                id,
+                name,
+                pending: false,
+                error: None,
+            });
+        } else if !dialog.pending && (cancel || response.should_close()) {
             self.create_collection = None;
             self.set_menu_enabled(self.worker.is_none());
         } else if submit && !dialog.pending {
@@ -1885,6 +1961,50 @@ impl App {
             }
             self.run_command("collection", &params);
             if let Some(dialog) = &mut self.create_collection {
+                dialog.pending = self.worker.is_some();
+                if !dialog.pending {
+                    dialog.error = Some(self.status.clone());
+                }
+            }
+        }
+    }
+
+    fn delete_collection_modal(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.delete_collection else {
+            return;
+        };
+        let mut cancel = false;
+        let mut confirm = false;
+        let response = egui::Modal::new(egui::Id::unique("delete_collection")).show(ctx, |ui| {
+            ui.set_width(340.0);
+            cancel = dialog::header(ui, "Delete Collection", !dialog.pending);
+            ui.label(format!(
+                "Delete ‘{}’ and its Collection membership or rules?",
+                dialog.name
+            ));
+            ui.label("The photos and other Collections will remain.");
+            if let Some(error) = &dialog.error {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+            }
+            ui.add_enabled_ui(!dialog.pending, |ui| {
+                ui.horizontal(|ui| {
+                    cancel |= ui.button("Cancel").clicked();
+                    confirm = ui.button("Delete Collection").clicked();
+                });
+            });
+            if dialog.pending {
+                ui.spinner();
+            }
+        });
+        if !dialog.pending && (cancel || response.should_close()) {
+            self.delete_collection = None;
+            self.set_menu_enabled(self.worker.is_none());
+        } else if confirm && !dialog.pending {
+            let id = dialog.id;
+            let mut params = Params::new();
+            params.set("action", "delete").set("id", id.to_string());
+            self.run_command("collection", &params);
+            if let Some(dialog) = &mut self.delete_collection {
                 dialog.pending = self.worker.is_some();
                 if !dialog.pending {
                     dialog.error = Some(self.status.clone());
@@ -3051,6 +3171,7 @@ impl eframe::App for App {
         }
         self.settings_modal(&ctx);
         self.create_collection_modal(&ctx);
+        self.delete_collection_modal(&ctx);
         self.sync_modal(&ctx);
         self.conflict_modal(&ctx);
         self.preview.show(&ctx, &mut self.pickers);

@@ -10,7 +10,7 @@ impl Command for Collection {
     }
 
     fn label(&self) -> &'static str {
-        "Preview, create, rename and browse manual and Smart Collections"
+        "Preview, create, rename, delete and browse manual and Smart Collections"
     }
 
     fn params(&self) -> &'static [ParamSpec] {
@@ -19,7 +19,7 @@ impl Command for Collection {
                 name: "action",
                 required: true,
                 positional: true,
-                doc: "list | create | create-smart | preview-smart | rename | rules | set-rules | show | add | remove; preview-smart counts unsaved rules; set-rules replaces all rules",
+                doc: "list | create | create-smart | preview-smart | rename | delete | rules | set-rules | show | add | remove; preview-smart counts unsaved rules; set-rules replaces all rules",
             },
             ParamSpec {
                 name: "name",
@@ -31,7 +31,7 @@ impl Command for Collection {
                 name: "id",
                 required: false,
                 positional: false,
-                doc: "collection id for show/add/remove/rename/rules/set-rules (see collection list)",
+                doc: "collection id for show/add/remove/rename/delete/rules/set-rules (see collection list)",
             },
             ParamSpec {
                 name: "asset",
@@ -131,6 +131,7 @@ impl Command for Collection {
             "list" => &[],
             "create" => &["name"],
             "rename" => &["id", "name"],
+            "delete" => &["id"],
             "create-smart" => &["name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json"],
             "preview-smart" => super::smart_collection::RULE_KEYS,
             "set-rules" => &["id", "name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json"],
@@ -139,7 +140,7 @@ impl Command for Collection {
             "add" | "remove" => &["id", "asset", "assets"],
             _ => {
                 return Err(EngineError::BadParam(
-                    "collection action must be list, create, create-smart, preview-smart, rename, rules, set-rules, show, add or remove".into(),
+                    "collection action must be list, create, create-smart, preview-smart, rename, delete, rules, set-rules, show, add or remove".into(),
                 ))
             }
         };
@@ -162,6 +163,11 @@ impl Command for Collection {
                 let name = name(params)?;
                 ctx.catalog().rename_collection(id, name)?;
                 Ok(Outcome::text(format!("Renamed collection {id}: {name}")))
+            }
+            "delete" => {
+                let id = require_id(ctx, params, "id")?;
+                ctx.catalog().delete_collection(id)?;
+                Ok(Outcome::text(format!("Deleted collection {id}")))
             }
             "create" => {
                 let name = name(params)?;

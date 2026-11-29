@@ -97,6 +97,18 @@ impl Catalog {
         Ok(())
     }
 
+    /// Delete a Collection and its dependent membership or Smart rules.
+    /// Synced replicas reject this in the schema until deletion is in the sync protocol.
+    pub fn delete_collection(&self, id: i64) -> Result<()> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM collection WHERE id=?1", [id])?;
+        if changed == 0 {
+            return Err(CatalogError::Sqlite(rusqlite::Error::QueryReturnedNoRows));
+        }
+        Ok(())
+    }
+
     pub fn collection(&self, id: i64) -> Result<Option<Collection>> {
         let mut collection = self
             .conn

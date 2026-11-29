@@ -35,6 +35,56 @@ fn init(ctx: &mut Context) {
 }
 
 #[test]
+fn delete_manual_and_smart_collections_preserves_assets() {
+    let mut ctx = Context::open_in_memory().unwrap();
+    init(&mut ctx);
+    run(&mut ctx, &[("action", "create"), ("name", "Manual")]);
+    run(&mut ctx, &[("action", "add"), ("id", "1"), ("asset", "1")]);
+    run(
+        &mut ctx,
+        &[
+            ("action", "create-smart"),
+            ("name", "Smart"),
+            ("min-rating", "1"),
+        ],
+    );
+    assert_eq!(ctx.catalog().all_collections().unwrap().len(), 2);
+    run(&mut ctx, &[("action", "delete"), ("id", "1")]);
+    assert!(ctx.catalog().collection(1).unwrap().is_none());
+    assert_eq!(ctx.catalog().asset(1).unwrap().unwrap().name, "One.jpg");
+    assert_eq!(ctx.catalog().all_collections().unwrap().len(), 1);
+    run(&mut ctx, &[("action", "delete"), ("id", "2")]);
+    assert!(ctx.catalog().all_collections().unwrap().is_empty());
+    assert!(dispatch(
+        &mut ctx,
+        "collection",
+        &params(&[("action", "delete"), ("id", "2")])
+    )
+    .is_err());
+    assert!(dispatch(
+        &mut ctx,
+        "collection",
+        &params(&[("action", "delete"), ("id", "0")])
+    )
+    .is_err());
+}
+
+#[test]
+fn replica_delete_is_rejected_without_losing_collection() {
+    let mut ctx = Context::open_in_memory().unwrap();
+    init(&mut ctx);
+    run(&mut ctx, &[("action", "create"), ("name", "Keep")]);
+    ctx.catalog().set_replica_base(0, b"{}").unwrap();
+    assert!(dispatch(
+        &mut ctx,
+        "collection",
+        &params(&[("action", "delete"), ("id", "1")])
+    )
+    .is_err());
+    assert!(ctx.catalog().collection(1).unwrap().is_some());
+}
+
+#[test]
 fn collections_persist_without_moving_assets_and_membership_is_idempotent() {
     let path = std::env::temp_dir().join(format!("icat-collections-{}.sqlite", std::process::id()));
     let _ = std::fs::remove_file(&path);

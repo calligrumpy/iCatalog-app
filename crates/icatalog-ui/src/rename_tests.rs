@@ -35,6 +35,55 @@ fn open_rename(h: &mut Harness<'_, App>, label: &str) {
 }
 
 #[test]
+fn delete_from_context_and_edit_dialog_requires_confirmation() {
+    let fixture = setup();
+    let mut h = double_click_harness(&fixture);
+    h.get_by_label("Album").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Delete…").click();
+    settle(&mut h);
+    let _ = h.get(
+        By::new()
+            .label("Delete Collection")
+            .role(egui::accesskit::Role::Button),
+    );
+    h.get_by_label("Cancel").click();
+    settle(&mut h);
+    assert!(h.state().ctx.catalog().collection(1).unwrap().is_some());
+
+    h.get_by_label("Album").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Rename…").click();
+    settle(&mut h);
+    h.get_by_label("Delete…").click();
+    settle(&mut h);
+    h.get(
+        By::new()
+            .label("Delete Collection")
+            .role(egui::accesskit::Role::Button),
+    )
+    .click();
+    settle(&mut h);
+    assert!(h.state().ctx.catalog().collection(1).unwrap().is_none());
+    assert!(h.state().ctx.catalog().asset(1).unwrap().is_some());
+
+    h.get_by_label("Picks (Smart)").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Edit Rules…").click();
+    settle(&mut h);
+    h.get_by_label("Delete…").click();
+    settle(&mut h);
+    h.get(
+        By::new()
+            .label("Delete Collection")
+            .role(egui::accesskit::Role::Button),
+    )
+    .click();
+    settle(&mut h);
+    assert!(h.state().ctx.catalog().collection(2).unwrap().is_none());
+}
+
+#[test]
 fn double_click_manual_collection_renames_without_selection_flicker() {
     for list in [false, true] {
         let fixture = setup();

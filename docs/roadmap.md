@@ -143,7 +143,7 @@ these remaining tasks.
 - Media: sidecar XMP, HEIC/AVIF, video and broader D105 coverage/fixtures. Remaining creative-document families are listed below.
 - Validation: representative media-library benchmarks, native Windows/Linux GUI interaction and self-hosted native workflow execution. D121 native build/package qualification is complete.
 - Distribution: container registry publication, macOS Developer ID signing/notarization and Windows publisher signing.
-- Sync: automatic background sync; incremental pulls; Collection deletion/conversion; recovery for conflict entities deleted on the server; automatic GUI preview fetching/garbage collection; share-file mode vs a mandatory service.
+- Sync: automatic background sync; incremental pulls; replica-originated Collection deletion/conversion; recovery for conflict entities deleted on the server; automatic GUI preview fetching/garbage collection; share-file mode vs a mandatory service.
 - cargo-deny. `ATTRIBUTION.md` records the patched HTTP dependency (D98), Craft libraries/forks and embedded font/profile notices (D105).
 - Per-crate `clippy.toml`.
 - `xtask` (`layers`, `ci`).

@@ -468,18 +468,22 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
         .map(|v| (v.key(), v))
         .collect();
     for item in &stored {
-        let expected = active.get(&item.key).ok_or_else(|| {
-            EngineError::Unsupported(
-                "catalogue changed since the conflict was reviewed; sync again before resolving"
-                    .into(),
-            )
-        })?;
         let prepared = merged
             .iter()
             .find(|(key, _)| key == &item.key)
             .map(|(_, value)| value)
             .ok_or_else(|| EngineError::Internal("missing prepared conflict resolution".into()))?;
-        if !expected.same_value(&item.server) && !expected.same_value(prepared) {
+        let valid = match active.get(&item.key) {
+            Some(expected) => expected.same_value(&item.server) || expected.same_value(prepared),
+            None => {
+                resuming
+                    && matches!(
+                        prepared.value,
+                        crate::delta::Value::CollectionDeletion { .. }
+                    )
+            }
+        };
+        if !valid {
             return Err(EngineError::Unsupported(
                 "catalogue changed since the conflict was reviewed; sync again before resolving"
                     .into(),
@@ -514,6 +518,11 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
                 }
                 crate::delta::Value::Collection(state) => {
                     ctx.catalog().apply_collection_state(state)?
+                }
+                crate::delta::Value::CollectionDeletion { uid, .. } => {
+                    if let Some(id) = ctx.catalog().collection_id_by_uid(uid)? {
+                        ctx.catalog().delete_collection(id)?;
+                    }
                 }
             }
         }
@@ -562,6 +571,26 @@ fn apply_field_choice(
     field: &str,
     choice: &str,
 ) -> EngineResult<()> {
+    if field == "existence" {
+        return match (&target.value, &local.value, choice) {
+            (
+                crate::delta::Value::Collection(_),
+                crate::delta::Value::CollectionDeletion { .. },
+                "local",
+            ) => {
+                *target = local.clone();
+                Ok(())
+            }
+            (
+                crate::delta::Value::Collection(_),
+                crate::delta::Value::CollectionDeletion { .. },
+                "server",
+            ) => Ok(()),
+            _ => Err(EngineError::BadParam(
+                "choice is incompatible with the conflict field".into(),
+            )),
+        };
+    }
     match (&mut target.value, &local.value, field, choice) {
         (
             crate::delta::Value::Annotation(server),
@@ -697,6 +726,11 @@ fn pending_entity(change: &crate::delta::Change) -> SyncEntity {
             } else {
                 vec!["name".into(), "members".into()]
             },
+        },
+        crate::delta::Value::CollectionDeletion { .. } => SyncEntity {
+            key: change.key(),
+            kind: SyncEntityKind::Collection,
+            fields: vec!["existence".into()],
         },
     }
 }
@@ -969,6 +1003,55 @@ pub(crate) fn journal_conflicts(ctx: &Context) -> EngineResult<Vec<SyncConflict>
                     });
                 }
             }
+            (
+                crate::delta::Value::CollectionDeletion { .. },
+                crate::delta::Value::Collection(server),
+            ) => {
+                fields.push(SyncFieldConflict {
+                    field: "existence".into(),
+                    local: SyncValue::Text("deleted".into()),
+                    server: SyncValue::Text("present".into()),
+                    choice: choice_for(&item.choices, "existence"),
+                });
+                shared.push(SyncSharedField {
+                    field: "name".into(),
+                    value: SyncValue::Text(server.name.clone()),
+                });
+                shared.push(SyncSharedField {
+                    field: "type".into(),
+                    value: SyncValue::Text(
+                        if server.rules.is_some() {
+                            "smart"
+                        } else {
+                            "manual"
+                        }
+                        .into(),
+                    ),
+                });
+                if let Some(rules) = &server.rules {
+                    shared.push(SyncSharedField {
+                        field: "rules".into(),
+                        value: SyncValue::Rules(SyncRules {
+                            summary: rules.summary(),
+                        }),
+                    });
+                } else {
+                    shared.push(SyncSharedField {
+                        field: "member_count".into(),
+                        value: SyncValue::Integer(
+                            i64::try_from(server.members.len()).unwrap_or(i64::MAX),
+                        ),
+                    });
+                    shared.push(SyncSharedField {
+                        field: if server.members.len() > 50 {
+                            format!("members (first 50 of {})", server.members.len())
+                        } else {
+                            "members".into()
+                        },
+                        value: SyncValue::Set(server.members.iter().take(50).cloned().collect()),
+                    });
+                }
+            }
             _ => {}
         }
         let kind = match item.local.value {
@@ -982,6 +1065,12 @@ pub(crate) fn journal_conflicts(ctx: &Context) -> EngineResult<Vec<SyncConflict>
                 .map(|asset| bounded_display_name(&asset.name))
                 .unwrap_or_else(|| bounded_display_name(&annotation.uid)),
             crate::delta::Value::Collection(collection) => bounded_display_name(&collection.name),
+            crate::delta::Value::CollectionDeletion { .. } => match &item.server.value {
+                crate::delta::Value::Collection(collection) => {
+                    bounded_display_name(&collection.name)
+                }
+                _ => bounded_display_name(&item.key),
+            },
         };
         out.push(SyncConflict {
             key: item.key,

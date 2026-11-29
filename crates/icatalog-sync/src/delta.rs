@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 pub enum Value {
     Annotation(AnnotationState),
     Collection(Box<CollectionState>),
+    CollectionDeletion { uid: String, revision: i64 },
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
@@ -21,12 +22,14 @@ impl Change {
         match &self.value {
             Value::Annotation(a) => format!("asset:{}", a.uid),
             Value::Collection(c) => format!("collection:{}", c.uid),
+            Value::CollectionDeletion { uid, .. } => format!("collection:{uid}"),
         }
     }
     pub fn revision(&self) -> i64 {
         match &self.value {
             Value::Annotation(a) => a.revision,
             Value::Collection(c) => c.revision,
+            Value::CollectionDeletion { revision, .. } => *revision,
         }
     }
     pub fn same_value(&self, other: &Self) -> bool {
@@ -43,6 +46,10 @@ impl Change {
                     && same_rules(&a.rules, &b.rules)
                     && a.members == b.members
             }
+            (
+                Value::CollectionDeletion { uid: a, .. },
+                Value::CollectionDeletion { uid: b, .. },
+            ) => a == b,
             _ => false,
         }
     }
@@ -92,16 +99,38 @@ pub fn pending(
             "replica baseline belongs to another catalogue".into(),
         ));
     }
+    if previous
+        .iter()
+        .any(|record| matches!(record.value, Value::CollectionDeletion { .. }))
+    {
+        return Err(SyncError::Integrity(
+            "replica baseline contains a deletion record".into(),
+        ));
+    }
     let old: std::collections::BTreeMap<_, _> = previous
         .into_iter()
         .map(|record| (record.key(), record))
         .collect();
     let current = current(catalog)?;
     let current_keys: std::collections::BTreeSet<_> = current.iter().map(Change::key).collect();
-    if old.keys().any(|key| !current_keys.contains(key)) {
-        return Err(SyncError::Protocol("local server-managed data was deleted; restore it or recover from a backup before syncing".into()));
+    let mut deletions = Vec::new();
+    for (key, previous) in &old {
+        if current_keys.contains(key) {
+            continue;
+        }
+        match &previous.value {
+            Value::Collection(collection) => deletions.push(Change {
+                base_revision: Some(collection.revision),
+                value: Value::CollectionDeletion {
+                    uid: collection.uid.clone(),
+                    revision: collection.revision,
+                },
+            }),
+            Value::Annotation(_) => return Err(SyncError::Protocol("local server-managed data was deleted; restore it or recover from a backup before syncing".into())),
+            Value::CollectionDeletion { .. } => return Err(SyncError::Integrity("replica baseline contains a deletion record".into())),
+        }
     }
-    let changes = current
+    let mut changes: Vec<_> = current
         .into_iter()
         .filter_map(|mut value| {
             let previous = old.get(&value.key());
@@ -113,6 +142,7 @@ pub fn pending(
             }
         })
         .collect();
+    changes.extend(deletions);
     Ok((*generation, changes))
 }
 
@@ -296,6 +326,7 @@ pub fn encode(id: &str, changes: &[Change]) -> Result<Vec<u8>> {
                 3
             }
             Value::Collection(_) => 2,
+            Value::CollectionDeletion { .. } => 5,
         };
         out.push(kind);
         number(&mut out, change.base_revision.unwrap_or(-1));
@@ -342,6 +373,7 @@ pub fn encode(id: &str, changes: &[Change]) -> Result<Vec<u8>> {
                 }
                 texts(&mut out, &c.members)?;
             }
+            Value::CollectionDeletion { uid, .. } => text(&mut out, uid)?,
         }
     }
     if out.len() > MAX_SYNC_BYTES {
@@ -490,6 +522,7 @@ pub fn decode(bytes: &[u8]) -> Result<(String, Vec<Change>)> {
                     members: r.texts()?,
                 }))
             }
+            5 => Value::CollectionDeletion { uid, revision },
             _ => return Err(bad()),
         };
         out.push(Change {
@@ -551,6 +584,11 @@ pub fn validate(changes: &[Change]) -> Result<()> {
                     }
                 }
             }
+            Value::CollectionDeletion { uid, .. } => {
+                if !valid_uid(uid) || c.base_revision.is_none() {
+                    return Err(bad());
+                }
+            }
         }
     }
     Ok(())
@@ -592,6 +630,54 @@ pub fn decode_reply(b: &[u8]) -> Result<(i64, Vec<String>)> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
+    #[test]
+    fn collection_deletion_kind_is_bounded_and_requires_a_baseline() {
+        let deletion = Change {
+            base_revision: Some(7),
+            value: Value::CollectionDeletion {
+                uid: "collection:old".into(),
+                revision: 7,
+            },
+        };
+        let bytes = encode("catalogue", std::slice::from_ref(&deletion)).unwrap();
+        assert_eq!(bytes.get(23), Some(&5));
+        assert_eq!(decode(&bytes).unwrap().1, vec![deletion.clone()]);
+        for end in 0..bytes.len() {
+            assert!(decode(&bytes[..end]).is_err());
+        }
+        let mut without_baseline = deletion.clone();
+        without_baseline.base_revision = None;
+        assert!(encode("catalogue", &[without_baseline]).is_err());
+        let mut invalid = bytes;
+        // Change the baseline revision to the absent sentinel.
+        invalid[24..32].copy_from_slice(&(-1i64).to_le_bytes());
+        assert!(decode(&invalid).is_err());
+    }
+    #[test]
+    fn deletion_record_in_baseline_is_rejected_even_if_collection_still_exists() {
+        let catalog = icatalog_catalog::Catalog::open_in_memory().unwrap();
+        catalog.insert_catalogue("catalogue", "t").unwrap();
+        catalog
+            .connection()
+            .execute(
+                "INSERT INTO collection(name,uid) VALUES('Live','collection:old')",
+                [],
+            )
+            .unwrap();
+        let deletion = Change {
+            base_revision: Some(0),
+            value: Value::CollectionDeletion {
+                uid: "collection:old".into(),
+                revision: 0,
+            },
+        };
+        let baseline = (0, encode("catalogue", &[deletion]).unwrap());
+        catalog.set_replica_base(baseline.0, &baseline.1).unwrap();
+        assert!(matches!(
+            pending("catalogue", Some(&baseline), &catalog),
+            Err(SyncError::Integrity(_))
+        ));
+    }
     #[test]
     fn grouped_rules_round_trip_all_predicates_without_changing_legacy_records() {
         let rules = SmartRules::from_expression(SmartExpr::All(vec![

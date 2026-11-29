@@ -189,6 +189,18 @@ impl Catalog {
             .optional()?)
     }
 
+    /// The authoritative revision at which this UID was deleted, if known.
+    pub fn collection_tombstone_revision(&self, uid: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT revision FROM collection_tombstone WHERE uid=?1",
+                [uid],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Stable identity for restoring a local view after a replica refresh.
     pub fn collection_uid_by_id(&self, id: i64) -> Result<Option<String>> {
         Ok(self

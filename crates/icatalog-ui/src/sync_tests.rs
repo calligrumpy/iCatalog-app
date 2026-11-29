@@ -537,6 +537,50 @@ fn conflict_resolver_exposes_field_choices_and_combines_only_list_values() {
 }
 
 #[test]
+fn collection_deletion_conflict_names_the_two_outcomes() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().conflict_dialog = Some(sync_ui::ConflictDialog {
+        conflicts: vec![icatalog_engine::SyncConflict {
+            key: "collection:album".into(),
+            kind: icatalog_engine::SyncEntityKind::Collection,
+            display_name: "Album".into(),
+            fields: vec![icatalog_engine::SyncFieldConflict {
+                field: "existence".into(),
+                local: icatalog_engine::SyncValue::Text("deleted".into()),
+                server: icatalog_engine::SyncValue::Text("present".into()),
+                choice: None,
+            }],
+            shared: vec![],
+        }],
+        session_id: Some("session-1".into()),
+        total_conflicts: 1,
+        page: 0,
+        page_size: 50,
+        selected_conflict: 0,
+        all_choices_made: false,
+        error: None,
+        recovery_backup: None,
+        url: "https://nas:8443".into(),
+        token_file: None,
+        ca_file: None,
+        remember_security_files: false,
+    });
+    h.run_steps(4);
+    assert!(h
+        .get_by_label("Delete Collection and server changes")
+        .rect()
+        .is_positive());
+    assert!(h
+        .get_by_label("Keep server Collection")
+        .rect()
+        .is_positive());
+    assert!(h
+        .query_by_label("Combine both lists for existence")
+        .is_none());
+}
+
+#[test]
 fn successful_resolution_clears_page_and_restores_editing() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([800.0, 600.0]);

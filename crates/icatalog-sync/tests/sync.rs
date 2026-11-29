@@ -110,6 +110,381 @@ fn sync(c: &mut Context, url: &str) -> icatalog_sync::client::SyncReport {
 }
 
 #[test]
+fn collection_deletion_retry_requires_matching_tombstone_and_never_reuses_uid() {
+    use icatalog_sync::delta::{Change, Value};
+    let dir = temp_dir("deletion-tombstone");
+    let path = make_catalogue(&dir, "server.sqlite", "test", 0);
+    let server = Context::open(&path).unwrap();
+    server
+        .catalog()
+        .connection()
+        .execute("INSERT INTO collection(name) VALUES('Manual')", [])
+        .unwrap();
+    let state = server.catalog().collection_states().unwrap().remove(0);
+    let deletion = Change {
+        base_revision: Some(state.revision),
+        value: Value::CollectionDeletion {
+            uid: state.uid.clone(),
+            revision: state.revision,
+        },
+    };
+    let generation =
+        icatalog_sync::server::apply_edits(&server, "test", std::slice::from_ref(&deletion))
+            .unwrap()
+            .0;
+    assert!(server
+        .catalog()
+        .collection_id_by_uid(&state.uid)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        server
+            .catalog()
+            .collection_tombstone_revision(&state.uid)
+            .unwrap(),
+        Some(state.revision)
+    );
+    let retry =
+        icatalog_sync::server::apply_edits(&server, "test", std::slice::from_ref(&deletion))
+            .unwrap();
+    assert_eq!(retry, (generation, Vec::new()));
+    let mut wrong = deletion.clone();
+    wrong.base_revision = Some(state.revision + 1);
+    assert_eq!(
+        icatalog_sync::server::apply_edits(&server, "test", &[wrong])
+            .unwrap()
+            .1,
+        vec![deletion.key()]
+    );
+    assert!(server.catalog().apply_collection_state(&state).is_err());
+    assert!(server
+        .catalog()
+        .collection_id_by_uid(&state.uid)
+        .unwrap()
+        .is_none());
+    // Even if a damaged database bypasses the UID-reuse triggers, a stale
+    // deletion retry must not remove the new row with the same revision.
+    server
+        .catalog()
+        .connection()
+        .execute_batch(
+            "DROP TRIGGER collection_uid_no_reuse; DROP TRIGGER collection_uid_update_no_reuse;",
+        )
+        .unwrap();
+    server
+        .catalog()
+        .connection()
+        .execute(
+            "INSERT INTO collection(name,uid) VALUES('Recreated',?1)",
+            [&state.uid],
+        )
+        .unwrap();
+    let recreated_id = server.catalog().collection_id_by_uid(&state.uid).unwrap();
+    let (_, conflicts) = icatalog_sync::server::apply_edits(&server, "test", &[deletion]).unwrap();
+    assert_eq!(conflicts, vec![format!("collection:{}", state.uid)]);
+    assert_eq!(
+        server.catalog().collection_id_by_uid(&state.uid).unwrap(),
+        recreated_id
+    );
+}
+
+#[test]
+fn tombstoned_collection_recreation_conflicts_without_rolling_back_other_edits() {
+    use icatalog_sync::delta::{Change, Value};
+    let dir = temp_dir("deletion-recreate-batch");
+    let path = make_catalogue(&dir, "server.sqlite", "test", 0);
+    let server = Context::open(&path).unwrap();
+    server.catalog().connection().execute_batch("INSERT INTO collection(name) VALUES('Manual'); INSERT INTO asset(uid,name,path) VALUES('one','One','/synthetic/one');").unwrap();
+    let collection = server.catalog().collection_states().unwrap().remove(0);
+    let deletion = Change {
+        base_revision: Some(collection.revision),
+        value: Value::CollectionDeletion {
+            uid: collection.uid.clone(),
+            revision: collection.revision,
+        },
+    };
+    icatalog_sync::server::apply_edits(&server, "test", &[deletion]).unwrap();
+    let annotation = server.catalog().annotation_states().unwrap().remove(0);
+    let mut edited = annotation.clone();
+    edited.rating = 5;
+    let create = Change {
+        base_revision: None,
+        value: Value::Collection(Box::new(collection.clone())),
+    };
+    let update = Change {
+        base_revision: Some(annotation.revision),
+        value: Value::Annotation(edited),
+    };
+    let (_, conflicts) =
+        icatalog_sync::server::apply_edits(&server, "test", &[create, update]).unwrap();
+    assert_eq!(conflicts, vec![format!("collection:{}", collection.uid)]);
+    assert_eq!(server.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    assert!(server
+        .catalog()
+        .collection_id_by_uid(&collection.uid)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn replica_deletes_manual_and_smart_collections_with_lost_reply_retry() {
+    let dir = temp_dir("deletion-retry");
+    let (server, url) = seed(&dir);
+    let mut a = replica(&server, "deleting.sqlite", &url);
+    let mut b = replica(&server, "observing.sqlite", &url);
+    command(&mut a, "collection", &[("action", "delete"), ("id", "1")]);
+    command(&mut a, "collection", &[("action", "delete"), ("id", "2")]);
+    let transport = LostReply {
+        lost: Cell::new(false),
+    };
+    assert!(client::sync_once(&mut a, &transport, &url).is_err());
+    let committed = generation(&server);
+    assert!(Context::open(&server)
+        .unwrap()
+        .catalog()
+        .all_collections()
+        .unwrap()
+        .is_empty());
+    let report = client::sync_once(&mut a, &transport, &url).unwrap();
+    assert!(report.conflicts.is_empty());
+    assert_eq!(generation(&server), committed);
+    assert!(a.catalog().all_collections().unwrap().is_empty());
+    assert_eq!(sync(&mut a, &url).action, SyncAction::UpToDate);
+    assert!(sync(&mut b, &url).conflicts.is_empty());
+    assert!(b.catalog().all_collections().unwrap().is_empty());
+}
+
+#[test]
+fn concurrent_collection_edit_and_deletion_offer_durable_existence_choice() {
+    let dir = temp_dir("deletion-conflict");
+    let (server, url) = seed(&dir);
+    {
+        let mut server_ctx = Context::open(&server).unwrap();
+        command(
+            &mut server_ctx,
+            "collection",
+            &[("action", "add"), ("id", "1"), ("asset", "1")],
+        );
+    }
+    for (choice, suffix) in [("server", "keep"), ("local", "delete")] {
+        let server_name = format!("Server edited {suffix}");
+        let mut editor = replica(&server, &format!("editor-{suffix}.sqlite"), &url);
+        let mut deleting = replica(&server, &format!("deleting-{suffix}.sqlite"), &url);
+        command(
+            &mut editor,
+            "collection",
+            &[("action", "rename"), ("id", "1"), ("name", &server_name)],
+        );
+        assert!(sync(&mut editor, &url).conflicts.is_empty());
+        command(
+            &mut deleting,
+            "collection",
+            &[("action", "delete"), ("id", "1")],
+        );
+        let report = sync(&mut deleting, &url);
+        assert_eq!(report.conflicts.len(), 1);
+        assert!(Context::open(report.backup.unwrap())
+            .unwrap()
+            .catalog()
+            .collection(1)
+            .unwrap()
+            .is_none());
+        let result = sync_command(&mut deleting, "sync-resolve", &[("action", "list")]);
+        let icatalog_engine::Outcome::Sync(icatalog_engine::SyncOutcome::Resolve(result)) = result
+        else {
+            panic!("expected conflict")
+        };
+        let conflict = result.conflicts.first().unwrap();
+        assert_eq!(conflict.display_name, server_name);
+        assert_eq!(conflict.fields.len(), 1);
+        assert_eq!(conflict.fields[0].field, "existence");
+        assert!(conflict
+            .shared
+            .iter()
+            .any(|field| field.field == "member_count"
+                && field.value == icatalog_engine::SyncValue::Integer(1)));
+        assert!(conflict.shared.iter().any(|field| field.field == "members"
+            && field.value == icatalog_engine::SyncValue::Set(vec!["one".into()])));
+        sync_command(
+            &mut deleting,
+            "sync-resolve",
+            &[
+                ("action", "choose"),
+                ("key", &conflict.key),
+                ("field", "existence"),
+                ("choice", choice),
+            ],
+        );
+        sync_command(
+            &mut deleting,
+            "sync-resolve",
+            &[("action", "apply"), ("url", &url)],
+        );
+        let kept = Context::open(&server)
+            .unwrap()
+            .catalog()
+            .collection(1)
+            .unwrap()
+            .is_some();
+        assert_eq!(kept, choice == "server");
+        assert_eq!(deleting.catalog().collection(1).unwrap().is_some(), kept);
+        assert_eq!(sync(&mut deleting, &url).action, SyncAction::UpToDate);
+        if choice == "local" {
+            break;
+        }
+    }
+}
+
+#[test]
+fn deletion_conflicts_show_complete_smart_rules_and_label_member_preview() {
+    let dir = temp_dir("deletion-conflict-details");
+    let (server, url) = seed(&dir);
+    {
+        let ctx = Context::open(&server).unwrap();
+        for id in 3..=53 {
+            ctx.catalog()
+                .connection()
+                .execute(
+                    "INSERT INTO asset(id,uid,name,path) VALUES(?1,?2,?3,?4)",
+                    rusqlite::params![
+                        id,
+                        format!("asset-{id}"),
+                        format!("Asset {id}"),
+                        format!("/synthetic/{id}")
+                    ],
+                )
+                .unwrap();
+            ctx.catalog().add_to_collection(1, id).unwrap();
+        }
+    }
+    let mut editor = replica(&server, "details-editor.sqlite", &url);
+    let mut deleting = replica(&server, "details-deleting.sqlite", &url);
+    command(
+        &mut editor,
+        "collection",
+        &[
+            ("action", "rename"),
+            ("id", "1"),
+            ("name", "New server name"),
+        ],
+    );
+    let long_text = format!("{}ENDMARK", "x".repeat(1017));
+    editor
+        .catalog()
+        .set_smart_rules(
+            2,
+            &icatalog_catalog::SmartRules {
+                text: Some(long_text),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(sync(&mut editor, &url).conflicts.is_empty());
+    command(
+        &mut deleting,
+        "collection",
+        &[("action", "delete"), ("id", "1")],
+    );
+    command(
+        &mut deleting,
+        "collection",
+        &[("action", "delete"), ("id", "2")],
+    );
+    assert_eq!(sync(&mut deleting, &url).conflicts.len(), 2);
+    let result = sync_command(&mut deleting, "sync-resolve", &[("action", "list")]);
+    let icatalog_engine::Outcome::Sync(icatalog_engine::SyncOutcome::Resolve(result)) = result
+    else {
+        panic!("expected conflict details")
+    };
+    let manual = result
+        .conflicts
+        .iter()
+        .find(|conflict| conflict.display_name == "New server name")
+        .unwrap();
+    assert!(manual.shared.iter().any(|field| {
+        field.field == "members (first 50 of 51)"
+            && matches!(&field.value, icatalog_engine::SyncValue::Set(values) if values.len() == 50)
+    }));
+    let smart = result
+        .conflicts
+        .iter()
+        .find(|conflict| conflict.display_name == "Smart")
+        .unwrap();
+    assert!(smart.shared.iter().any(|field| {
+        field.field == "rules"
+            && matches!(&field.value, icatalog_engine::SyncValue::Rules(rules) if rules.summary.contains("ENDMARK"))
+    }));
+}
+
+#[test]
+fn interrupted_apply_after_committed_collection_deletion_resumes() {
+    let dir = temp_dir("deletion-apply-restart");
+    let (server, url) = seed(&dir);
+    let mut editor = replica(&server, "editor.sqlite", &url);
+    let mut deleting = replica(&server, "deleting.sqlite", &url);
+    command(
+        &mut editor,
+        "collection",
+        &[("action", "rename"), ("id", "1"), ("name", "Server newer")],
+    );
+    sync(&mut editor, &url);
+    command(
+        &mut deleting,
+        "collection",
+        &[("action", "delete"), ("id", "1")],
+    );
+    assert_eq!(sync(&mut deleting, &url).conflicts.len(), 1);
+    sync_command(
+        &mut deleting,
+        "sync-resolve",
+        &[
+            ("action", "choose"),
+            (
+                "key",
+                &format!(
+                    "collection:{}",
+                    editor
+                        .catalog()
+                        .collection_states()
+                        .unwrap()
+                        .iter()
+                        .find(|c| c.name == "Server newer")
+                        .unwrap()
+                        .uid
+                ),
+            ),
+            ("field", "existence"),
+            ("choice", "local"),
+        ],
+    );
+    // Simulate a crash after the prepared deletion committed but before the
+    // companion journal advanced from applying to applied.
+    let companion = deleting.sync_state_path().unwrap();
+    let state = rusqlite::Connection::open(companion).unwrap();
+    state.execute_batch("INSERT INTO sync_resolution(key,merged_record) SELECT key,local_record FROM sync_conflict; UPDATE sync_recovery SET phase='applying' WHERE singleton=1;").unwrap();
+    drop(state);
+    deleting.catalog().delete_collection(1).unwrap();
+    let path = deleting.path().to_owned();
+    drop(deleting);
+    let mut deleting = Context::open_existing(path).unwrap();
+    let result = sync_command(
+        &mut deleting,
+        "sync-resolve",
+        &[("action", "apply"), ("url", &url)],
+    );
+    assert!(
+        matches!(result, icatalog_engine::Outcome::Sync(icatalog_engine::SyncOutcome::Resolve(ref result)) if result.applied)
+    );
+    assert!(deleting.catalog().collection(1).unwrap().is_none());
+    assert!(Context::open(&server)
+        .unwrap()
+        .catalog()
+        .collection(1)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
 fn server_rejects_a_readonly_catalogue_before_accepting_clients() {
     let dir = temp_dir("readonly-server");
     let path = make_catalogue(&dir, "server.sqlite", "test", 0);

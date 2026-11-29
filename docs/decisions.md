@@ -1761,3 +1761,33 @@ passed against nine reviewed changed/new snapshots, and native macOS
 `task ui:smoke` passed both checks including Settings menu/Command-comma.
 Independent review found no remaining issues after session-path fixes. Native
 Windows/Linux Settings interaction and wasm were not run.
+
+## D125 — Revision-checked Collection deletion from replicas (2026-11-29)
+
+Allow the existing `collection delete --id` command and native confirmation
+dialog on an editable replica. Deleting a manual or Smart Collection removes
+its membership or rules without deleting assets. A replica detects a Collection
+present in its baseline but missing locally and uploads a bounded kind-5
+deletion record with the stable UID and baseline revision. The server deletes
+only when that revision still matches; a concurrent Collection edit conflicts
+and preserves the local deletion draft for explicit recovery.
+
+Schema v10 retains the UID and last revision of every deleted Collection in a
+`collection_tombstone` table and rejects reuse of a deleted UID. This makes a
+repeated deletion after a lost response idempotent only for the same revision,
+without risking a different Collection. The v2 envelope and ordinary baseline
+format remain; older peers reject the new schema or record. Conflict recovery
+offers an explicit choice between the local deletion and the server Collection,
+with the server type, complete bounded Smart rules or a labelled member preview
+visible before deciding. Recovery uses the existing durable journal and backup
+policy. Update server and clients together. Manual-to-Smart conversion,
+automatic background sync and incremental
+catalogue pulls remain separate work.
+
+Validation: synthetic v9→v10 migration, rollback, missing-revision and cascade
+tests; malformed-wire/baseline tests; real HTTP deletion, lost-response retry,
+independent-batch and durable conflict recovery tests; headless native UI
+confirmation and conflict-choice tests. `task ci`, `task test:sync` and reviewed
+`task ui:visual` passed. Independent read-only review found no remaining
+confirmed defect after fixes. Native Windows/Linux/NAS qualification and wasm
+were not run for D125.

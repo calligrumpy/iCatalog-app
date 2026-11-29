@@ -10,6 +10,8 @@ Multiple-format Smart Collection rules (D109) keep their existing text represent
 
 Grouped AND/OR Smart Collections require schema-v9 support (D117). Update iCatalog on the server and every client before syncing upgraded catalogues. Existing collections retain their original AND meaning. Older applications refuse the newer catalogue, and older servers reject unsupported grouped-rule uploads while preserving the client draft. When grouped rules conflict, choose the complete local or server **Rules** expression; Name remains a separate choice. Expand **Full rules** when a preview is shortened to inspect every condition before choosing. Read-only browsing of older recovery backups remains available without migrating the backup file.
 
+Collection deletion from a replica requires schema-v10 support (D125). Update the server and every client before deleting on a replica; an older server rejects the deletion record while retaining the local draft. Delete through the Collection menu or `collection delete --id`, then explicitly sync. If the server changed that Collection meanwhile, recovery offers a choice between keeping the deletion and keeping the server Collection.
+
 Maximum Rating Smart rules require schema-v8 support (D57). Update iCatalog on the server and each client before syncing an upgraded catalogue. Older apps refuse the newer catalogue; an older server rejects a maximum-rule upload and leaves the client draft intact. Minimum and maximum are inclusive, can be used independently, and sync with the Collection’s other rules. A maximum of 0 matches unrated assets.
 
 Use builds containing protocol v2 (D20/D44) on both server and clients, and the new client-side `clone` command (D45) for the recommended setup below. Older builds cannot sync with this protocol. If running from this repository, `task build` creates the CLI and desktop binaries under `target/debug/`; use `task cli:run --` in place of `icatalog`, and `task ui:run --` in place of `icatalog-ui` in the examples below. Installed binaries are assumed to be on your PATH.
@@ -259,7 +261,7 @@ initialise a replacement file (D75).
 | Import new media, rescan files, refresh extracted metadata | Server |
 | Generate larger previews or change their storage mode | Server |
 
-Import and Update are disabled on client copies. Original media is not copied by sync. Collection deletion and conversion between manual and Smart Collections are not supported.
+Import and Update are disabled on client copies. Original media is not copied by sync. Collection deletion is available on client copies (D125); conversion between manual and Smart Collections is not supported.
 
 You can also make user edits through the CLI. First inspect your local asset and Collection IDs:
 
@@ -303,6 +305,14 @@ Uploads contain user edits, but refreshing a catalogue currently downloads the w
 After cloning, or the first successful sync of a manual copy, your local catalogue remains usable without the server. You can browse stored thumbnails and metadata and edit annotations and Collections. Run the same sync command when connected again; pending edits survive closing and reopening the app.
 
 Two clients can work independently offline. Edits to different assets or Collections normally both succeed. Changes to the same asset's rating/label/keyword set can conflict, even when the two people changed different fields. Name, rules and membership changes within one Collection are also treated as one unit for conflict detection.
+
+You can delete a Collection while offline. Its assets and other Collections
+remain. On the next explicit sync, deletion succeeds if the server Collection
+still has the revision you started from. If it changed, recovery shows an
+`existence` choice: **Delete Collection and server changes** deletes the
+Collection after reviewing the server values; **Keep server Collection** keeps
+it. The local draft remains in the
+backup until recovery completes.
 
 ## Recovering conflicting edits or pre-first-sync work
 

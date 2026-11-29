@@ -138,6 +138,123 @@ fn overflow_is_an_error_and_rolls_back_the_triggering_write() {
         .is_err());
     assert!(c.annotation(1).unwrap().is_none());
 }
+
+#[test]
+fn v10_collection_tombstones_migrate_reopen_and_rollback_atomically() {
+    let dir = std::env::temp_dir().join(format!("icat-v10-deletions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let old = dir.join("old.sqlite");
+    {
+        let c = rusqlite::Connection::open(&old).unwrap();
+        c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,applied_utc TEXT NOT NULL);").unwrap();
+        for (index, sql) in [
+            include_str!("../src/v1.sql"),
+            include_str!("../src/v2.sql"),
+            include_str!("../src/v3.sql"),
+            include_str!("../src/v4.sql"),
+            include_str!("../src/v5.sql"),
+            include_str!("../src/v6.sql"),
+            include_str!("../src/v7.sql"),
+            include_str!("../src/v8.sql"),
+            include_str!("../src/v9.sql"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            c.execute_batch(sql).unwrap();
+            c.execute("INSERT INTO schema_migrations VALUES(?1,'t')", [index + 1])
+                .unwrap();
+        }
+        c.execute_batch("INSERT INTO catalogue VALUES('test',0,'t',9); INSERT INTO collection(id,name,uid) VALUES(1,'Album','collection:old');").unwrap();
+    }
+    let failed = dir.join("failed.sqlite");
+    std::fs::copy(&old, &failed).unwrap();
+    {
+        let c = rusqlite::Connection::open(&failed).unwrap();
+        c.execute_batch("CREATE TABLE collection_tombstone(uid TEXT PRIMARY KEY)")
+            .unwrap();
+    }
+    assert!(Catalog::open(&failed).is_err());
+    let c = rusqlite::Connection::open(&failed).unwrap();
+    assert_eq!(
+        c.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        9
+    );
+    assert_eq!(
+        c.query_row("SELECT schema_version FROM catalogue", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        9
+    );
+    drop(c);
+
+    let c = Catalog::open(&old).unwrap();
+    assert_eq!(c.schema_version().unwrap(), 10);
+    let uid = c.collection_states().unwrap()[0].uid.clone();
+    c.set_replica_base(0, b"synthetic baseline").unwrap();
+    c.connection()
+        .execute_batch("BEGIN; DELETE FROM collection WHERE id=1; ROLLBACK;")
+        .unwrap();
+    assert!(c.collection(1).unwrap().is_some());
+    assert_eq!(c.collection_tombstone_revision(&uid).unwrap(), None);
+    c.delete_collection(1).unwrap();
+    assert_eq!(c.collection_tombstone_revision(&uid).unwrap(), Some(0));
+    assert!(c
+        .connection()
+        .execute(
+            "INSERT INTO collection(name,uid) VALUES('Reused',?1)",
+            [&uid]
+        )
+        .is_err());
+    drop(c);
+    let c = Catalog::open(&old).unwrap();
+    assert_eq!(c.schema_version().unwrap(), 10);
+    assert_eq!(c.collection_tombstone_revision(&uid).unwrap(), Some(0));
+}
+
+#[test]
+fn collection_tombstones_capture_revision_before_member_and_rule_cascades() {
+    let c = fixture();
+    c.add_to_collection(1, 1).unwrap();
+    c.connection()
+        .execute("INSERT INTO collection(name) VALUES('Smart')", [])
+        .unwrap();
+    c.set_smart_rules(
+        2,
+        &SmartRules {
+            min_rating: Some(4),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let states = c.collection_states().unwrap();
+    for state in states {
+        let id = c.collection_id_by_uid(&state.uid).unwrap().unwrap();
+        c.delete_collection(id).unwrap();
+        assert_eq!(
+            c.collection_tombstone_revision(&state.uid).unwrap(),
+            Some(state.revision)
+        );
+    }
+}
+
+#[test]
+fn missing_revision_aborts_collection_deletion_without_losing_the_row() {
+    let c = fixture();
+    let uid = c.collection_states().unwrap()[0].uid.clone();
+    c.connection()
+        .execute(
+            "DELETE FROM sync_revision WHERE kind='collection' AND entity_id=1",
+            [],
+        )
+        .unwrap();
+    assert!(c.delete_collection(1).is_err());
+    assert!(c.collection(1).unwrap().is_some());
+    assert_eq!(c.collection_tombstone_revision(&uid).unwrap(), None);
+}
 #[test]
 fn migration_from_v6_is_repeatable_and_existing_collection_uids_are_deterministic() {
     let dir = std::env::temp_dir().join(format!("icat-v6-revisions-{}", std::process::id()));

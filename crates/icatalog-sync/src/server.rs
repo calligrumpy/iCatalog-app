@@ -325,6 +325,30 @@ pub fn apply_edits(ctx: &Context, id: &str, changes: &[Change]) -> Result<(i64, 
             if previous.is_some_and(|p| change.same_value(p)) {
                 continue;
             }
+            if let Value::CollectionDeletion { uid, .. } = &change.value {
+                let tombstone = c.collection_tombstone_revision(uid)?;
+                if previous.is_none() {
+                    if tombstone == change.base_revision {
+                        continue;
+                    }
+                    conflicts.push(key);
+                    continue;
+                } else if tombstone.is_some() {
+                    // A UID present both live and tombstoned is corrupt or was
+                    // recreated outside the schema guard. Never delete it on retry.
+                    conflicts.push(key);
+                    continue;
+                }
+            }
+            if let Value::Collection(collection) = &change.value {
+                if previous.is_none()
+                    && change.base_revision.is_none()
+                    && c.collection_tombstone_revision(&collection.uid)?.is_some()
+                {
+                    conflicts.push(key);
+                    continue;
+                }
+            }
             let matches = match previous {
                 Some(p) => change.base_revision == Some(p.revision()),
                 None => {
@@ -350,6 +374,14 @@ pub fn apply_edits(ctx: &Context, id: &str, changes: &[Change]) -> Result<(i64, 
                     c.apply_annotation_state(a, &icatalog_engine::utc_now_iso8601())?
                 }
                 Value::Collection(a) => c.apply_collection_state(a)?,
+                Value::CollectionDeletion { uid, .. } => {
+                    let collection_id = c.collection_id_by_uid(uid)?.ok_or_else(|| {
+                        SyncError::Integrity(
+                            "collection vanished during revision-checked deletion".into(),
+                        )
+                    })?;
+                    c.delete_collection(collection_id)?;
+                }
             }
         }
         let generation = c

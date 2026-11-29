@@ -1,6 +1,6 @@
 # iCatalog SQLite schema
 
-Purpose: catalogue schema and migrations. Status vocabulary: **Decided** (owner decision or golden rule), **Proposed** (designed here), **Open** (unresolved). Migrations v1 through v9 are **implemented** in `crates/icatalog-catalog` (EXISTS, tested); the Rust model and CRUD cover every table below.
+Purpose: catalogue schema and migrations. Status vocabulary: **Decided** (owner decision or golden rule), **Proposed** (designed here), **Open** (unresolved). Migrations v1 through v10 are **implemented** in `crates/icatalog-catalog` (EXISTS, tested); the Rust model and CRUD cover every table below.
 
 ## 1. Basis
 
@@ -17,7 +17,7 @@ filename or SQLite header alone is not a catalogue identity check.
 
 - Versioned, **forward-only**, each migration in a single transaction.
 - A `schema_migrations` table records applied versions; it is created in code (not in a migration file) before migrations run.
-- Migrations: `v1.sql` (catalogue, folder, asset, thumbnail, metadata_raw, asset_meta, collection, collection_asset) `v2.sql` (keyword, asset_keyword, annotation, `find` indexes), `v3.sql` (`asset.missing` + index, D14), `v4.sql` (`source`, `folder.source_id`/`folder.path`, D21), `v5.sql` (`source.device_id`/`device_label`, D21), `v6.sql` (`smart_collection` typed rules and membership guards, D35), `v7.sql` (stable Collection UIDs, transactional revisions/generations, replica baseline and previews, D20/D44), `v8.sql` (inclusive maximum rating and ordered rating bounds, D57), and `v9.sql` (grouped All/Any rules, D117). `foreign_keys` is ON for every connection.
+- Migrations: `v1.sql` (catalogue, folder, asset, thumbnail, metadata_raw, asset_meta, collection, collection_asset) `v2.sql` (keyword, asset_keyword, annotation, `find` indexes), `v3.sql` (`asset.missing` + index, D14), `v4.sql` (`source`, `folder.source_id`/`folder.path`, D21), `v5.sql` (`source.device_id`/`device_label`, D21), `v6.sql` (`smart_collection` typed rules and membership guards, D35), `v7.sql` (stable Collection UIDs, transactional revisions/generations, replica baseline and previews, D20/D44), `v8.sql` (inclusive maximum rating and ordered rating bounds, D57), `v9.sql` (grouped All/Any rules, D117), and `v10.sql` (Collection deletion tombstones and replica deletion, D125). `foreign_keys` is ON for every connection.
 - A catalogue with a newer schema version than the app knows is refused with an actionable error before migrations write.
 - Every migration has a round-trip test on synthetic data; a never-panic test feeds corrupt or truncated files.
 - Back up before migrating a user catalogue (**Open**: exact mechanism).
@@ -194,7 +194,7 @@ CREATE INDEX idx_annotation_label ON annotation(label);
 
 `AssetQuery` and `find` treat an absent annotation row as rating 0 and label 0. A minimum rating of 0 includes every asset; an exact label of 0 includes both explicitly unlabelled assets and assets without annotations. Smart Collection rules use the same zero defaults.
 
-### v8 additions (D57, retained through v9)
+### v8 additions (D57, retained through v10)
 
 In v8, `smart_collection.max_rating` is optional and inclusive; v9 retains this predicate as a typed node. The at-least-one-rule constraint includes it, allowing maximum-only rules; a cross-field constraint rejects inverted bounds. Because SQLite cannot replace those table constraints in place, v8 rebuilds the rules table inside the migration transaction, copies every existing rule with NULL maximum, and recreates its membership/revision/generation triggers. Collection UIDs, revisions, manual membership and replica baseline bytes remain unchanged. The schema update advances catalogue generation once. Failed migration rolls back the entire rebuild and can be retried; reopening an upgraded catalogue is idempotent.
 
@@ -232,7 +232,7 @@ CREATE TABLE preview (
 );
 ```
 
-Every asset and Collection has a revision row. Triggers track rating/label and keyword-membership/name changes per asset; name, Smart rules and manual membership per Collection. Deleting an entity removes its revision; missing entities conflict during sync. Revisions cover whole editable entities rather than individual fields. Catalogue-data writes advance generation transactionally, including direct CRUD; internal revision/baseline bookkeeping is excluded. Type/range guards abort generation or revision overflow and roll back the triggering write. Schema-version changes also advance generation.
+Every asset and Collection has a revision row. Triggers track rating/label and keyword-membership/name changes per asset; name, Smart rules and manual membership per Collection. Deletion removes the revision row; v10 retains a Collection tombstone with its previous revision for safe retry. Missing assets still conflict during sync. Revisions cover whole editable entities rather than individual fields. Catalogue-data writes advance generation transactionally, including direct CRUD; internal revision/baseline bookkeeping is excluded. Type/range guards abort generation or revision overflow and roll back the triggering write. Schema-version changes also advance generation.
 
 The `edit` command avoids an annotation update when requested rating/label
 values are already present, so its no-op result preserves the timestamp and
@@ -241,7 +241,7 @@ Unicode case-folded substring function for name/path and Smart Collection
 text/camera/lens matching (D83/D84). This also matches context-sensitive forms
 such as Greek sigma and expansions such as ß/ss. These changes need no migration.
 
-`replica_base` contains the last accepted server generation and a bounded binary baseline of user-editable values/revisions (codec in `icatalog-sync::delta`). It is established in a verified download before replacement, or before initial publication by `clone` (D45). Cloned replicas can immediately upload their first user edits; only manually seeded/untracked copies need the backup-first initial sync. Its presence identifies a replica; no manual mode flag or baseline sidecar is needed. Triggers reject media/metadata/source/folder/preview-setting writes on replicas. Rating/label edits update an existing annotation row while preserving any server-owned caption, headline, creator and copyright; inserting or changing that text on a replica remains forbidden. Collection edits remain available, but deletion is unsupported there. This baseline replaces D19 fingerprint markers, which are ignored on upgrade. First v2 sync backs up the previous local state and establishes the server baseline without uploading unknown local edits.
+`replica_base` contains the last accepted server generation and a bounded binary baseline of user-editable values/revisions (codec in `icatalog-sync::delta`). It is established in a verified download before replacement, or before initial publication by `clone` (D45). Cloned replicas can immediately upload their first user edits; only manually seeded/untracked copies need the backup-first initial sync. Its presence identifies a replica; no manual mode flag or baseline sidecar is needed. Triggers reject media/metadata/source/folder/preview-setting writes on replicas. Rating/label edits update an existing annotation row while preserving any server-owned caption, headline, creator and copyright; inserting or changing that text on a replica remains forbidden. Collection edits, including deletion (D125), remain available. This baseline replaces D19 fingerprint markers, which are ignored on upgrade. First v2 sync backs up the previous local state and establishes the server baseline without uploading unknown local edits.
 
 Previews default to embedded bytes. External mode records the same hash and reference but stores bytes in `previews/<sha>.jpg` beside the catalogue. JPEG generation is explicit through the engine, using a 1920-pixel maximum long edge and existing media decoding/orientation. Source content-hash changes remove stale references. Generate and conversion commands remove unreferenced preview blobs transactionally, retaining blobs shared by another asset (D67). Conversion verifies all referenced bytes before committing; external files are retained. Grid thumbnails keep their existing embedded representation. Generation/cache reads and writes are bounded; SHA-256 verification and filesystem storage live in the engine/media layers. Full protocol, safety and CLI behavior: `docs/sync.md`.
 
@@ -274,6 +274,15 @@ file generation/digest have been verified and the journal finalized. Main-file
 handles remain read-only during that interval, including replacement reopens;
 normal migration resumes after successful recovery. An unreadable companion
 also prevents migration until its state can be inspected safely.
+
+Schema v10 (D125) removes the replica Collection-delete guard and adds
+`collection_tombstone(uid TEXT PRIMARY KEY, revision INTEGER NOT NULL)`. A
+Collection delete stores its stable UID and last revision before removing its
+revision row. Reusing a deleted UID is rejected, so a repeated deletion upload
+cannot refer to a different Collection. Membership and Smart rules still cascade;
+assets remain. Tombstones are retained without automatic pruning and travel in catalogue snapshots, while the replica
+baseline format and HTTP protocol version remain unchanged. Older applications
+refuse v10 catalogues; update server and clients together.
 
 
 `AssetQuery::folder_recursive` (D43) optionally includes all descendants of `folder_id` using `folder.parent_id`. The recursive SQL CTE deduplicates folder ids with `UNION`, so cyclic links terminate and assets appear once. Filtering happens before paging and composes with other predicates; names, path prefixes and UI expansion state do not determine membership. The default remains exact-folder matching. Unassigned (`folder_id_null = Some(true)`) takes precedence; recursion without a folder id has no effect. The desktop enables recursion for folder browsing. No migration or catalogue write.

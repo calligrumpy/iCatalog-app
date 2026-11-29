@@ -84,6 +84,34 @@ fn delete_from_context_and_edit_dialog_requires_confirmation() {
 }
 
 #[test]
+fn replica_collection_delete_is_available_after_confirmation() {
+    let fixture = setup();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    ctx.catalog()
+        .set_replica_base(0, b"synthetic baseline")
+        .unwrap();
+    drop(ctx);
+
+    let mut h = double_click_harness(&fixture);
+    assert!(h.state().replica);
+    h.get_by_label("Album").click_secondary();
+    settle(&mut h);
+    assert!(!h.get_by_label("Delete…").accesskit_node().is_disabled());
+    h.get_by_label("Delete…").click();
+    settle(&mut h);
+    h.get(
+        By::new()
+            .label("Delete Collection")
+            .role(egui::accesskit::Role::Button),
+    )
+    .click();
+    settle(&mut h);
+
+    assert!(h.state().ctx.catalog().collection(1).unwrap().is_none());
+    assert!(h.state().ctx.catalog().asset(1).unwrap().is_some());
+}
+
+#[test]
 fn double_click_manual_collection_renames_without_selection_flicker() {
     for list in [false, true] {
         let fixture = setup();

@@ -578,9 +578,11 @@ impl App {
                                     conflict_value(ui, &field.server, (&conflict.key, &field.field, "server"), "server version");
                                     let current = field.choice;
                                     ui.horizontal_wrapped(|ui| {
+                                        let is_collection_deletion = conflict.kind == icatalog_engine::SyncEntityKind::Collection
+                                            && field.field == "existence";
                                         for (label, choice) in [
-                                            (format!("Keep your saved edits for {}", field.field), icatalog_engine::SyncChoice::Local),
-                                            (format!("Keep server version for {}", field.field), icatalog_engine::SyncChoice::Server),
+                                            (if is_collection_deletion { "Delete Collection and server changes".to_owned() } else { format!("Keep your saved edits for {}", field.field) }, icatalog_engine::SyncChoice::Local),
+                                            (if is_collection_deletion { "Keep server Collection".to_owned() } else { format!("Keep server version for {}", field.field) }, icatalog_engine::SyncChoice::Server),
                                         ] {
                                             if ui.add_enabled(self.worker.is_none(), egui::Button::selectable(current == Some(choice), label)).clicked() {
                                                 choice_action = Some((conflict.key.clone(), field.field.clone(), choice));

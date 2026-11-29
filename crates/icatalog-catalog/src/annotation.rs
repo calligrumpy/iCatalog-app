@@ -98,7 +98,7 @@ impl Catalog {
     }
 
     /// Delete a Collection and its dependent membership or Smart rules.
-    /// Synced replicas reject this in the schema until deletion is in the sync protocol.
+    /// Replicas track the removal against their embedded baseline for sync.
     pub fn delete_collection(&self, id: i64) -> Result<()> {
         let changed = self
             .conn

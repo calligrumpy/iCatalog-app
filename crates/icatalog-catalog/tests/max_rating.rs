@@ -111,8 +111,8 @@ fn v7_migration_preserves_rules_uids_revisions_members_and_replica_baseline() {
     let _ = std::fs::remove_file(&path);
     let (generation, revision, uid) = make_v7(&path);
     let c = Catalog::open(&path).unwrap();
-    assert_eq!(c.schema_version().unwrap(), 9);
-    assert_eq!(c.generation().unwrap(), Some(generation + 2));
+    assert_eq!(c.schema_version().unwrap(), 10);
+    assert_eq!(c.generation().unwrap(), Some(generation + 3));
     assert_eq!(c.smart_rules(2).unwrap().unwrap().min_rating, Some(3));
     assert_eq!(c.smart_rules(2).unwrap().unwrap().max_rating, None);
     assert_eq!(c.collection_assets(1).unwrap(), vec![1]);
@@ -144,7 +144,7 @@ fn v7_migration_preserves_rules_uids_revisions_members_and_replica_baseline() {
         .find(|v| v.uid == uid)
         .unwrap();
     assert!(changed.revision > revision);
-    assert!(c.generation().unwrap().unwrap() > generation + 2);
+    assert!(c.generation().unwrap().unwrap() > generation + 3);
     assert!(c.add_to_collection(2, 1).is_err());
     assert!(c
         .connection()
@@ -210,7 +210,7 @@ fn failed_v8_migration_rolls_back_table_rebuild_and_can_be_retried() {
         c.execute("UPDATE catalogue SET generation=0", []).unwrap();
     }
     let c = Catalog::open(&path).unwrap();
-    assert_eq!(c.schema_version().unwrap(), 9);
+    assert_eq!(c.schema_version().unwrap(), 10);
     assert_eq!(c.collection_assets(1).unwrap(), vec![1]);
     drop(c);
     std::fs::remove_file(path).unwrap();

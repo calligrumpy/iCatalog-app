@@ -1682,10 +1682,7 @@ impl App {
                                 }
                             }
                             if ui
-                                .add_enabled(enabled && !self.replica, egui::Button::new("Delete…"))
-                                .on_disabled_hover_text(
-                                    "Delete this Collection on the server catalogue",
-                                )
+                                .add_enabled(enabled, egui::Button::new("Delete…"))
                                 .clicked()
                             {
                                 delete = Some((collection.id, collection.name.clone()));
@@ -1882,13 +1879,7 @@ impl App {
                     ui.horizontal(|ui| {
                         cancel |= ui.button("Cancel").clicked();
                         if let Some(id) = dialog.editing_id.or(dialog.rename_id) {
-                            if ui
-                                .add_enabled(!self.replica, egui::Button::new("Delete…"))
-                                .on_disabled_hover_text(
-                                    "Delete this Collection on the server catalogue",
-                                )
-                                .clicked()
-                            {
+                            if ui.button("Delete…").clicked() {
                                 delete = Some((id, dialog.name.clone()));
                             }
                         }

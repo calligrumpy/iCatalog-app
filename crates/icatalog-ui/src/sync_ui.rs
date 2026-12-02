@@ -1204,9 +1204,6 @@ impl App {
                 self.sync_preferences.catalogue_id = row.id;
             }
         }
-        if resolved_all {
-            self.recovery_conflicts.clear();
-        }
         self.refresh_sync_latch();
         let completed_without_deferral = match &result {
             Ok(Outcome::Sync(icatalog_engine::SyncOutcome::Run(run))) => {
@@ -1218,6 +1215,13 @@ impl App {
             Ok(_) => true,
             Err(_) => false,
         };
+        let resolved_all = resolved_all
+            || (matches!(&result, Ok(Outcome::Sync(icatalog_engine::SyncOutcome::Run(run))) if run.conflicts.is_empty())
+                && completed_without_deferral
+                && matches!(self.ctx.sync_required(), Ok(false)));
+        if resolved_all {
+            self.recovery_conflicts.clear();
+        }
         if completed_without_deferral {
             self.sync_check_error = None;
             if resolved_all {

@@ -625,6 +625,41 @@ fn successful_resolution_clears_page_and_restores_editing() {
 }
 
 #[test]
+fn ordinary_sync_after_applied_recovery_clears_cached_conflicts() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state().ctx.set_sync_required(false).unwrap();
+    h.state_mut().sync_read_only = true;
+    h.state_mut().recovery_conflicts = vec![icatalog_engine::SyncConflict {
+        key: "asset:red".into(),
+        kind: icatalog_engine::SyncEntityKind::Asset,
+        display_name: "Red.bmp".into(),
+        fields: vec![],
+        shared: vec![],
+    }];
+    h.state_mut().sync_job = Some(sync_ui::SyncJob {
+        path: fixture.path(),
+        url: "https://server.invalid".into(),
+        clone: false,
+        untracked: false,
+        selected_collections: None,
+        selected_assets: None,
+    });
+    h.state_mut().finish_sync(Ok(icatalog_engine::Outcome::Sync(
+        icatalog_engine::SyncOutcome::Run(icatalog_engine::SyncRunResult {
+            text: "Sync complete".into(),
+            conflicts: vec![],
+            backup: None,
+        }),
+    )));
+    assert!(h.state().recovery_conflicts.is_empty());
+    assert_eq!(
+        h.state().catalogue_access_state(),
+        CatalogueAccessState::Editable
+    );
+}
+
+#[test]
 fn reopen_after_sync_keeps_missing_and_empty_catalogues_as_errors() {
     let fixture = Fixture::new();
     let path = fixture.path();

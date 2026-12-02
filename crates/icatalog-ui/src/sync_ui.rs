@@ -531,7 +531,12 @@ impl App {
                 ui.label("Review each conflict and choose the value to keep. Apply choices and sync sends them to the server.");
                 let url_label = ui.label("Server address");
                 ui.add_enabled_ui(self.worker.is_none(), |ui| {
-                    ui.add(egui::TextEdit::singleline(&mut dialog.url).hint_text("https://nas:8443").desired_width(f32::INFINITY)).labelled_by(url_label.id);
+                    if ui.add(egui::TextEdit::singleline(&mut dialog.url).hint_text("https://nas:8443").desired_width(f32::INFINITY)).labelled_by(url_label.id).changed() {
+                        dialog.token_file = None;
+                        dialog.ca_file = None;
+                        dialog.remember_security_files = false;
+                        dialog.error = None;
+                    }
                 });
                 if let Some(path) = &dialog.recovery_backup {
                     ui.collapsing("Recovery backup path", |ui| {

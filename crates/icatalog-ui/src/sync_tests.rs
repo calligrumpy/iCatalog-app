@@ -1466,3 +1466,32 @@ fn conflict_apply_preserves_session_security_paths_without_persisting_them() {
     assert!(stored.token_file.is_none() && stored.ca_file.is_none());
     assert!(!stored.remember_security_files);
 }
+
+#[test]
+fn conflict_address_change_clears_security_files() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().conflict_dialog = Some(sync_ui::ConflictDialog {
+        conflicts: vec![],
+        session_id: Some("session".into()),
+        total_conflicts: 0,
+        page: 0,
+        page_size: 25,
+        selected_conflict: 0,
+        all_choices_made: false,
+        recovery_backup: None,
+        url: "https://first.invalid".into(),
+        error: None,
+        token_file: Some(fixture.path()),
+        ca_file: Some(fixture.path()),
+        remember_security_files: true,
+    });
+    settle(&mut h);
+    h.get_by_label("Server address").click();
+    h.get_by_label("Server address").type_text(" ");
+    settle(&mut h);
+    let dialog = h.state().conflict_dialog.as_ref().unwrap();
+    assert!(dialog.token_file.is_none(), "url: {}", dialog.url);
+    assert!(dialog.ca_file.is_none());
+    assert!(!dialog.remember_security_files);
+}

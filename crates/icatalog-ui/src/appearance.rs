@@ -97,7 +97,7 @@ impl Controller {
     }
 }
 
-fn default_path() -> Option<PathBuf> {
+pub(super) fn default_path() -> Option<PathBuf> {
     if let Some(directory) = std::env::var_os("ICATALOG_UI_STATE_DIR") {
         return state_path(PathBuf::from(directory));
     }

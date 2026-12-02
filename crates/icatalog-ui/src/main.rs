@@ -13,6 +13,7 @@
 )]
 
 mod appearance;
+mod applications;
 mod dates;
 mod dialog;
 mod dock_ui;
@@ -254,6 +255,18 @@ struct NativeMenu {
 #[cfg(not(target_os = "macos"))]
 type NativeMenu = ();
 
+enum OriginalResult {
+    Status(String),
+    ChooseApplication(i64, PathBuf),
+}
+
+#[derive(Clone)]
+enum OriginalTarget {
+    Default,
+    Application(PathBuf),
+    Other,
+}
+
 struct App {
     ctx: Context,
     dates: dates::DateFormatter,
@@ -282,6 +295,8 @@ struct App {
     view_mode: ViewMode,
     workspace: workspace::Controller,
     appearance: appearance::Controller,
+    applications: applications::Controller,
+    original_picker_asset: Option<i64>,
     settings_dialog: Option<settings::Dialog>,
     list_metadata: HashMap<i64, Option<list_row::Metadata>>,
     selection: selection::AssetSelection,
@@ -290,7 +305,8 @@ struct App {
     textures: HashMap<i64, egui::TextureHandle>,
     thumbnail_loader: thumbnail_loader::Loader,
     preview: preview::Viewer,
-    original_open: Option<std::sync::mpsc::Receiver<String>>,
+    original_open: Option<std::sync::mpsc::Receiver<OriginalResult>>,
+    pending_original_app: Option<(i64, PathBuf)>,
     annotation: Option<Annotation>,
     keywords: Vec<String>,
     keyword_input: String,
@@ -514,6 +530,7 @@ impl App {
         let mut app = Self::with_menu(ctx, path, menu, menu_events);
         app.workspace = workspace::Controller::load_default();
         app.appearance = appearance::Controller::load_default();
+        app.applications = applications::Controller::load_default();
         app.appearance.apply(&cc.egui_ctx);
         if let Some(warning) = app.appearance.warning() {
             app.status = warning.to_owned();
@@ -572,6 +589,8 @@ impl App {
             view_mode: ViewMode::Grid,
             workspace: workspace::Controller::default(),
             appearance: appearance::Controller::default(),
+            applications: applications::Controller::default(),
+            original_picker_asset: None,
             settings_dialog: None,
             list_metadata: HashMap::new(),
             selection: selection::AssetSelection::default(),
@@ -581,6 +600,7 @@ impl App {
             thumbnail_loader: thumbnail_loader::Loader::new(),
             preview: preview::Viewer::default(),
             original_open: None,
+            pending_original_app: None,
             annotation: None,
             keywords: Vec::new(),
             keyword_input: String::new(),
@@ -894,7 +914,7 @@ impl App {
         }
     }
 
-    fn open_original(&mut self, id: i64, egui_ctx: egui::Context) {
+    fn open_original(&mut self, id: i64, target: OriginalTarget, egui_ctx: egui::Context) {
         if !self.can_open_preview() || self.original_open.is_some() {
             return;
         }
@@ -903,7 +923,7 @@ impl App {
         self.original_open = Some(rx);
         self.status = "Opening original…".into();
         std::thread::spawn(move || {
-            let result = (|| -> Result<(), String> {
+            let result = (|| -> Result<OriginalResult, String> {
                 let mut ctx = Context::open_read_only(&catalogue).map_err(|e| e.to_string())?;
                 let mut params = Params::new();
                 params.set("id", id.to_string());
@@ -912,13 +932,23 @@ impl App {
                 let icatalog_engine::Outcome::Text(path) = outcome else {
                     return Err("Unexpected original file response".into());
                 };
-                open::that_detached(path)
-                    .map_err(|e| format!("Cannot open original in its default application: {e}"))
+                let path = std::path::Path::new(&path);
+                match target {
+                    OriginalTarget::Default => open::that_detached(path).map_err(|e| {
+                        format!("Cannot open original in its default application: {e}")
+                    })?,
+                    OriginalTarget::Application(app) => applications::launch(&app, path)?,
+                    OriginalTarget::Other => {
+                        if !applications::system_chooser(path) {
+                            return Ok(OriginalResult::ChooseApplication(id, catalogue.clone()));
+                        }
+                    }
+                }
+                Ok(OriginalResult::Status(
+                    "Requested opening the original file.".into(),
+                ))
             })();
-            let message = match result {
-                Ok(()) => "Requested opening the original file.".into(),
-                Err(error) => error,
-            };
+            let message = result.unwrap_or_else(OriginalResult::Status);
             let _ = tx.send(message);
             egui_ctx.request_repaint();
         });
@@ -2083,9 +2113,24 @@ impl App {
                 .on_hover_text("Open the original file in its default application, if accessible on this computer")
                 .clicked()
             {
-                self.open_original(id, ui.ctx().clone());
+                self.open_original(id, OriginalTarget::Default, ui.ctx().clone());
                 ui.close();
             }
+            ui.add_enabled_ui(self.can_open_preview() && self.original_open.is_none(), |ui| {
+                ui.menu_button("Open With", |ui| {
+                    let apps = self.applications.apps().to_vec();
+                    for app in apps {
+                        if ui.button(&app.name).on_hover_text(app.path.display().to_string()).clicked() {
+                            self.open_original(id, OriginalTarget::Application(app.path), ui.ctx().clone());
+                            ui.close();
+                        }
+                    }
+                    if ui.button("Other…").clicked() {
+                        self.open_original(id, OriginalTarget::Other, ui.ctx().clone());
+                        ui.close();
+                    }
+                });
+            });
             if ui
                 .add_enabled(self.can_open_preview(), egui::Button::new("View preview"))
                 .clicked()
@@ -2838,9 +2883,21 @@ impl eframe::App for App {
         self.poll_worker();
         if let Some(receiver) = &self.original_open {
             match receiver.try_recv() {
-                Ok(message) => {
-                    self.status = message;
+                Ok(result) => {
                     self.original_open = None;
+                    match result {
+                        OriginalResult::Status(message) => self.status = message,
+                        OriginalResult::ChooseApplication(id, catalogue) => {
+                            if self.path == catalogue && self.can_open_preview() {
+                                self.status.clear();
+                                self.original_picker_asset = Some(id);
+                                self.pickers
+                                    .ask(ui.ctx(), pickers::Intent::OtherApplication);
+                            } else {
+                                self.status = "Cannot choose an application after the catalogue changed or another dialog opened.".into();
+                            }
+                        }
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.status = "Could not open original: background task stopped.".into();
@@ -2848,6 +2905,13 @@ impl eframe::App for App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
+        }
+        if let Some((id, application)) = self.pending_original_app.take() {
+            self.open_original(
+                id,
+                OriginalTarget::Application(application),
+                ui.ctx().clone(),
+            );
         }
         self.poll_thumbnails(ui.ctx());
         self.preview.poll(ui.ctx());

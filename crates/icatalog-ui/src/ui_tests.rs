@@ -1960,6 +1960,45 @@ fn open_original_menu_reports_missing_file_in_grid_and_list() {
 }
 
 #[test]
+fn open_with_menu_targets_clicked_asset_in_grid_and_list() {
+    for mode in ["Grid", "List"] {
+        let fixture = Fixture::new();
+        let catalogue = open_catalogue(&fixture.path()).unwrap();
+        catalogue
+            .catalog()
+            .connection()
+            .execute(
+                "UPDATE asset SET path=?1 WHERE id=2",
+                [fixture.dir.path().join("Blue.bmp").to_str().unwrap()],
+            )
+            .unwrap();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.state_mut()
+            .applications
+            .add("Test editor".into(), fixture.dir.path().join("editor"))
+            .unwrap();
+        h.get_by_label(mode).click();
+        settle(&mut h);
+        open_asset_menu(&mut h, "Blue.bmp");
+        h.get(
+            By::new()
+                .label("Open With")
+                .role(egui::accesskit::Role::Button),
+        )
+        .click();
+        h.run_steps(2);
+        assert!(h.query_by_label("Other…").is_some());
+        h.get_by_label("Test editor").click();
+        settle(&mut h);
+        assert!(
+            h.state().status.contains("Blue.bmp"),
+            "{}",
+            h.state().status
+        );
+    }
+}
+
+#[test]
 fn interaction_context_menu_targets_clicked_asset_and_removes_from_active_collection() {
     for mode in ["Grid", "List"] {
         let fixture = Fixture::new();
@@ -2883,6 +2922,30 @@ fn visual_snapshots() {
         settings.event(egui::Event::PointerGone);
         settings.run();
         settings.snapshot(format!("catalogue-settings-sync-{suffix}"));
+        results.extend(settings.take_snapshot_results());
+        settings.get_by_label("Applications").click();
+        settings
+            .state_mut()
+            .applications
+            .add(
+                "Image Editor".into(),
+                if cfg!(windows) {
+                    PathBuf::from(r"C:\Applications\Image Editor.exe")
+                } else {
+                    PathBuf::from("/Applications/Image Editor.app")
+                },
+            )
+            .unwrap();
+        settle(&mut settings);
+        settings.event(egui::Event::PointerGone);
+        settings.run();
+        settings.snapshot(format!("catalogue-settings-applications-{suffix}"));
+        results.extend(settings.take_snapshot_results());
+        settings.get_by_label("Edit Image Editor").click();
+        settle(&mut settings);
+        settings.event(egui::Event::PointerGone);
+        settings.run();
+        settings.snapshot(format!("catalogue-settings-applications-edit-{suffix}"));
         results.extend(settings.take_snapshot_results());
     }
     let mut docked = rich_fixture.harness([1100.0, 720.0]);

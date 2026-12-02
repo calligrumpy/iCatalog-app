@@ -17,7 +17,7 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 - **Desktop Settings (D124)** — Appearance System/Light/Dark with computer-local persistence; explicit per-catalogue connection settings, opening-check and opt-in security paths; native menu and Command-comma shortcut. Saving preferences does not start sync.
 - **Browsing and scan responsiveness (D122)** — 512-item desktop paging, background visible-thumbnail decoding, and per-file Import/Update progress with cooperative cancellation and transactional rollback are implemented.
 
-Desktop asset context menus can open an accessible original in the system default application (D126); double-click continues to show the stored preview. The read-only `original <catalogue> --id <asset>` command reports an accessible local path.
+Desktop asset context menus can open an accessible original in the system default application (D126); double-click continues to show the stored preview. The read-only `original <catalogue> --id <asset>` command reports an accessible local path. Open With adds computer-local preferred applications managed in a Settings table with editable names and paths (D127/D128), plus an Other… chooser or native application picker.
 
 ## 3. Implemented milestones and remaining gaps
 

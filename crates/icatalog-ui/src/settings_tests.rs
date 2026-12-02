@@ -67,6 +67,80 @@ fn settings_menu_shortcut_appearance_persistence_and_modal_guards() {
 }
 
 #[test]
+fn applications_settings_add_and_remove_preferred_apps() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().open_settings();
+    settle(&mut h);
+    h.get_by_label("Applications").click();
+    settle(&mut h);
+    let dialog = h.state_mut().settings_dialog.as_mut().unwrap();
+    dialog.application_name = "Editor".into();
+    dialog.application_path = Some(fixture.dir.path().join("Editor"));
+    h.run();
+    h.get_by_label("Add application").click();
+    settle(&mut h);
+    assert_eq!(h.state().applications.apps().len(), 1);
+    h.get_by_label("Remove Editor").click();
+    settle(&mut h);
+    assert!(h.state().applications.apps().is_empty());
+}
+
+#[test]
+fn applications_table_edits_and_cancels_without_losing_entries() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    let old = fixture.dir.path().join("old");
+    let new = fixture.dir.path().join("new");
+    h.state_mut()
+        .applications
+        .add("Editor".into(), old.clone())
+        .unwrap();
+    h.state_mut()
+        .applications
+        .add("Other".into(), fixture.dir.path().join("other"))
+        .unwrap();
+    h.state_mut().open_settings();
+    settle(&mut h);
+    h.get_by_label("Applications").click();
+    settle(&mut h);
+    assert!(h.query_by_label("Application path").is_some());
+    h.get_by_label("Edit Editor").click();
+    settle(&mut h);
+    assert_eq!(
+        h.state()
+            .settings_dialog
+            .as_ref()
+            .unwrap()
+            .application_path
+            .as_deref(),
+        Some(old.as_path())
+    );
+    h.state_mut()
+        .settings_dialog
+        .as_mut()
+        .unwrap()
+        .application_name = "Other".into();
+    h.get_by_label("Save application").click();
+    settle(&mut h);
+    assert!(h.state().settings_dialog.as_ref().unwrap().error.is_some());
+    assert_eq!(h.state().applications.apps()[0].name, "Editor");
+    h.get_by_label("Cancel edit").click();
+    settle(&mut h);
+    assert_eq!(h.state().applications.apps()[0].path, old);
+    h.get_by_label("Edit Editor").click();
+    settle(&mut h);
+    let dialog = h.state_mut().settings_dialog.as_mut().unwrap();
+    dialog.application_name = "Revised".into();
+    dialog.application_path = Some(new.clone());
+    h.get_by_label("Save application").click();
+    settle(&mut h);
+    assert_eq!(h.state().applications.apps()[0].name, "Revised");
+    assert_eq!(h.state().applications.apps()[0].path, new);
+    assert!(h.query_by_label("Edit Revised").is_some());
+}
+
+#[test]
 fn connection_save_is_explicit_local_and_never_starts_sync() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([800.0, 600.0]);
@@ -178,6 +252,48 @@ fn settings_fit_small_windows_in_both_themes_and_native_scales() {
                     "{label}: {rect:?}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn applications_table_fits_long_entries_at_supported_scales() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        for scale in [1.0, 1.5, 2.0] {
+            let fixture = Fixture::new();
+            let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
+            let name = "Long application name with unicode 写真 and many more characters";
+            let path = fixture
+                .dir
+                .path()
+                .join("long directory with spaces")
+                .join("some application executable");
+            h.state_mut()
+                .applications
+                .add(name.into(), path.clone())
+                .unwrap();
+            h.state_mut().open_settings();
+            settle(&mut h);
+            h.get_by_label("Applications").click();
+            settle(&mut h);
+            for label in [
+                "Name",
+                "Application path",
+                "Actions",
+                "Edit Long application name with unicode 写真 and many more characters",
+                "Remove Long application name with unicode 写真 and many more characters",
+                "Close",
+            ] {
+                let rect = h.get_by_label(label).rect();
+                assert!(
+                    rect.min.x >= 0.0
+                        && rect.max.x <= 800.0
+                        && rect.min.y >= 0.0
+                        && rect.max.y <= 600.0,
+                    "{label}: {rect:?}"
+                );
+            }
+            assert!(h.query_by_label(&path.display().to_string()).is_some());
         }
     }
 }

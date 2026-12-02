@@ -14,6 +14,8 @@ pub(super) enum Intent {
     ConflictCa,
     PreviewToken,
     PreviewCa,
+    SettingsApplication,
+    OtherApplication,
 }
 
 #[derive(Default)]
@@ -43,6 +45,9 @@ impl Pickers {
             Intent::Destination => FileDialog::save()
                 .filter(format!("{APP_NAME} catalogue"), &["icatalog", "sqlite"])
                 .file_name("Library.icatalog"),
+            Intent::SettingsApplication | Intent::OtherApplication => {
+                FileDialog::open().title("Choose an application")
+            }
             _ => FileDialog::open(),
         };
         dialogs.ask(dialog, intent);
@@ -100,7 +105,11 @@ impl App {
         }
         for (intent, answer) in answers {
             match answer {
-                Answer::Cancelled => {}
+                Answer::Cancelled => {
+                    if matches!(intent, Intent::OtherApplication) {
+                        self.original_picker_asset = None;
+                    }
+                }
                 Answer::Paths(paths) => {
                     let Some(path) = paths.into_iter().next() else {
                         continue;
@@ -149,6 +158,23 @@ impl App {
                             self.preview
                                 .picker_result(matches!(intent, Intent::PreviewToken), Ok(path));
                         }
+                        Intent::SettingsApplication => {
+                            if let Some(dialog) = &mut self.settings_dialog {
+                                if dialog.application_name.is_empty() {
+                                    dialog.application_name = path
+                                        .file_stem()
+                                        .map(|name| name.to_string_lossy().into_owned())
+                                        .unwrap_or_default();
+                                }
+                                dialog.application_path = Some(path);
+                                dialog.error = None;
+                            }
+                        }
+                        Intent::OtherApplication => {
+                            if let Some(id) = self.original_picker_asset.take() {
+                                self.pending_original_app = Some((id, path));
+                            }
+                        }
                         Intent::Import => {}
                     }
                 }
@@ -160,7 +186,9 @@ impl App {
                                 dialog.error = Some(message.clone());
                             }
                         }
-                        Intent::SettingsToken | Intent::SettingsCa => {
+                        Intent::SettingsToken
+                        | Intent::SettingsCa
+                        | Intent::SettingsApplication => {
                             if let Some(dialog) = &mut self.settings_dialog {
                                 dialog.error = Some(message.clone());
                             }
@@ -175,6 +203,9 @@ impl App {
                             Err(message.clone()),
                         ),
                         _ => {}
+                    }
+                    if matches!(intent, Intent::OtherApplication) {
+                        self.original_picker_asset = None;
                     }
                     self.status = message;
                 }
@@ -202,6 +233,30 @@ mod tests {
         let dialogs = app.pickers.dialogs.as_mut().unwrap();
         dialogs.set_override(Some(Box::new(move |_| answer.clone())));
         dialogs.show_pending::<eframe::Frame>(None);
+    }
+
+    #[test]
+    fn application_picker_routes_settings_and_cancels_other() {
+        let mut app = app();
+        app.open_settings();
+        answer(
+            &mut app,
+            Intent::SettingsApplication,
+            Answer::Paths(vec!["/synthetic/Editor.app".into()]),
+        );
+        app.poll_pickers();
+        let dialog = app.settings_dialog.as_ref().unwrap();
+        assert_eq!(dialog.application_name, "Editor");
+        assert_eq!(
+            dialog.application_path.as_deref(),
+            Some(std::path::Path::new("/synthetic/Editor.app"))
+        );
+        app.settings_dialog = None;
+        app.original_picker_asset = Some(42);
+        answer(&mut app, Intent::OtherApplication, Answer::Cancelled);
+        app.poll_pickers();
+        assert!(app.original_picker_asset.is_none());
+        assert!(app.pending_original_app.is_none());
     }
 
     #[test]

@@ -1805,3 +1805,30 @@ launcher may accept a request without confirming that the application displayed 
 Read-only and replica catalogues can use the action. The read-only engine command
 `original <catalogue> --id <asset>` returns the accessible local path for CLI use.
 This does not download originals or change double-click preview behavior.
+
+## D127 — Open originals with preferred applications (2026-12-02)
+
+Desktop asset context menus offer Open With, listing preferred applications and
+Other… alongside the existing default-app Open original action. Applications
+are named and added or removed in Settings → Applications and stored on this
+computer across catalogues. Paths preserve native filesystem representation;
+invalid settings remain untouched with an error. The existing read-only original
+command checks local accessibility before the platform launch. macOS uses the
+native application picker for Other…; Windows requests the system Open With
+dialog; Linux requests the desktop portal chooser when available and otherwise
+uses the native file picker. The fallback picker selects an application or
+executable without saving it. On Linux, preferred applications are executables;
+application launch requests do not change the system default. A system chooser
+may offer its own default-association controls. Launch and picker failures are
+reported; launch acceptance does not guarantee that the application opened the
+file. The action does not download originals.
+
+
+## D128 — Edit preferred applications in a table (2026-12-02)
+
+Settings → Applications presents names, application paths and actions in a
+scrolling table. Edit loads a draft where the name and chosen path can both be
+changed; Save commits atomically and Cancel discards the draft. Duplicate names
+or paths and failed writes preserve the saved entries and keep the draft for
+correction. Rows retain their order, and existing computer-local settings need no
+migration.

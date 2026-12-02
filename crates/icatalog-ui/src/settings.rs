@@ -8,6 +8,7 @@ pub(super) enum Section {
     #[default]
     Appearance,
     Sync,
+    Applications,
 }
 
 pub(super) struct Dialog {
@@ -19,6 +20,9 @@ pub(super) struct Dialog {
     pub ca_file: Option<PathBuf>,
     pub error: Option<String>,
     pub saved: bool,
+    pub application_name: String,
+    pub application_path: Option<PathBuf>,
+    pub application_edit: Option<usize>,
     focus_url: bool,
 }
 
@@ -55,6 +59,9 @@ impl App {
             ca_file: self.sync_preferences.ca_file.as_deref().map(PathBuf::from),
             error: None,
             saved: false,
+            application_name: String::new(),
+            application_path: None,
+            application_edit: None,
             focus_url: true,
         });
         self.set_menu_enabled(false);
@@ -84,6 +91,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(&mut dialog.section, Section::Appearance, "Appearance");
                     ui.selectable_value(&mut dialog.section, Section::Sync, "Sync — current catalogue");
+                    ui.selectable_value(&mut dialog.section, Section::Applications, "Applications");
                 });
                 ui.separator();
                 egui::ScrollArea::vertical()
@@ -109,6 +117,83 @@ impl App {
                                     ui.colored_label(ui.visuals().error_fg_color, error);
                                 }
                                 ui.small("Panel visibility and Reset Layout are in the View menu.");
+                            }
+                            Section::Applications => {
+                                ui.label("Preferred applications on this computer");
+                                ui.small("Available in Open With for every catalogue. Add, save or remove to apply changes.");
+                                let mut edit = None;
+                                let mut remove = None;
+                                let total_width = ui.available_width();
+                                let name_width = (total_width * 0.26).clamp(40.0, 120.0);
+                                let path_width = (total_width - name_width - 145.0).max(40.0);
+                                egui::ScrollArea::vertical().id_salt("applications_table").max_height(180.0).show(ui, |ui| {
+                                    egui::Grid::new("applications_grid").striped(true).spacing([8.0, 5.0]).show(ui, |ui| {
+                                        ui.strong("Name");
+                                        ui.strong("Application path");
+                                        ui.strong("Actions");
+                                        ui.end_row();
+                                        for (index, app) in self.applications.apps().iter().enumerate() {
+                                            ui.allocate_ui_with_layout(egui::vec2(name_width, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                                super::middle_ellipsis::label(ui, &app.name);
+                                            });
+                                            ui.allocate_ui_with_layout(egui::vec2(path_width, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                                super::middle_ellipsis::label(ui, &app.path.display().to_string());
+                                            });
+                                            ui.horizontal(|ui| {
+                                                let response = ui.add_enabled(dialog.application_edit.is_none(), egui::Button::new("Edit"));
+                                                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled() && dialog.application_edit.is_none(), format!("Edit {}", app.name)));
+                                                if response.on_hover_text(format!("Edit {}", app.name)).clicked() { edit = Some(index); }
+                                                let response = ui.add_enabled(dialog.application_edit.is_none(), egui::Button::new("Remove"));
+                                                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled() && dialog.application_edit.is_none(), format!("Remove {}", app.name)));
+                                                if response.on_hover_text(format!("Remove {}", app.name)).clicked() { remove = Some(index); }
+                                            });
+                                            ui.end_row();
+                                        }
+                                    });
+                                });
+                                if let Some(index) = edit {
+                                    if let Some(app) = self.applications.apps().get(index) {
+                                        dialog.application_name = app.name.clone();
+                                        dialog.application_path = Some(app.path.clone());
+                                        dialog.application_edit = Some(index);
+                                        dialog.error = None;
+                                    }
+                                }
+                                if let Some(index) = remove {
+                                    dialog.error = self.applications.remove(index).err();
+                                }
+                                ui.separator();
+                                ui.label(if dialog.application_edit.is_some() { "Edit application" } else { "Add an application" });
+                                let label = ui.label("Application name");
+                                ui.add(egui::TextEdit::singleline(&mut dialog.application_name).char_limit(200)).labelled_by(label.id);
+                                if ui.button("Choose application…").clicked() {
+                                    self.pickers.ask(ctx, pickers::Intent::SettingsApplication);
+                                }
+                                if let Some(path) = &dialog.application_path {
+                                    super::middle_ellipsis::label(ui, &path.display().to_string());
+                                }
+                                ui.horizontal(|ui| {
+                                    let text = if dialog.application_edit.is_some() { "Save application" } else { "Add application" };
+                                    if ui.add_enabled(dialog.application_path.is_some(), egui::Button::new(text)).clicked() {
+                                        if let Some(path) = dialog.application_path.clone() {
+                                            let result = if let Some(index) = dialog.application_edit {
+                                                self.applications.update(index, dialog.application_name.clone(), path)
+                                            } else {
+                                                self.applications.add(dialog.application_name.clone(), path)
+                                            };
+                                            match result {
+                                                Ok(()) => { dialog.application_name.clear(); dialog.application_path = None; dialog.application_edit = None; dialog.error = None; }
+                                                Err(error) => dialog.error = Some(error),
+                                            }
+                                        }
+                                    }
+                                    if dialog.application_edit.is_some() && ui.button("Cancel edit").clicked() {
+                                        dialog.application_name.clear(); dialog.application_path = None; dialog.application_edit = None; dialog.error = None;
+                                    }
+                                });
+                                if let Some(error) = self.applications.warning().or(dialog.error.as_deref()) {
+                                    ui.colored_label(ui.visuals().error_fg_color, error);
+                                }
                             }
                             Section::Sync => {
                                 ui.label("Current catalogue");

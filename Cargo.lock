@@ -2558,7 +2558,7 @@ dependencies = [
 
 [[package]]
 name = "icatalog-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "icatalog-engine",
  "icatalog-sync",
@@ -2627,7 +2627,7 @@ dependencies = [
 
 [[package]]
 name = "icatalog-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "craft-dialogs",

@@ -128,6 +128,7 @@ pub struct AssetMeta {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Collection {
     pub id: i64,
+    pub uid: String,
     pub name: String,
     /// None for a manual album; otherwise membership is evaluated from rules.
     pub rules: Option<crate::SmartRules>,

@@ -7,11 +7,12 @@ impl Catalog {
     pub fn all_collections(&self) -> Result<Vec<Collection>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, name FROM collection ORDER BY name, id")?;
+            .prepare("SELECT id, uid, name FROM collection ORDER BY name, id")?;
         let rows = stmt.query_map([], |r| {
             Ok(Collection {
                 id: r.get(0)?,
-                name: r.get(1)?,
+                uid: r.get(1)?,
+                name: r.get(2)?,
                 rules: None,
             })
         })?;
@@ -109,16 +110,31 @@ impl Catalog {
         Ok(())
     }
 
+    /// Delete only the Collection the caller reviewed, even if its row id was reused.
+    pub fn delete_collection_if_uid(&self, id: i64, uid: &str) -> Result<()> {
+        let changed = self.conn.execute(
+            "DELETE FROM collection WHERE id=?1 AND uid=?2",
+            params![id, uid],
+        )?;
+        if changed == 0 {
+            return Err(CatalogError::InvalidQuery(
+                "collection changed since confirmation; refresh and try again",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn collection(&self, id: i64) -> Result<Option<Collection>> {
         let mut collection = self
             .conn
             .query_row(
-                "SELECT id, name FROM collection WHERE id = ?1",
+                "SELECT id, uid, name FROM collection WHERE id = ?1",
                 params![id],
                 |r| {
                     Ok(Collection {
                         id: r.get(0)?,
-                        name: r.get(1)?,
+                        uid: r.get(1)?,
+                        name: r.get(2)?,
                         rules: None,
                     })
                 },

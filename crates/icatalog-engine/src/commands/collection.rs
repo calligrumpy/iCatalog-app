@@ -34,6 +34,12 @@ impl Command for Collection {
                 doc: "collection id for show/add/remove/rename/delete/rules/set-rules (see collection list)",
             },
             ParamSpec {
+                name: "expected-uid",
+                required: false,
+                positional: false,
+                doc: "stable Collection UID for a deletion confirmation",
+            },
+            ParamSpec {
                 name: "asset",
                 required: false,
                 positional: false,
@@ -131,7 +137,7 @@ impl Command for Collection {
             "list" => &[],
             "create" => &["name"],
             "rename" => &["id", "name"],
-            "delete" => &["id"],
+            "delete" => &["id", "expected-uid"],
             "create-smart" => &["name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json"],
             "preview-smart" => super::smart_collection::RULE_KEYS,
             "set-rules" => &["id", "name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json"],
@@ -144,7 +150,7 @@ impl Command for Collection {
                 ))
             }
         };
-        for key in ["name", "id", "asset", "assets", "output"]
+        for key in ["name", "id", "asset", "assets", "output", "expected-uid"]
             .into_iter()
             .chain(super::smart_collection::RULE_KEYS.iter().copied())
         {
@@ -166,7 +172,11 @@ impl Command for Collection {
             }
             "delete" => {
                 let id = require_id(ctx, params, "id")?;
-                ctx.catalog().delete_collection(id)?;
+                if let Some(uid) = params.get("expected-uid") {
+                    ctx.catalog().delete_collection_if_uid(id, uid)?;
+                } else {
+                    ctx.catalog().delete_collection(id)?;
+                }
                 Ok(Outcome::text(format!("Deleted collection {id}")))
             }
             "create" => {
@@ -174,6 +184,9 @@ impl Command for Collection {
                 let id = ctx.catalog().insert_collection(name)?;
                 Ok(collection_table(vec![icatalog_catalog::Collection {
                     id,
+                    uid: ctx.catalog().collection_uid_by_id(id)?.ok_or_else(|| {
+                        EngineError::Internal("new collection UID is missing".into())
+                    })?,
                     name: name.into(),
                     rules: None,
                 }]))

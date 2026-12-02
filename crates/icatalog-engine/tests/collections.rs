@@ -81,6 +81,34 @@ fn replica_delete_removes_collection_without_losing_assets() {
 }
 
 #[test]
+fn confirmed_delete_refuses_reused_collection_id() {
+    let mut ctx = Context::open_in_memory().unwrap();
+    init(&mut ctx);
+    run(&mut ctx, &[("action", "create"), ("name", "Original")]);
+    let original_uid = ctx.catalog().collection(1).unwrap().unwrap().uid;
+    ctx.catalog().delete_collection(1).unwrap();
+    run(&mut ctx, &[("action", "create"), ("name", "Replacement")]);
+    assert_eq!(
+        ctx.catalog().collection(1).unwrap().unwrap().name,
+        "Replacement"
+    );
+    let result = dispatch(
+        &mut ctx,
+        "collection",
+        &params(&[
+            ("action", "delete"),
+            ("id", "1"),
+            ("expected-uid", &original_uid),
+        ]),
+    );
+    assert!(result.is_err());
+    assert_eq!(
+        ctx.catalog().collection(1).unwrap().unwrap().name,
+        "Replacement"
+    );
+}
+
+#[test]
 fn collections_persist_without_moving_assets_and_membership_is_idempotent() {
     let path = std::env::temp_dir().join(format!("icat-collections-{}.sqlite", std::process::id()));
     let _ = std::fs::remove_file(&path);

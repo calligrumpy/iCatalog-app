@@ -311,6 +311,7 @@ fn settle(h: &mut Harness<'_, App>) {
     // Process queued pointer/key events before checking the worker.
     h.run_steps(3);
     while h.state().worker.is_some()
+        || h.state().original_open.is_some()
         || h.state().preview.is_loading()
         || h.state().thumbnail_loader.is_pending()
         || h.state().pending_collection_toggle.is_some()
@@ -1931,6 +1932,30 @@ fn interaction_collections_shift_ranges_ctrl_command_toggles_and_search() {
             vec![1, 3]
         );
         assert!(ctx.catalog().collection_assets(delta).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn open_original_menu_reports_missing_file_in_grid_and_list() {
+    for mode in ["Grid", "List"] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.get_by_label(mode).click();
+        settle(&mut h);
+        h.get(
+            By::new()
+                .label("Red.bmp")
+                .role(egui::accesskit::Role::Button),
+        )
+        .click_secondary();
+        settle(&mut h);
+        h.get_by_label("Open original").click();
+        settle(&mut h);
+        assert!(
+            h.state().status.contains("Cannot access original file"),
+            "{}",
+            h.state().status
+        );
     }
 }
 

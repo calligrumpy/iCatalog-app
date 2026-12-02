@@ -49,6 +49,7 @@ fn ids() {
         vec![
             "init",
             "open",
+            "original",
             "list",
             "find",
             "status",

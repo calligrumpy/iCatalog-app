@@ -1791,3 +1791,17 @@ confirmation and conflict-choice tests. `task ci`, `task test:sync` and reviewed
 `task ui:visual` passed. Independent read-only review found no remaining
 confirmed defect after fixes. Native Windows/Linux/NAS qualification and wasm
 were not run for D125.
+
+
+## D126 — Open accessible originals (2026-12-02)
+
+Desktop asset context menus offer Open original alongside the stored-preview viewer.
+The original path is checked on the current computer on a background worker, then
+handed to the operating system's default application. Missing, unreadable, relative
+or non-file paths and launcher errors are reported in the status bar. The saved
+missing flag is not used as an availability check because it may be stale or refer
+to another computer. Availability can change between checking and opening; the OS
+launcher may accept a request without confirming that the application displayed it.
+Read-only and replica catalogues can use the action. The read-only engine command
+`original <catalogue> --id <asset>` returns the accessible local path for CLI use.
+This does not download originals or change double-click preview behavior.

@@ -6,6 +6,7 @@ mod import;
 mod init;
 mod list;
 mod open;
+mod original;
 mod preview;
 mod preview_smart;
 mod previews;
@@ -20,6 +21,7 @@ use icatalog_catalog::APP_NAME;
 pub(crate) static ALL: &[&dyn Command] = &[
     &init::Init,
     &open::Open,
+    &original::Original,
     &list::List,
     &find::Find,
     &status::Status,

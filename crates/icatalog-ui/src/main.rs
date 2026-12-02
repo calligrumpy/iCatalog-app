@@ -290,6 +290,7 @@ struct App {
     textures: HashMap<i64, egui::TextureHandle>,
     thumbnail_loader: thumbnail_loader::Loader,
     preview: preview::Viewer,
+    original_open: Option<std::sync::mpsc::Receiver<String>>,
     annotation: Option<Annotation>,
     keywords: Vec<String>,
     keyword_input: String,
@@ -579,6 +580,7 @@ impl App {
             textures: HashMap::new(),
             thumbnail_loader: thumbnail_loader::Loader::new(),
             preview: preview::Viewer::default(),
+            original_open: None,
             annotation: None,
             keywords: Vec::new(),
             keyword_input: String::new(),
@@ -890,6 +892,36 @@ impl App {
             let source = self.preview_fetch_source(id);
             self.preview.start(&self.path, id, source);
         }
+    }
+
+    fn open_original(&mut self, id: i64, egui_ctx: egui::Context) {
+        if !self.can_open_preview() || self.original_open.is_some() {
+            return;
+        }
+        let catalogue = self.path.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.original_open = Some(rx);
+        self.status = "Opening original…".into();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<(), String> {
+                let mut ctx = Context::open_read_only(&catalogue).map_err(|e| e.to_string())?;
+                let mut params = Params::new();
+                params.set("id", id.to_string());
+                let outcome =
+                    dispatch_guarded(&mut ctx, "original", &params).map_err(|e| e.to_string())?;
+                let icatalog_engine::Outcome::Text(path) = outcome else {
+                    return Err("Unexpected original file response".into());
+                };
+                open::that_detached(path)
+                    .map_err(|e| format!("Cannot open original in its default application: {e}"))
+            })();
+            let message = match result {
+                Ok(()) => "Requested opening the original file.".into(),
+                Err(error) => error,
+            };
+            let _ = tx.send(message);
+            egui_ctx.request_repaint();
+        });
     }
 
     fn preview_fetch_source(&mut self, id: i64) -> Option<preview::FetchSource> {
@@ -2047,6 +2079,14 @@ impl App {
         let mut command = None;
         response.context_menu(|ui| {
             if ui
+                .add_enabled(self.can_open_preview() && self.original_open.is_none(), egui::Button::new("Open original"))
+                .on_hover_text("Open the original file in its default application, if accessible on this computer")
+                .clicked()
+            {
+                self.open_original(id, ui.ctx().clone());
+                ui.close();
+            }
+            if ui
                 .add_enabled(self.can_open_preview(), egui::Button::new("View preview"))
                 .clicked()
             {
@@ -2796,6 +2836,19 @@ impl eframe::App for App {
             ui.disable();
         }
         self.poll_worker();
+        if let Some(receiver) = &self.original_open {
+            match receiver.try_recv() {
+                Ok(message) => {
+                    self.status = message;
+                    self.original_open = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.status = "Could not open original: background task stopped.".into();
+                    self.original_open = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
         self.poll_thumbnails(ui.ctx());
         self.preview.poll(ui.ctx());
         #[cfg(target_os = "macos")]

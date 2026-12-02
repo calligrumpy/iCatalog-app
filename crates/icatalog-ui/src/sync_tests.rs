@@ -660,6 +660,27 @@ fn ordinary_sync_after_applied_recovery_clears_cached_conflicts() {
 }
 
 #[test]
+fn reopening_conflicts_reloads_saved_page_before_apply() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().recovery_conflicts = vec![icatalog_engine::SyncConflict {
+        key: "asset:red".into(),
+        kind: icatalog_engine::SyncEntityKind::Asset,
+        display_name: "Red.bmp".into(),
+        fields: vec![],
+        shared: vec![],
+    }];
+    h.state_mut().recovery_page = 1;
+    h.state_mut().recovery_total_conflicts = 26;
+    h.state_mut().recovery_all_choices_made = true;
+    h.state_mut().show_conflict_resolution();
+    assert_eq!(h.state().conflict_page_pending, Some(1));
+    let dialog = h.state().conflict_dialog.as_ref().unwrap();
+    assert!(dialog.conflicts.is_empty());
+    assert!(!dialog.all_choices_made);
+}
+
+#[test]
 fn reopen_after_sync_keeps_missing_and_empty_catalogues_as_errors() {
     let fixture = Fixture::new();
     let path = fixture.path();

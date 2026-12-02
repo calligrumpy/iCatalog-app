@@ -1019,8 +1019,14 @@ impl App {
         {
             return;
         }
+        let reload_page = self.recovery_phase.as_deref() != Some("applying");
+        let page = self.recovery_page;
         self.conflict_dialog = Some(sync_ui::ConflictDialog {
-            conflicts: self.recovery_conflicts.clone(),
+            conflicts: if reload_page {
+                Vec::new()
+            } else {
+                self.recovery_conflicts.clone()
+            },
             session_id: self.recovery_session_id.clone(),
             total_conflicts: self
                 .recovery_total_conflicts
@@ -1028,7 +1034,7 @@ impl App {
             page: self.recovery_page,
             page_size: self.recovery_page_size,
             selected_conflict: 0,
-            all_choices_made: self.recovery_all_choices_made,
+            all_choices_made: !reload_page && self.recovery_all_choices_made,
             recovery_backup: self.recovery_backup.clone(),
             url: self.sync_url.clone(),
             error: None,
@@ -1040,8 +1046,8 @@ impl App {
             ca_file: self.sync_preferences.ca_file.as_deref().map(PathBuf::from),
             remember_security_files: self.sync_preferences.remember_security_files,
         });
-        if self.recovery_session_id.is_none() {
-            self.start_conflict_page(0);
+        if reload_page {
+            self.start_conflict_page(page);
         }
     }
 

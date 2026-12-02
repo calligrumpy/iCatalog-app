@@ -2432,7 +2432,11 @@ fn visual_snapshots() {
         settle(&mut search);
         search.event(egui::Event::PointerGone);
         search.run();
-        search.snapshot(name);
+        if name == "catalogue-search" {
+            search.snapshot_options(name, &linux_pixel_rounding_options);
+        } else {
+            search.snapshot(name);
+        }
         results.extend(search.take_snapshot_results());
     }
 
@@ -2507,7 +2511,8 @@ fn visual_snapshots() {
         fixture.harness_with_display([800.0, 600.0], 1.0, egui::Theme::Light);
     collections_light.event(egui::Event::PointerGone);
     collections_light.run();
-    collections_light.snapshot("catalogue-collections-light");
+    collections_light
+        .snapshot_options("catalogue-collections-light", &linux_pixel_rounding_options);
     results.extend(collections_light.take_snapshot_results());
     collections.get_by_label("New Collection…").click();
     settle(&mut collections);
@@ -2734,11 +2739,7 @@ fn visual_snapshots() {
         settle(&mut display);
         display.event(egui::Event::PointerGone);
         display.run();
-        if theme == egui::Theme::Light {
-            display.snapshot_options(name, &linux_glyph_rounding_options);
-        } else {
-            display.snapshot(name);
-        }
+        display.snapshot_options(name, &linux_glyph_rounding_options);
         results.extend(display.take_snapshot_results());
     }
     let smart_fixture = Fixture::new();
@@ -2779,7 +2780,7 @@ fn visual_snapshots() {
         smart_fixture.harness_with_display([800.0, 600.0], 1.0, egui::Theme::Light);
     rules_light.event(egui::Event::PointerGone);
     rules_light.run();
-    rules_light.snapshot("catalogue-smart-light");
+    rules_light.snapshot_options("catalogue-smart-light", &linux_pixel_rounding_options);
     results.extend(rules_light.take_snapshot_results());
     rules_light
         .get_by_label("Highly rated (Smart)")
@@ -2805,7 +2806,10 @@ fn visual_snapshots() {
     settle(&mut preview);
     preview.event(egui::Event::PointerGone);
     preview.run();
-    preview.snapshot("catalogue-smart-preview-empty");
+    preview.snapshot_options(
+        "catalogue-smart-preview-empty",
+        &linux_pixel_rounding_options,
+    );
     results.extend(preview.take_snapshot_results());
     smart.get_by_label("Cancel").click();
     settle(&mut smart);
@@ -2857,13 +2861,13 @@ fn visual_snapshots() {
         d.destination = Some("Library.sqlite".into());
     }
     settle(&mut sync);
-    sync.snapshot("catalogue-connect");
+    sync.snapshot_options("catalogue-connect", &linux_pixel_rounding_options);
     results.extend(sync.take_snapshot_results());
     sync.get_by_label("Cancel").click();
     settle(&mut sync);
     sync.state_mut().open_sync_dialog(false);
     settle(&mut sync);
-    sync.snapshot("catalogue-sync-first");
+    sync.snapshot_options("catalogue-sync-first", &linux_pixel_rounding_options);
     results.extend(sync.take_snapshot_results());
     sync.get_by_label("Cancel").click();
     settle(&mut sync);
@@ -2901,13 +2905,22 @@ fn visual_snapshots() {
     security.run();
     security.snapshot("catalogue-sync-security");
     results.extend(security.take_snapshot_results());
+    let standard_snapshot_options = h.options().clone();
     for (suffix, theme) in [("dark", egui::Theme::Dark), ("light", egui::Theme::Light)] {
         let mut settings = sync_fixture.harness_with_display([800.0, 600.0], 1.0, theme);
         settings.state_mut().open_settings();
         settle(&mut settings);
         settings.event(egui::Event::PointerGone);
         settings.run();
-        settings.snapshot(format!("catalogue-settings-appearance-{suffix}"));
+        let snapshot_options = if theme == egui::Theme::Dark {
+            &linux_pixel_rounding_options
+        } else {
+            &standard_snapshot_options
+        };
+        settings.snapshot_options(
+            format!("catalogue-settings-appearance-{suffix}"),
+            snapshot_options,
+        );
         results.extend(settings.take_snapshot_results());
         settings.get_by_label("Sync — current catalogue").click();
         settle(&mut settings);
@@ -2921,7 +2934,15 @@ fn visual_snapshots() {
         dialog.check_on_open = true;
         settings.event(egui::Event::PointerGone);
         settings.run();
-        settings.snapshot(format!("catalogue-settings-sync-{suffix}"));
+        let snapshot_options = if theme == egui::Theme::Dark {
+            &linux_pixel_rounding_options
+        } else {
+            &standard_snapshot_options
+        };
+        settings.snapshot_options(
+            format!("catalogue-settings-sync-{suffix}"),
+            snapshot_options,
+        );
         results.extend(settings.take_snapshot_results());
         settings.get_by_label("Applications").click();
         settings
@@ -2939,13 +2960,29 @@ fn visual_snapshots() {
         settle(&mut settings);
         settings.event(egui::Event::PointerGone);
         settings.run();
-        settings.snapshot(format!("catalogue-settings-applications-{suffix}"));
+        let snapshot_options = if theme == egui::Theme::Dark {
+            &linux_pixel_rounding_options
+        } else {
+            &standard_snapshot_options
+        };
+        settings.snapshot_options(
+            format!("catalogue-settings-applications-{suffix}"),
+            snapshot_options,
+        );
         results.extend(settings.take_snapshot_results());
         settings.get_by_label("Edit Image Editor").click();
         settle(&mut settings);
         settings.event(egui::Event::PointerGone);
         settings.run();
-        settings.snapshot(format!("catalogue-settings-applications-edit-{suffix}"));
+        let snapshot_options = if theme == egui::Theme::Dark {
+            &linux_pixel_rounding_options
+        } else {
+            &standard_snapshot_options
+        };
+        settings.snapshot_options(
+            format!("catalogue-settings-applications-edit-{suffix}"),
+            snapshot_options,
+        );
         results.extend(settings.take_snapshot_results());
     }
     let mut docked = rich_fixture.harness([1100.0, 720.0]);

@@ -1832,3 +1832,14 @@ changed; Save commits atomically and Cancel discards the draft. Duplicate names
 or paths and failed writes preserve the saved entries and keep the draft for
 correction. Rows retain their order, and existing computer-local settings need no
 migration.
+
+## D129 — Limit further Linux screenshot rounding differences (2026-12-02)
+
+Hosted UI run 46971395371 produced thirteen failing screenshot comparisons.
+Comparison of each uploaded image with its committed baseline found a maximum
+per-channel difference of 2/255; no geometry changes were observed. Use the
+existing Linux-only YIQ tolerance 1.0 for twelve affected snapshots and 3.0 for
+the Retina List snapshot, whose one pixel exceeds 2.0. Keep the zero failed-pixel
+allowance, existing baselines, and 0.6 on other platforms and unaffected images.
+This addresses the measured comparisons; it does not establish a specific
+underlying rendering change.

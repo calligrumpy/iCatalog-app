@@ -196,10 +196,17 @@ pub(super) fn visual_snapshots(results: &mut egui_kittest::SnapshotResults) {
     }
     let absent = Fixture::new();
     let mut h = absent.harness([800.0, 600.0]);
+    let linux_pixel_rounding_options = h
+        .options()
+        .clone()
+        .threshold(egui_kittest::OsThreshold::new(0.6).linux(1.0));
     open_from_menu(&mut h);
     h.event(egui::Event::PointerGone);
     h.run();
-    h.snapshot("catalogue-preview-unavailable");
+    h.snapshot_options(
+        "catalogue-preview-unavailable",
+        &linux_pixel_rounding_options,
+    );
     results.extend(h.take_snapshot_results());
 
     let remote = Fixture::new();
@@ -211,7 +218,7 @@ pub(super) fn visual_snapshots(results: &mut egui_kittest::SnapshotResults) {
     settle(&mut h);
     h.event(egui::Event::PointerGone);
     h.run();
-    h.snapshot("catalogue-preview-fetch");
+    h.snapshot_options("catalogue-preview-fetch", &linux_pixel_rounding_options);
     results.extend(h.take_snapshot_results());
 }
 

@@ -35,7 +35,7 @@ fn open_rename(h: &mut Harness<'_, App>, label: &str) {
 }
 
 #[test]
-fn delete_from_context_and_edit_dialog_requires_confirmation() {
+fn delete_from_context_requires_confirmation_and_is_absent_from_editors() {
     let fixture = setup();
     let mut h = double_click_harness(&fixture);
     h.get_by_label("Album").click_secondary();
@@ -55,6 +55,12 @@ fn delete_from_context_and_edit_dialog_requires_confirmation() {
     settle(&mut h);
     h.get_by_label("Rename…").click();
     settle(&mut h);
+    assert!(h.query_by_label("Delete…").is_none());
+    h.get_by_label("Cancel").click();
+    settle(&mut h);
+
+    h.get_by_label("Album").click_secondary();
+    settle(&mut h);
     h.get_by_label("Delete…").click();
     settle(&mut h);
     h.get(
@@ -70,6 +76,12 @@ fn delete_from_context_and_edit_dialog_requires_confirmation() {
     h.get_by_label("Picks (Smart)").click_secondary();
     settle(&mut h);
     h.get_by_label("Edit Rules…").click();
+    settle(&mut h);
+    assert!(h.query_by_label("Delete…").is_none());
+    h.get_by_label("Cancel").click();
+    settle(&mut h);
+
+    h.get_by_label("Picks (Smart)").click_secondary();
     settle(&mut h);
     h.get_by_label("Delete…").click();
     settle(&mut h);

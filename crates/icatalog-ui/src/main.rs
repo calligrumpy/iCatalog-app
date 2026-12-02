@@ -1794,7 +1794,6 @@ impl App {
         };
         let mut submit = false;
         let mut cancel = false;
-        let mut delete = None;
         let response = egui::Modal::new(egui::Id::unique("create_collection"))
             .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(12))
             .show(ctx, |ui| {
@@ -1878,11 +1877,6 @@ impl App {
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         cancel |= ui.button("Cancel").clicked();
-                        if let Some(id) = dialog.editing_id.or(dialog.rename_id) {
-                            if ui.button("Delete…").clicked() {
-                                delete = Some((id, dialog.name.clone()));
-                            }
-                        }
                         let valid = !dialog.name.trim().is_empty();
                         submit = ui
                             .add_enabled(
@@ -1912,15 +1906,7 @@ impl App {
                     });
                 }
             });
-        if let Some((id, name)) = delete {
-            self.create_collection = None;
-            self.delete_collection = Some(DeleteCollectionDialog {
-                id,
-                name,
-                pending: false,
-                error: None,
-            });
-        } else if !dialog.pending && (cancel || response.should_close()) {
+        if !dialog.pending && (cancel || response.should_close()) {
             self.create_collection = None;
             self.set_menu_enabled(self.worker.is_none());
         } else if submit && !dialog.pending {

@@ -6,5 +6,6 @@
     "fill-labs.dependi",
     "EditorConfig.EditorConfig",
     "task.vscode-task",
+    "github.vscode-github-actions",
   ]
 }

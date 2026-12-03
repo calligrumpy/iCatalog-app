@@ -65,6 +65,21 @@ fn main() -> ExitCode {
     }
 }
 
+fn send_scan_notification(title: &str) {
+    let body = "Open iCatalog to view the scan result.";
+    #[cfg(target_os = "macos")]
+    let _ = mac_notification_sys::send_notification(title, None, body, None);
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("notify-send")
+        .args(["-a", APP_NAME, title, body])
+        .status();
+    #[cfg(target_os = "windows")]
+    let _ = winrt_notification::Toast::new(APP_NAME)
+        .title(title)
+        .text(body)
+        .show();
+}
+
 fn run() -> eframe::Result<()> {
     let argument = std::env::args_os().nth(1).map(PathBuf::from);
     let options = eframe::NativeOptions::default();
@@ -302,6 +317,7 @@ struct NativeMenu {
     sync: muda::MenuItem,
     panels: Vec<(workspace::Panel, muda::CheckMenuItem)>,
     reset_layout: muda::MenuItem,
+    last_scan: muda::MenuItem,
     settings: muda::MenuItem,
 }
 #[cfg(not(target_os = "macos"))]
@@ -365,6 +381,11 @@ struct App {
     meta: Option<AssetMeta>,
     detail_for: Option<i64>,
     status: String,
+    last_scan_result: Option<ScanResult>,
+    scan_result_visible: bool,
+    scan_result_elapsed: f32,
+    scan_command: Option<&'static str>,
+    window_focused: bool,
     dirty: bool,
     replica: bool,
     search: String,
@@ -458,6 +479,83 @@ struct DraggedAsset {
     name: String,
 }
 
+struct ScanResult {
+    title: String,
+    details: String,
+    needs_attention: bool,
+}
+
+impl ScanResult {
+    fn from_outcome(command: &str, outcome: &icatalog_engine::Outcome) -> Self {
+        let title = if command == "import" {
+            "Import complete"
+        } else {
+            "Update complete"
+        };
+        let (details, needs_attention) = match outcome {
+            icatalog_engine::Outcome::Table { rows, .. } => {
+                let details = rows
+                    .iter()
+                    .filter_map(|row| {
+                        let (Some(name), Some(value)) = (row.first(), row.get(1)) else {
+                            return None;
+                        };
+                        if !matches!(
+                            name.as_str(),
+                            "scanned"
+                                | "imported"
+                                | "added"
+                                | "changed"
+                                | "unchanged"
+                                | "duplicates"
+                                | "skipped"
+                                | "missing"
+                                | "offline"
+                                | "errors"
+                        ) {
+                            return None;
+                        }
+                        Some(format!("{name}: {value}"))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let errors = rows.iter().any(|row| {
+                    row.first().is_some_and(|name| name == "errors")
+                        && row
+                            .get(1)
+                            .is_some_and(|value| value.parse::<u64>().unwrap_or(0) > 0)
+                });
+                (details, errors)
+            }
+            _ => (outcome.render(), false),
+        };
+        Self {
+            title: title.into(),
+            details,
+            needs_attention,
+        }
+    }
+
+    fn from_error(command: &str, error: &icatalog_engine::EngineError) -> Self {
+        let operation = if command == "import" {
+            "Import"
+        } else {
+            "Update"
+        };
+        let cancelled = error.to_string().to_lowercase().contains("cancel");
+        let title = if cancelled {
+            format!("{operation} cancelled")
+        } else {
+            format!("{operation} failed")
+        };
+        Self {
+            title,
+            details: error.to_string(),
+            needs_attention: true,
+        }
+    }
+}
+
 /// Build the native macOS menu bar. Returns `None` on other platforms or if
 /// the menu cannot be installed, so the in-app menu bar remains the fallback.
 fn install_native_menu(
@@ -492,8 +590,14 @@ fn install_native_menu(
         }
         let reset_layout =
             MenuItem::with_id("view.reset", "Reset Layout", true, None::<Accelerator>);
+        let last_scan = MenuItem::with_id(
+            "view.last_scan",
+            "Last scan result",
+            false,
+            None::<Accelerator>,
+        );
         view_menu
-            .append_items(&[&panels_menu, &reset_layout])
+            .append_items(&[&panels_menu, &reset_layout, &last_scan])
             .ok()?;
         let settings = MenuItem::with_id(
             "app.settings",
@@ -577,6 +681,7 @@ fn install_native_menu(
             sync,
             panels,
             reset_layout,
+            last_scan,
             settings,
         })
     }
@@ -673,6 +778,11 @@ impl App {
             meta: None,
             detail_for: None,
             status: String::new(),
+            last_scan_result: None,
+            scan_result_visible: false,
+            scan_result_elapsed: 0.0,
+            scan_command: None,
+            window_focused: true,
             dirty: true,
             replica: false,
             search: String::new(),
@@ -899,6 +1009,10 @@ impl App {
         match worker::Worker::start(self.path.clone(), id.to_string(), params.clone()) {
             Ok(worker) => {
                 self.worker = Some(worker);
+                if matches!(id, "import" | "update") {
+                    self.scan_command = Some(if id == "import" { "import" } else { "update" });
+                    self.scan_result_visible = false;
+                }
                 self.scan_progress = None;
                 self.scan_cancel_requested = false;
                 self.selection_membership_for = None;
@@ -1239,6 +1353,8 @@ impl App {
         let enabled = enabled && !self.pickers.pending() && self.settings_dialog.is_none();
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.menu {
+            menu.last_scan
+                .set_enabled(enabled && self.last_scan_result.is_some());
             menu.settings.set_enabled(self.can_open_settings());
             menu.new.set_enabled(enabled && self.can_switch_catalogue());
             menu.open
@@ -1500,7 +1616,28 @@ impl App {
             }
         }
         self.set_menu_enabled(self.create_collection.is_none() && self.delete_collection.is_none());
+        let finished_scan = self.scan_command.take();
+        if let Some(command) = finished_scan {
+            let scan_result = match &result {
+                Ok(outcome) => ScanResult::from_outcome(command, outcome),
+                Err(error) => ScanResult::from_error(command, error),
+            };
+            if !self.window_focused {
+                let title = scan_result.title.clone();
+                let _ = std::thread::Builder::new()
+                    .name("scan-notification".into())
+                    .spawn(move || {
+                        send_scan_notification(&title);
+                    });
+            }
+            self.last_scan_result = Some(scan_result);
+            self.scan_result_visible = true;
+            self.scan_result_elapsed = 0.0;
+            self.set_menu_enabled(true);
+        }
         self.status = match result {
+            Ok(_) if finished_scan.is_some() => String::new(),
+            Err(_) if finished_scan.is_some() => String::new(),
             Ok(outcome) => outcome.render(),
             Err(error) => error.to_string(),
         };
@@ -1566,6 +1703,42 @@ impl App {
                 self.status = format!("Cannot read saved sync recovery: {error}");
             }
         }
+    }
+
+    fn show_scan_result(&mut self, ctx: &egui::Context) {
+        let Some(result) = self.last_scan_result.as_ref() else {
+            return;
+        };
+        if !self.scan_result_visible {
+            return;
+        }
+        if self.window_focused && !result.needs_attention {
+            self.scan_result_elapsed += ctx.input(|input| input.stable_dt);
+            if self.scan_result_elapsed >= 10.0 {
+                self.scan_result_visible = false;
+                return;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        egui::Area::new(egui::Id::unique("scan_result"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-16.0, -48.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(370.0);
+                    ui.horizontal(|ui| {
+                        ui.strong(&result.title);
+                        if ui
+                            .button("Close")
+                            .on_hover_text("Dismiss scan result")
+                            .clicked()
+                        {
+                            self.scan_result_visible = false;
+                        }
+                    });
+                    ui.label(&result.details);
+                });
+            });
     }
 
     fn finish_opening_check(
@@ -2972,6 +3145,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.window_focused = ui.ctx().input(|input| input.focused);
         self.workspace.poll_save(ui.ctx());
         self.update_workspace_menu();
         let was_picking = self.pickers.pending();
@@ -3125,6 +3299,10 @@ impl eframe::App for App {
                 "app.settings" => self.open_settings(),
                 "file.connect" => self.open_sync_dialog(true),
                 "file.sync" => self.open_sync_dialog(false),
+                "view.last_scan" if self.last_scan_result.is_some() => {
+                    self.scan_result_visible = true;
+                    self.scan_result_elapsed = 0.0;
+                }
                 id if id.starts_with("view.") => self.workspace_action(id),
                 _ => {}
             }
@@ -3411,6 +3589,7 @@ impl eframe::App for App {
         self.sync_modal(&ctx);
         self.conflict_modal(&ctx);
         self.preview.show(&ctx, &mut self.pickers);
+        self.show_scan_result(&ctx);
         self.sync_check_consent(&ctx);
         if self.pickers.pending() {
             self.set_menu_enabled(false);

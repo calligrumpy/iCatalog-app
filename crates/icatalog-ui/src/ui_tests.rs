@@ -24,6 +24,26 @@ use egui_kittest::{
 use std::time::{Duration, Instant};
 use support::bmp;
 
+#[test]
+fn scan_result_keeps_metrics_and_flags_errors() {
+    let result = ScanResult::from_outcome(
+        "update",
+        &icatalog_engine::Outcome::Table {
+            columns: vec!["metric".into(), "value".into()],
+            rows: vec![
+                vec!["scanned".into(), "4".into()],
+                vec!["added".into(), "1".into()],
+                vec!["errors".into(), "2".into()],
+                vec!["skip:unsupported".into(), "1".into()],
+            ],
+        },
+    );
+    assert_eq!(result.title, "Update complete");
+    assert!(result.details.contains("added: 1"));
+    assert!(!result.details.contains("skip:unsupported"));
+    assert!(result.needs_attention);
+}
+
 // Drive the row editor through the same accessible controls as the desktop.
 fn add_smart_rule(h: &mut Harness<'_, App>, caption: &str) {
     h.get_by_label("Add Rule").scroll_to_me();

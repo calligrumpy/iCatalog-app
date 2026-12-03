@@ -31,12 +31,14 @@ fmv-macos-events = "=0.1.0"
 muda = "0.21.2"
 objc2-app-kit = "0.3.2"
 objc2-foundation = "0.3.2"
+mac-notification-sys = "0.6.15"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "unstable-locales"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62.2", features = ["Foundation", "Globalization_DateTimeFormatting"] }
+winrt-notification = "0.5.1"
 
 [dev-dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std", "unstable-locales"] }

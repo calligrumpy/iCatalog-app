@@ -278,6 +278,11 @@ worker; stale results are ignored after refresh. Import/Update show per-file
 progress and support cooperative Cancel scan, which rolls back the whole command
 transaction. Selection is page-scoped. CLI list/find remain unchanged.
 
+D134 displays completed Import/Update metrics in a dismissible egui card and
+offers View → Last scan result for the current catalogue. Successful cards time
+out after ten seconds of focused use; errors remain until dismissed. A native
+system alert announces completion when the window is in the background.
+
 
 D124 adds Settings… (native macOS app menu/Command-comma; fallback File menu).
 Appearance System/Light/Dark persists in bounded local settings.json beside the

@@ -1890,3 +1890,7 @@ tests or independent human assessment.
 ## D133 — Prepare releases as drafts (2026-12-03)
 
 Add a project-scoped publishing skill for alpha, beta and stable releases. Dispatch the release matrix manually against a draft tag; upload eight checked packages and checksums only after the build, install and NAS jobs pass. Verify assets before separately publishing the draft. Artifact-only dispatch remains available. Explicit recovery permits replacement and published-release uploads, preserving historical packaging repair without silently clobbering releases. Dispatched tooling overlays remain as in D34. The draft-status check is not atomic with GitHub's upload API. Hosted validation of this revised workflow remains pending.
+
+## D134 — Show scan results in a desktop notification (2026-12-03)
+
+Import and Update keep live progress and cancellation controls in the footer. On completion, the desktop shows a dismissible egui card with core metrics. The latest result for the current catalogue can be reopened from View → Last scan result. Successful results dismiss after ten seconds of focused time; failures and results with counted errors await dismissal. A native system alert fires when the desktop window is in the background. macOS uses its notification API, Windows uses WinRT, and Linux calls `notify-send` when available. System alerts are best effort and do not affect command results. The result is session-local UI state.

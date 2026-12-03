@@ -237,6 +237,17 @@ impl App {
     }
 
     pub(crate) fn workspace_menu(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .add_enabled(
+                self.last_scan_result.is_some(),
+                egui::Button::new("Last scan result"),
+            )
+            .clicked()
+        {
+            self.scan_result_visible = true;
+            self.scan_result_elapsed = 0.0;
+            ui.close();
+        }
         ui.add_enabled_ui(!self.workspace_blocked(), |ui| {
             ui.menu_button("Panels", |ui| {
                 for panel in Panel::AUXILIARY {

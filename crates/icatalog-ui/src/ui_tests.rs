@@ -251,6 +251,7 @@ impl Fixture {
             )
             .build_eframe(move |cc| {
                 typography::configure(&cc.egui_ctx);
+                interaction::configure(&cc.egui_ctx);
                 let (_, receiver) = std::sync::mpsc::channel();
                 let mut app = App::with_menu(open_catalogue(&path).unwrap(), path, None, receiver);
                 app.dates = dates::DateFormatter::fixed(chrono::Locale::en_GB, 0);
@@ -529,47 +530,54 @@ fn long_folder_tree_scrolls_without_hiding_collections() {
 
 fn swipe_touch(h: &mut Harness<'_, App>, start: egui::Pos2) {
     let end = start - egui::vec2(0.0, 90.0);
-    h.event(egui::Event::Touch {
+    // Native integrations queue touch and emulated pointer events for one frame.
+    // Harness::event would instead give every event its own frame, hiding stale
+    // hit-test ownership from the preceding mouse-only frame.
+    h.input_mut().events.push(egui::Event::Touch {
         device_id: egui::TouchDeviceId(1),
         id: egui::TouchId(1),
         phase: egui::TouchPhase::Start,
         pos: start,
         force: None,
     });
-    h.event(egui::Event::PointerMoved(start));
-    h.event(egui::Event::PointerButton {
+    h.input_mut().events.push(egui::Event::PointerMoved(start));
+    h.input_mut().events.push(egui::Event::PointerButton {
         pos: start,
         button: egui::PointerButton::Primary,
         pressed: true,
         modifiers: egui::Modifiers::NONE,
     });
-    h.run();
+    h.run_steps(1);
     for step in 1..=6 {
         let pos = start.lerp(end, step as f32 / 6.0);
-        h.event(egui::Event::Touch {
+        h.input_mut().events.push(egui::Event::Touch {
             device_id: egui::TouchDeviceId(1),
             id: egui::TouchId(1),
             phase: egui::TouchPhase::Move,
             pos,
             force: None,
         });
-        h.event(egui::Event::PointerMoved(pos));
-        h.run();
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        h.run_steps(1);
+        assert!(h.state().marquee.is_none(), "touch must not draw a marquee");
+        assert!(!egui::DragAndDrop::has_payload_of_type::<DraggedAsset>(
+            &h.ctx
+        ));
     }
-    h.event(egui::Event::Touch {
+    h.input_mut().events.push(egui::Event::Touch {
         device_id: egui::TouchDeviceId(1),
         id: egui::TouchId(1),
         phase: egui::TouchPhase::End,
         pos: end,
         force: None,
     });
-    h.event(egui::Event::PointerButton {
+    h.input_mut().events.push(egui::Event::PointerButton {
         pos: end,
         button: egui::PointerButton::Primary,
         pressed: false,
         modifiers: egui::Modifiers::NONE,
     });
-    h.event(egui::Event::PointerGone);
+    h.input_mut().events.push(egui::Event::PointerGone);
     h.run();
 }
 
@@ -591,8 +599,10 @@ fn touch_swipe_scrolls_asset_grid_and_list() {
         let start = asset_rect(&h, "Blue.bmp").center();
         let before = asset_rect(&h, "Blue.bmp").top();
         let selected = h.state().selection.ids.clone();
-        swipe_touch(&mut h, start);
-        h.run();
+        for _ in 0..2 {
+            swipe_touch(&mut h, start);
+            h.run();
+        }
         assert!(
             asset_rect(&h, "Blue.bmp").top() < before - 10.0,
             "touch swipe should scroll {mode}"
@@ -606,49 +616,158 @@ fn touch_swipe_scrolls_asset_grid_and_list() {
 }
 
 #[test]
-fn touch_tap_selects_an_asset() {
+fn touch_swipe_in_grid_gaps_scrolls_without_rectangle_selection() {
     let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    ctx.catalog().connection().execute_batch(
+        "WITH RECURSIVE n(x) AS (VALUES(4) UNION ALL SELECT x+1 FROM n WHERE x<100)
+         INSERT INTO asset(id,uid,path,name,folder_id) SELECT x,'touch-'||x,'/synthetic/'||x,'Touch asset '||x,1 FROM n;"
+    ).unwrap();
+    drop(ctx);
     let mut h = fixture.harness([800.0, 600.0]);
-    settle(&mut h);
-    let pos = asset_rect(&h, "Blue.bmp").center();
-    h.input_mut().events.push(egui::Event::PointerMoved(pos));
-    h.run();
-    h.input_mut().events.push(egui::Event::PointerMoved(pos));
-    h.input_mut().events.push(egui::Event::Touch {
-        device_id: egui::TouchDeviceId(1),
-        id: egui::TouchId(1),
-        phase: egui::TouchPhase::Start,
-        pos,
-        force: None,
-    });
-    h.input_mut().events.push(egui::Event::PointerMoved(pos));
-    h.input_mut().events.push(egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    h.run_steps(3);
-    h.input_mut().events.push(egui::Event::Touch {
-        device_id: egui::TouchDeviceId(1),
-        id: egui::TouchId(1),
-        phase: egui::TouchPhase::End,
-        pos,
-        force: None,
-    });
-    h.input_mut().events.push(egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    settle(&mut h);
-    assert!(
-        h.state().selection.ids.contains(&2),
-        "selection: {:?}, pos: {:?}",
-        h.state().selection.ids,
-        pos
-    );
+    let rect = asset_rect(&h, "Blue.bmp");
+    let start = egui::pos2(rect.center().x, rect.bottom() + 2.0);
+    swipe_touch(&mut h, start);
+    assert!(asset_rect(&h, "Blue.bmp").top() < rect.top() - 10.0);
+    assert!(h.state().selection.ids.is_empty());
+}
+
+fn touch_start(h: &mut Harness<'_, App>, pos: egui::Pos2) {
+    h.input_mut().events.extend([
+        egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase: egui::TouchPhase::Start,
+            pos,
+            force: None,
+        },
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+}
+
+fn touch_end(h: &mut Harness<'_, App>, pos: egui::Pos2) {
+    h.input_mut().events.extend([
+        egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase: egui::TouchPhase::End,
+            pos,
+            force: None,
+        },
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        },
+        egui::Event::PointerGone,
+    ]);
+}
+
+#[test]
+fn touch_taps_select_and_mouse_dragging_still_works() {
+    for mode in ["Grid", "List"] {
+        for delay in [0, 1, 3] {
+            let fixture = Fixture::new();
+            let ctx = open_catalogue(&fixture.path()).unwrap();
+            let album = ctx.catalog().insert_collection("Album").unwrap();
+            let mut h = fixture.harness([800.0, 600.0]);
+            h.get_by_label(mode).click();
+            settle(&mut h);
+            let pos = asset_rect(&h, "Blue.bmp").center();
+            touch_start(&mut h, pos);
+            h.run_steps(delay);
+            touch_end(&mut h, pos);
+            settle(&mut h);
+            assert_eq!(
+                h.state().selection.primary,
+                Some(2),
+                "{mode}, delay={delay}"
+            );
+            let target = h.get_by_label("Album").rect().center();
+            drag_to(&mut h, "Blue.bmp", target);
+            release_at(&mut h, target);
+            assert_eq!(ctx.catalog().collection_assets(album).unwrap(), vec![2]);
+        }
+    }
+}
+
+#[test]
+fn interrupted_touch_before_pointer_press_does_not_select_or_leave_input_held() {
+    for lose_focus in [false, true] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness([800.0, 600.0]);
+        settle(&mut h);
+        let pos = asset_rect(&h, "Blue.bmp").center();
+        touch_start(&mut h, pos);
+        if lose_focus {
+            touch_end(&mut h, pos);
+        }
+        h.run_steps(1);
+        if lose_focus {
+            h.input_mut().focused = false;
+        } else {
+            h.input_mut().events.extend([
+                egui::Event::Touch {
+                    device_id: egui::TouchDeviceId(1),
+                    id: egui::TouchId(1),
+                    phase: egui::TouchPhase::Cancel,
+                    pos,
+                    force: None,
+                },
+                egui::Event::PointerGone,
+            ]);
+        }
+        settle(&mut h);
+        assert!(h.state().selection.ids.is_empty());
+        assert!(!h.ctx.input(|i| i.any_touches() || i.pointer.primary_down()));
+        h.input_mut().focused = true;
+        touch_start(&mut h, pos);
+        touch_end(&mut h, pos);
+        settle(&mut h);
+        assert_eq!(h.state().selection.primary, Some(2));
+    }
+}
+
+#[test]
+fn mouse_drag_immediately_after_touch_release_uses_asset_drag_targets() {
+    for mode in ["Grid", "List"] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness([800.0, 600.0]);
+        h.get_by_label(mode).click();
+        settle(&mut h);
+        let pos = asset_rect(&h, "Blue.bmp").center();
+        touch_start(&mut h, pos);
+        h.run_steps(2);
+        touch_end(&mut h, pos);
+        h.run_steps(1);
+        h.input_mut().events.extend([
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        h.run_steps(1);
+        h.input_mut()
+            .events
+            .push(egui::Event::PointerMoved(pos + egui::vec2(20.0, 0.0)));
+        h.run_steps(2);
+        assert!(
+            egui::DragAndDrop::has_payload_of_type::<DraggedAsset>(&h.ctx),
+            "{mode}"
+        );
+        release_at(&mut h, pos + egui::vec2(20.0, 0.0));
+        assert!(!h.ctx.input(|i| i.pointer.primary_down()));
+    }
 }
 
 #[test]

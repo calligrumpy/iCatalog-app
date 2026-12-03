@@ -152,7 +152,7 @@ Double-clicking a normal Collection opens Rename with its name focused and selec
 
 Asset selections support ranges, toggles and rectangle selection with wheel scrolling. Their Collections context submenu uses cached tri-state membership checkboxes (D29), and each sidebar collection shows a member count with space reserved beside its truncated name (D30).
 
-Touchscreen swipes over Grid tiles and List rows scroll their browser area (D130). A stationary touch tap selects an asset. Mouse asset dragging remains available, and other scrollable panels use egui's touch scrolling.
+Touchscreen swipes over Grid tiles and List rows scroll their browser area (D130/D131). Native batched input primes touch targets before the pointer press; swipes through gaps do not start rectangle selection. A stationary touch tap selects an asset. Mouse asset dragging remains available, including immediately after touch release. Headless regressions cover these transitions; physical touchscreen qualification remains open.
 
 Collections fill their own independently resizable dock panel below New Collection (D112, superseding D49). The standalone asset-total footer and separator are removed; long lists scroll and each Collection retains its own member count.
 

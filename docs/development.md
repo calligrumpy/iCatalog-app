@@ -54,6 +54,14 @@ so picker, original-file and saved-security-path checks run on Windows as well a
 macOS/Linux. Recovery-path tests preserve native Windows UTF-16 units and Unix
 non-UTF-8 bytes; the journal encoding itself is unchanged.
 
+Touch interaction regressions (D131) batch native Touch/Pointer events through
+`Harness::input_mut().events`; `Harness::event` processes each event in a separate
+frame and can hide stale hit targets. The fixture installs the same input plugin
+as the native constructor. `task ui:test` covers swipes, taps, interrupted pending
+presses and switching back to mouse dragging. Physical touchscreen checks remain
+separate from these headless tests. Close the running desktop before rebuilding
+on Windows, where an open executable cannot be replaced.
+
 **Proposed additions (PLANNED, not yet in the gate; D8):**
 
 - cargo-deny licence allow-list + bans (`rawler`, `rawloader`, `ac-ffmpeg`, `ffmpeg-sys*`, libheif, libvips); `ATTRIBUTION.md` diff-check.

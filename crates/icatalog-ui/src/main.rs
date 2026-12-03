@@ -2368,13 +2368,7 @@ impl App {
                         };
                         let (id, name) = (asset.id, asset.name.clone());
                         self.ensure_texture(ui.ctx(), id);
-                        let sense = if ui.input(|input| {
-                            input.any_touches()
-                                || input
-                                    .events
-                                    .iter()
-                                    .any(|event| matches!(event, egui::Event::Touch { .. }))
-                        }) {
+                        let sense = if interaction::is_touch(ui) {
                             egui::Sense::click()
                         } else {
                             egui::Sense::click_and_drag()
@@ -2434,6 +2428,10 @@ impl App {
         mut layout: selection::AssetLayout,
         cells: &[egui::Rect],
     ) {
+        if interaction::is_touch(ui) {
+            self.marquee = None;
+            return;
+        }
         if self.worker.is_some()
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()

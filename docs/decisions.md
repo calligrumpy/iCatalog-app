@@ -1852,3 +1852,28 @@ starts on an asset. A stationary touch tap still selects the asset. Mouse input
 keeps click-and-drag sensing for asset dragging and rectangle selection. Other
 scrollable panels already use egui's touch drag scrolling. Headless tests cover
 touch swipes in Grid, List and Collections and a batched native-style touch tap.
+
+## D131 — Prime touch hit targets before native pointer presses (2026-12-03)
+
+D130's original swipe harness processed each event in a separate frame, hiding
+a native-input failure: egui-winit delivers Touch Start, PointerMoved and the
+primary pointer press together, but egui hit-tests against the preceding frame's
+widgets. Asset drag targets retained the gesture, and the first touch had no
+registered ScrollArea drag background. Changing Sense during that frame was late.
+
+A shell egui input plugin now delivers the touch contact/movement first and
+defers the pointer press and following events until the next frame, requesting
+an immediate repaint. This adds one frame at the input-mode transition and uses
+public egui APIs with its existing scroll physics. The immediate reverse
+transition primes mouse drag targets too. Pending touch presses are discarded
+on cancellation or focus loss, with the primed contact cancelled on focus loss.
+Touch gestures cannot start rectangle selection in asset gaps.
+
+The harness installs the same input plugin as the native app and batches events
+as egui-winit does. Regressions cover first/repeated Grid/List swipes, Collections,
+Grid gaps, rapid taps, interruption before the deferred press, and subsequent
+mouse dragging. The original batched swipe tests failed before this fix.
+No platform-specific input API, dependency patch, catalogue or sync change.
+The owner reported improved one-finger scrolling on a Windows touchscreen after
+retrying this fix. Broader physical testing remains open; synthetic tests do not establish
+native Windows/macOS/Linux interaction qualification.

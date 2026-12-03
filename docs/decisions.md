@@ -1877,3 +1877,12 @@ No platform-specific input API, dependency patch, catalogue or sync change.
 The owner reported improved one-finger scrolling on a Windows touchscreen after
 retrying this fix. Broader physical testing remains open; synthetic tests do not establish
 native Windows/macOS/Linux interaction qualification.
+
+## D132 — Add a security review role (2026-12-03)
+
+Add an on-demand, read-only `security_reviewer` role alongside the general reviewer.
+It traces trust boundaries and concrete attack paths in assigned work, including sync,
+untrusted files, dependencies and deployment. OWASP API Security Top 10 and applicable
+ASVS requirements are prompts rather than a compliance claim. The role inherits the
+session's permissions; its read-only boundary is instructional. It does not replace
+tests or independent human assessment.

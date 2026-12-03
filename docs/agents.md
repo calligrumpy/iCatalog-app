@@ -1,6 +1,6 @@
 # iCatalog development agents
 
-Six project-scoped Codex agents are defined in [`.codex/agents/`](../.codex/agents/).
+Seven project-scoped Codex agents are defined in [`.codex/agents/`](../.codex/agents/).
 They are reusable development roles, invoked for a task. They do not run in the
 background, select backlog work, or add an AI dependency to iCatalog.
 
@@ -12,6 +12,7 @@ background, select backlog work, or add an AI dependency to iCatalog.
 | `native_ui` | Native egui interaction, accessibility, layout and visual checks | `crates/icatalog-ui/` |
 | `release_deployment` | Desktop/NAS packaging, Docker/Compose and CI validation | `packaging/`, release workflows and assigned tasks |
 | `reviewer` | Independent review for crashes, data loss, compatibility, layering, tests and documentation | Read-only inspection of the assigned change |
+| `security_reviewer` | Security review of trust boundaries, hostile inputs, sync, dependencies and deployment | Read-only inspection of the assigned target |
 
 The main conversation remains the coordinator. It chooses the relevant roles,
 assigns file ownership, integrates results and owns the final workspace checks.
@@ -24,7 +25,7 @@ Each file supplies `name`, `description` and `developer_instructions`, following
 [official custom-agent format](https://learn.chatgpt.com/docs/agent-configuration/subagents).
 Model and reasoning settings are omitted so the roles inherit the session's choices.
 Permissions, tools and credentials remain subject to the parent session's controls.
-The reviewer's no-edit rule is an instruction, not an independent read-only sandbox.
+Both reviewers' no-edit rules are instructions, not independent read-only sandboxes.
 
 Start a new Codex session in this repository after adding or changing definitions
 if the current session has not discovered them. Ask for an agent by its name, for example:
@@ -43,6 +44,9 @@ if the current session has not discovered them. Ask for an agent by its name, fo
 
 > Have reviewer review the current diff for crashes, data loss and missing tests.
 
+> Have security_reviewer inspect the sync authentication changes and their trust
+> boundaries, using disposable data and reporting concrete attack paths and gaps.
+
 If a runtime cannot select custom roles, the coordinator can read the corresponding
 TOML and include its `developer_instructions` in a normal subagent's assignment.
 Report that fallback accurately rather than claiming native role loading succeeded.
@@ -57,7 +61,7 @@ versions or promise planned features.
 
 - Delegate when independent work or a separate review materially helps. Usually
   use one or two specialists; keep small fixes in the main conversation. Having
-  six roles does not mean running six agents at once.
+  seven roles does not mean running seven agents at once.
 - Give every assignment a goal, acceptance criteria, permitted files, dependencies
   and expected checks. Resolve overlapping writes before starting implementation.
   Keep root manifests, registries, `Taskfile.yml`, shared docs and devlog with the
@@ -83,6 +87,11 @@ versions or promise planned features.
 - Obtain an independent `reviewer` pass for changes to migrations, imports, catalogue
   replacement or sync recovery. Run it after the relevant implementation settles;
   its findings do not replace tests. The coordinator resolves findings before finishing.
+- Consider a separate `security_reviewer` pass for changes to sync, authentication,
+  untrusted file parsing, dependencies, release artifacts or deployment. Give it a
+  defined target and trust boundaries. It uses the [OWASP API Security Top 10](https://owasp.org/www-project-api-security/)
+  and applicable [ASVS](https://asvs.owasp.org/) requirements as prompts, not a
+  compliance claim. A review does not replace testing or a human assessment.
 
 ## Assignment and handoff
 

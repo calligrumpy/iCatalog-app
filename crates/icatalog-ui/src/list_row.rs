@@ -204,7 +204,18 @@ pub fn draw(
     }
     // Register the row after its display-only children, so the whole row owns
     // clicks and drags even where a metadata label or child UI is underneath.
-    let response = ui.interact(rect, id, egui::Sense::click_and_drag());
+    let sense = if ui.input(|input| {
+        input.any_touches()
+            || input
+                .events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Touch { .. }))
+    }) {
+        egui::Sense::click()
+    } else {
+        egui::Sense::click_and_drag()
+    };
+    let response = ui.interact(rect, id, sense);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &asset.name)
     });

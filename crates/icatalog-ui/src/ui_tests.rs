@@ -527,6 +527,148 @@ fn long_folder_tree_scrolls_without_hiding_collections() {
     );
 }
 
+fn swipe_touch(h: &mut Harness<'_, App>, start: egui::Pos2) {
+    let end = start - egui::vec2(0.0, 90.0);
+    h.event(egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase: egui::TouchPhase::Start,
+        pos: start,
+        force: None,
+    });
+    h.event(egui::Event::PointerMoved(start));
+    h.event(egui::Event::PointerButton {
+        pos: start,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run();
+    for step in 1..=6 {
+        let pos = start.lerp(end, step as f32 / 6.0);
+        h.event(egui::Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(1),
+            phase: egui::TouchPhase::Move,
+            pos,
+            force: None,
+        });
+        h.event(egui::Event::PointerMoved(pos));
+        h.run();
+    }
+    h.event(egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase: egui::TouchPhase::End,
+        pos: end,
+        force: None,
+    });
+    h.event(egui::Event::PointerButton {
+        pos: end,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.event(egui::Event::PointerGone);
+    h.run();
+}
+
+#[test]
+fn touch_swipe_scrolls_asset_grid_and_list() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    ctx.catalog().connection().execute_batch(
+        "WITH RECURSIVE n(x) AS (VALUES(4) UNION ALL SELECT x+1 FROM n WHERE x<100)
+         INSERT INTO asset(id,uid,path,name,folder_id) SELECT x,'touch-'||x,'/synthetic/'||x,'Touch asset '||x,1 FROM n;"
+    ).unwrap();
+    drop(ctx);
+    for mode in ["Grid", "List"] {
+        let mut h = fixture.harness([800.0, 600.0]);
+        if mode == "List" {
+            h.get_by_label("List").click();
+            settle(&mut h);
+        }
+        let start = asset_rect(&h, "Blue.bmp").center();
+        let before = asset_rect(&h, "Blue.bmp").top();
+        let selected = h.state().selection.ids.clone();
+        swipe_touch(&mut h, start);
+        h.run();
+        assert!(
+            asset_rect(&h, "Blue.bmp").top() < before - 10.0,
+            "touch swipe should scroll {mode}"
+        );
+        assert_eq!(
+            h.state().selection.ids,
+            selected,
+            "swiping should not select an asset in {mode}"
+        );
+    }
+}
+
+#[test]
+fn touch_tap_selects_an_asset() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    settle(&mut h);
+    let pos = asset_rect(&h, "Blue.bmp").center();
+    h.input_mut().events.push(egui::Event::PointerMoved(pos));
+    h.run();
+    h.input_mut().events.push(egui::Event::PointerMoved(pos));
+    h.input_mut().events.push(egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase: egui::TouchPhase::Start,
+        pos,
+        force: None,
+    });
+    h.input_mut().events.push(egui::Event::PointerMoved(pos));
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(3);
+    h.input_mut().events.push(egui::Event::Touch {
+        device_id: egui::TouchDeviceId(1),
+        id: egui::TouchId(1),
+        phase: egui::TouchPhase::End,
+        pos,
+        force: None,
+    });
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    settle(&mut h);
+    assert!(
+        h.state().selection.ids.contains(&2),
+        "selection: {:?}, pos: {:?}",
+        h.state().selection.ids,
+        pos
+    );
+}
+
+#[test]
+fn touch_swipe_scrolls_collection_rows_without_selecting_them() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    for index in 0..40 {
+        ctx.catalog()
+            .insert_collection(&format!("Touch collection {index:02}"))
+            .unwrap();
+    }
+    drop(ctx);
+    let mut h = fixture.harness([800.0, 600.0]);
+    let initial = h.get_by_label("Touch collection 00").rect();
+    let start = h.get_by_label("Touch collection 06").rect().center();
+    swipe_touch(&mut h, start);
+    assert!(h.get_by_label("Touch collection 00").rect().top() < initial.top() - 10.0);
+    assert!(matches!(h.state().folder_sel, FolderSelection::All));
+}
+
 #[test]
 fn collections_fill_their_dock_panel_and_scroll_to_later_rows() {
     let fixture = Fixture::new();

@@ -1843,3 +1843,12 @@ the Retina List snapshot, whose one pixel exceeds 2.0. Keep the zero failed-pixe
 allowance, existing baselines, and 0.6 on other platforms and unaffected images.
 This addresses the measured comparisons; it does not establish a specific
 underlying rendering change.
+
+## D130 — Let touchscreen swipes scroll asset rows (2026-12-03)
+
+Grid tiles and List rows use click-only sensing while a touchscreen gesture is
+active. This lets the surrounding egui ScrollArea handle a finger swipe that
+starts on an asset. A stationary touch tap still selects the asset. Mouse input
+keeps click-and-drag sensing for asset dragging and rectangle selection. Other
+scrollable panels already use egui's touch drag scrolling. Headless tests cover
+touch swipes in Grid, List and Collections and a batched native-style touch tap.

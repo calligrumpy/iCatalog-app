@@ -2368,10 +2368,19 @@ impl App {
                         };
                         let (id, name) = (asset.id, asset.name.clone());
                         self.ensure_texture(ui.ctx(), id);
-                        let (rect, response) = ui.allocate_exact_size(
-                            egui::vec2(tile, height),
-                            egui::Sense::click_and_drag(),
-                        );
+                        let sense = if ui.input(|input| {
+                            input.any_touches()
+                                || input
+                                    .events
+                                    .iter()
+                                    .any(|event| matches!(event, egui::Event::Touch { .. }))
+                        }) {
+                            egui::Sense::click()
+                        } else {
+                            egui::Sense::click_and_drag()
+                        };
+                        let (rect, response) =
+                            ui.allocate_exact_size(egui::vec2(tile, height), sense);
                         rects.push(rect);
                         origin.get_or_insert(
                             rect.min

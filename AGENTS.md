@@ -152,6 +152,8 @@ Double-clicking a normal Collection opens Rename with its name focused and selec
 
 Asset selections support ranges, toggles and rectangle selection with wheel scrolling. Their Collections context submenu uses cached tri-state membership checkboxes (D29), and each sidebar collection shows a member count with space reserved beside its truncated name (D30).
 
+Touchscreen swipes over Grid tiles and List rows scroll their browser area (D130). A stationary touch tap selects an asset. Mouse asset dragging remains available, and other scrollable panels use egui's touch scrolling.
+
 Collections fill their own independently resizable dock panel below New Collection (D112, superseding D49). The standalone asset-total footer and separator are removed; long lists scroll and each Collection retains its own member count.
 
 Folders navigation fills the available sidebar width (D42): All and Unassigned span the content area; device headers and folder names extend to its right edge while retaining disclosure arrows and tree indentation. Long names truncate with full-name hover text. D114 uses unboxed Craft icon-button chevrons and original monochrome folder/device/library icons; branches and leaves share a disclosure column, with 14-point nesting. Arrows retain separate pointer/keyboard targets and expose expanded state to accessibility.

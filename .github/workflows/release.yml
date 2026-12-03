@@ -1,24 +1,27 @@
 name: Release builds
 
 on:
-  release:
-    types: [published]
   # Leave release_tag empty for an artifact-only build of the selected ref.
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing release tag to rebuild and upload (optional)
+        description: Existing draft release tag to build and upload (optional)
         required: false
         type: string
+      recovery:
+        description: Explicitly allow replacing assets or updating a published release
+        required: false
+        default: false
+        type: boolean
 
 env:
-  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+  RELEASE_TAG: ${{ inputs.release_tag }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event.release.tag_name || inputs.release_tag || github.ref }}
+  group: release-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -38,7 +41,11 @@ jobs:
         run: |
           if [[ -n "$RELEASE_TAG" ]]; then
             bash packaging/version.sh "$RELEASE_TAG"
-            gh release view "$RELEASE_TAG" --json tagName
+            draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)
+            if [[ "$draft" != true && '${{ inputs.recovery }}' != true ]]; then
+              echo 'Release must be a draft unless recovery is explicitly selected.' >&2
+              exit 1
+            fi
           else
             bash packaging/version.sh
           fi
@@ -185,24 +192,25 @@ jobs:
           docker run --rm -v "$PWD:/work:ro" -w /work "$IMAGE" bash packaging/test-linux-install.sh "$FORMAT"
 
   publish:
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    if: inputs.release_tag != ''
     needs: [build, linux-install, nas]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
           merge-multiple: true
           path: assets
       - name: Generate checksums and attach all eight packages to the existing release
-        working-directory: assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RECOVERY: ${{ inputs.recovery }}
         run: |
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 8
-          sha256sum -- * > SHA256SUMS
-          gh release upload "$RELEASE_TAG" --clobber -- *
+          bash packaging/upload-release.sh "$RELEASE_TAG" "$RECOVERY" assets

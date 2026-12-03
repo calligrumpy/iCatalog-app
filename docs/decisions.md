@@ -1886,3 +1886,7 @@ untrusted files, dependencies and deployment. OWASP API Security Top 10 and appl
 ASVS requirements are prompts rather than a compliance claim. The role inherits the
 session's permissions; its read-only boundary is instructional. It does not replace
 tests or independent human assessment.
+
+## D133 — Prepare releases as drafts (2026-12-03)
+
+Add a project-scoped publishing skill for alpha, beta and stable releases. Dispatch the release matrix manually against a draft tag; upload eight checked packages and checksums only after the build, install and NAS jobs pass. Verify assets before separately publishing the draft. Artifact-only dispatch remains available. Explicit recovery permits replacement and published-release uploads, preserving historical packaging repair without silently clobbering releases. Dispatched tooling overlays remain as in D34. The draft-status check is not atomic with GitHub's upload API. Hosted validation of this revised workflow remains pending.

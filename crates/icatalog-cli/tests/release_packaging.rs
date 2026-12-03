@@ -142,6 +142,46 @@ fn release_tags_must_match_the_binary_versions() {
 
 #[cfg(unix)]
 #[test]
+fn release_upload_requires_draft_and_explicit_recovery_for_replacement() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = tempfile::tempdir().unwrap();
+    let bin = scratch.path().join("bin");
+    let assets = scratch.path().join("assets");
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::create_dir(&assets).unwrap();
+    for i in 0..8 {
+        std::fs::write(assets.join(format!("asset-{i}")), "fixture").unwrap();
+    }
+    let gh = bin.join("gh");
+    std::fs::write(&gh, "#!/bin/sh\nif [ \"$2\" = view ]; then printf '%s\\n' \"$DRAFT\"; else printf '%s\\n' \"$*\" > \"$CALL_LOG\"; fi\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let sha = bin.join("sha256sum");
+    std::fs::write(&sha, "#!/bin/sh\nprintf 'fixture checksum\\n'\n").unwrap();
+    std::fs::set_permissions(&sha, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let log = scratch.path().join("call");
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let run = |draft: &str, recovery: &str| {
+        Command::new("bash")
+            .arg(root().join("packaging/upload-release.sh"))
+            .args(["v1.0.0", recovery])
+            .arg(&assets)
+            .env("PATH", &path)
+            .env("DRAFT", draft)
+            .env("CALL_LOG", &log)
+            .output()
+            .unwrap()
+    };
+    assert!(!run("false", "false").status.success());
+    assert!(!log.exists());
+    success(run("true", "false"));
+    assert!(!std::fs::read_to_string(&log).unwrap().contains("--clobber"));
+    std::fs::remove_file(assets.join("SHA256SUMS")).unwrap();
+    success(run("false", "true"));
+    assert!(std::fs::read_to_string(&log).unwrap().contains("--clobber"));
+}
+
+#[cfg(unix)]
+#[test]
 fn unix_packaging_rejects_unsupported_targets_and_missing_binaries() {
     let scratch = tempfile::tempdir().unwrap();
     for target in [

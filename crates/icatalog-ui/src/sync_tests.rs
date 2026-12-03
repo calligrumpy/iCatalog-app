@@ -362,8 +362,8 @@ fn remembered_security_paths_are_opt_in_and_restore_without_storing_contents() {
         settle(&mut h);
         h.get_by_label("Sync — current catalogue").click();
         settle(&mut h);
-        let token: PathBuf = "/synthetic/security/token.txt".into();
-        let ca: PathBuf = "/synthetic/security/ca.pem".into();
+        let token = fixture.dir.path().join("security/token.txt");
+        let ca = fixture.dir.path().join("security/ca.pem");
         {
             let dialog = h.state_mut().settings_dialog.as_mut().unwrap();
             dialog.token_file = Some(token.clone());
@@ -422,8 +422,8 @@ fn changing_sync_draft_address_clears_credentials_without_changing_saved_prefere
         url: "https://old.example/catalogue".into(),
         check_on_open: true,
         remember_security_files: true,
-        token_file: Some("/synthetic/token".into()),
-        ca_file: Some("/synthetic/ca.pem".into()),
+        token_file: Some(fixture.dir.path().join("token").to_str().unwrap().into()),
+        ca_file: Some(fixture.dir.path().join("ca.pem").to_str().unwrap().into()),
     };
     sync_ui::save_preferences(&fixture.path(), &old).unwrap();
     let mut h = fixture.harness([800.0, 600.0]);

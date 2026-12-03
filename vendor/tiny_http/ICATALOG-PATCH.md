@@ -19,6 +19,8 @@ except for the changes below; registry metadata and examples are omitted.
   poisoned TLS locks are recovered instead of panicking.
 - Remove unused imports/mutability and express the upstream Send/Sync assertion
   as a compile-time function assertion to keep dependency builds warning-free.
+  The Unix socket path import is Unix-only, avoiding an unused-import warning
+  on Windows without changing macOS/Linux socket support.
 
 The targeted regression suite is `tests/early-rejection.rs`; the bounded drain
 regression is in `src/util/equal_reader.rs`. iCatalog's sync suite also exercises

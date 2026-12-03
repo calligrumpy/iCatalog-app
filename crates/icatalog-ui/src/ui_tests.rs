@@ -2081,6 +2081,17 @@ fn interaction_collections_shift_ranges_ctrl_command_toggles_and_search() {
 fn open_original_menu_reports_missing_file_in_grid_and_list() {
     for mode in ["Grid", "List"] {
         let fixture = Fixture::new();
+        let missing = fixture.dir.path().join("missing.bmp");
+        assert!(!missing.exists());
+        open_catalogue(&fixture.path())
+            .unwrap()
+            .catalog()
+            .connection()
+            .execute(
+                "UPDATE asset SET path=?1 WHERE id=1",
+                [missing.to_str().unwrap()],
+            )
+            .unwrap();
         let mut h = fixture.harness([1100.0, 720.0]);
         h.get_by_label(mode).click();
         settle(&mut h);

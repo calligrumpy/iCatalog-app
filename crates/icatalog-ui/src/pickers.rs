@@ -221,11 +221,15 @@ impl App {
 mod tests {
     use super::*;
 
-    fn app() -> App {
-        let mut ctx = Context::open_in_memory().unwrap();
+    fn app() -> (tempfile::TempDir, App) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("picker.icatalog");
+        let mut ctx = Context::open(&path).unwrap();
         dispatch_guarded(&mut ctx, "init", &Params::new()).unwrap();
         let (_, receiver) = std::sync::mpsc::channel();
-        App::with_menu(ctx, ":memory:".into(), None, receiver)
+        let app = App::with_menu(ctx, path, None, receiver);
+        assert!(app.can_edit(), "{}", app.status);
+        (dir, app)
     }
 
     fn answer(app: &mut App, intent: Intent, answer: Answer) {
@@ -237,7 +241,7 @@ mod tests {
 
     #[test]
     fn application_picker_routes_settings_and_cancels_other() {
-        let mut app = app();
+        let (_dir, mut app) = app();
         app.open_settings();
         answer(
             &mut app,
@@ -261,7 +265,7 @@ mod tests {
 
     #[test]
     fn queued_security_choices_preserve_drafts_on_cancel_and_report_failure() {
-        let mut app = app();
+        let (_dir, mut app) = app();
         app.open_sync_dialog(true);
         app.sync_dialog.as_mut().unwrap().token_file = Some("original.token".into());
         answer(&mut app, Intent::SyncToken, Answer::Cancelled);
@@ -308,7 +312,7 @@ mod tests {
 
     #[test]
     fn settings_picker_routes_drafts_and_ignores_late_answers() {
-        let mut app = app();
+        let (_dir, mut app) = app();
         app.open_settings();
         answer(
             &mut app,
@@ -351,13 +355,14 @@ mod tests {
 
     #[test]
     fn queued_import_rechecks_access_and_cancel_never_dispatches() {
-        let mut app = app();
+        let (dir, mut app) = app();
+        let selected = dir.path().to_path_buf();
         answer(&mut app, Intent::Import, Answer::Cancelled);
         assert!(app.poll_pickers().is_none());
         answer(
             &mut app,
             Intent::Import,
-            Answer::Paths(vec!["/synthetic".into()]),
+            Answer::Paths(vec![selected.clone()]),
         );
         app.replica = true;
         assert!(app.poll_pickers().is_none());
@@ -365,11 +370,9 @@ mod tests {
         answer(
             &mut app,
             Intent::Import,
-            Answer::Paths(vec!["/synthetic".into()]),
+            Answer::Paths(vec![selected.clone()]),
         );
-        assert!(
-            matches!(app.poll_pickers(), Some(Action::Import(path)) if path == std::path::Path::new("/synthetic"))
-        );
+        assert!(matches!(app.poll_pickers(), Some(Action::Import(path)) if path == selected));
     }
 
     #[cfg(target_os = "macos")]
@@ -396,7 +399,7 @@ mod tests {
 
     #[test]
     fn only_one_picker_is_queued_and_late_answers_do_not_reopen_a_dialog() {
-        let mut app = app();
+        let (_dir, mut app) = app();
         app.open_sync_dialog(true);
         let ctx = egui::Context::default();
         app.pickers.ask(&ctx, Intent::SyncToken);

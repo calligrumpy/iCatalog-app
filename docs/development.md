@@ -29,6 +29,8 @@ Sync settings; `task ui:smoke` checks native Settings and Command-comma.
 
 - **Decided:** Rust toolchain, one Cargo workspace at the repo root.
 - **Decided:** the repo pins Rust `1.99.0` via `rust-toolchain.toml` (components rustfmt, clippy, rust-src, rust-analyzer), so the terminal and rust-analyzer (VS Code) use the same compiler regardless of the machine's default `stable`. rustup installs it on first use.
+- **Windows:** install [Visual Studio C++ Build Tools](https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup) with the **Desktop development with C++** workload and a Windows SDK. Windows ARM64 also needs the **MSVC C++ ARM64/ARM64EC build tools** component; x64 tools alone do not cover the `aarch64-pc-windows-msvc` Rust host. `rustup show` reports the active host/toolchain. A `link.exe not found` error usually means these tools are missing or undiscoverable. After installation, restart VS Code and its terminals, then retry `task ui:run`; if discovery still fails, use the matching Visual Studio Developer PowerShell. VS Code itself does not supply the compiler, linker or SDK.
+- **Windows ARM64 TLS dependency:** [`ring` also requires Clang](https://github.com/briansmith/ring/blob/main/BUILDING.md). Install LLVM/Clang (for example, `winget install --id LLVM.LLVM --exact --source winget`) and ensure its `bin` directory is on `PATH`. Check `clang --version` in a fresh terminal before building. Installing MSVC alone fixes the linker error but can leave `ring` failing with `failed to find tool "clang"`.
 - The `wasm32-unknown-unknown` target is **NOT installed** here (`rustup target list --installed` shows only `aarch64-apple-darwin`). To add it: `rustup target add wasm32-unknown-unknown`. No wasm build has been run.
 - NAS CLI builds use native Linux hosts with musl-tools/binutils and the matching musl Rust target (section 8a). Later, **Proposed**: trunk + wasm-bindgen for the browser build.
 
@@ -42,6 +44,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 `cargo xtask layers | ci` is PLANNED and joins the gate once it exists.
+
+The engine's rescan integration suite is `cargo test -p icatalog-engine --test rescan`
+on every platform. Its executable deliberately avoids the name `update`, which
+triggered Windows installer detection and OS error 740 when Cargo launched it
+without elevation. No administrator privileges or UAC setting changes are needed.
+UI fixtures that exercise absolute-path validation use owned temporary directories,
+so picker, original-file and saved-security-path checks run on Windows as well as
+macOS/Linux. Recovery-path tests preserve native Windows UTF-16 units and Unix
+non-UTF-8 bytes; the journal encoding itself is unchanged.
 
 **Proposed additions (PLANNED, not yet in the gate; D8):**
 
@@ -384,7 +395,7 @@ Headless date checks cover British/American/German date order and clocks, time-z
 
 Native prerequisites: a logged-in graphical macOS session; Accessibility permission for the runner/terminal app under System Settings → Privacy & Security → Accessibility, and permission to control System Events under Automation when prompted. Missing permission fails with the OS diagnostic rather than skipping. The test brings its temporary window to the front, so run it on an idle/dedicated desktop. It does not test choosing a directory through the picker, every platform's dialogs, or closing during an active import.
 
-`.github/workflows/ui.yml` runs the full gate and screenshot comparisons on PRs and main pushes, uploading image differences on failure. A separate Windows job runs the sync hard-link regression (D81). The 2026-11-11 D96 hosted run passed both jobs: Windows hard-link, Linux `task ci` and Linux `task ui:visual`. `.github/workflows/ui-native.yml` is manually dispatched on a dedicated self-hosted Mac labelled `ui` with Rust/Task installed and desktop permissions pre-authorized; its hosted execution remains unverified. The self-hosted job is not triggered automatically for untrusted PR code.
+`.github/workflows/ui.yml` runs the full gate on Windows x64, macOS ARM64 and Linux x64 on PRs and main pushes. Linux also runs screenshot comparisons, uploading image differences on failure. A separate Windows job runs the sync hard-link regression (D81). The added Windows/macOS full-gate jobs await their first hosted run; configuration alone does not establish a pass. The 2026-11-11 D96 hosted run passed both original jobs: Windows hard-link, Linux `task ci` and Linux `task ui:visual`. `.github/workflows/ui-native.yml` is manually dispatched on a dedicated self-hosted Mac labelled `ui` with Rust/Task installed and desktop permissions pre-authorized; its hosted execution remains unverified. The self-hosted job is not triggered automatically for untrusted PR code.
 
 All images are generated checkerboards; no personal catalogues/photos or third-party image assets are used. UI controls carry accessibility names so tests locate widgets by meaning, not hard-coded screen coordinates (the scroll test only positions the pointer within the centre viewport).
 

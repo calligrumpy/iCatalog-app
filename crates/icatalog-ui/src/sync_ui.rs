@@ -1629,8 +1629,8 @@ mod tests {
         let mut changed = migrated;
         changed.check_on_open = true;
         changed.remember_security_files = true;
-        changed.token_file = Some("/tmp/token.file".into());
-        changed.ca_file = Some("/tmp/ca.pem".into());
+        changed.token_file = Some(dir.path().join("token.file").to_str().unwrap().into());
+        changed.ca_file = Some(dir.path().join("ca.pem").to_str().unwrap().into());
         save_preferences(&path, &changed).unwrap();
         assert_eq!(load_preferences(&path, CATALOGUE_ID).unwrap(), changed);
         assert!(load_preferences(&path, "another-catalogue").is_err());

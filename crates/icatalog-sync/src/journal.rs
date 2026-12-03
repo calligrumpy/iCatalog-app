@@ -750,19 +750,68 @@ fn decode_path(bytes: &[u8]) -> Result<PathBuf> {
         #[cfg(windows)]
         b'w' => {
             use std::os::windows::ffi::OsStringExt;
-            if body.len() % 2 != 0 {
+            let (pairs, remainder) = body.as_chunks::<2>();
+            if !remainder.is_empty() {
                 return Err(SyncError::Integrity(
                     "invalid recovery path encoding".into(),
                 ));
             }
-            let words = body
-                .chunks_exact(2)
-                .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            let words = pairs
+                .iter()
+                .map(|pair| u16::from_le_bytes(*pair))
                 .collect::<Vec<_>>();
             Ok(PathBuf::from(std::ffi::OsString::from_wide(&words)))
         }
         _ => Err(SyncError::Integrity(
             "recovery path belongs to another platform".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn recovery_path_rejects_empty_foreign_and_oversized_encodings() {
+        assert!(decode_path(&[]).is_err());
+        assert!(decode_path(b"x/path").is_err());
+        assert!(decode_path(&vec![b'u'; MAX_RECOVERY_PATH_BYTES + 1]).is_err());
+        #[cfg(windows)]
+        assert!(decode_path(b"u/path").is_err());
+        #[cfg(unix)]
+        assert!(decode_path(b"w\0\0").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn recovery_path_preserves_windows_wide_units_and_rejects_truncated_units() {
+        use std::os::windows::ffi::{OsStrExt, OsStringExt};
+
+        // Preserve unpaired surrogates as well as ordinary Unicode paths.
+        let units = [0x0043, 0x003a, 0x005c, 0x00e9, 0xd800, 0xdc00, 0xdfff];
+        let path = PathBuf::from(std::ffi::OsString::from_wide(&units));
+        let encoded = encode_path(&path).unwrap();
+        assert_eq!(
+            encoded,
+            [b'w', 0x43, 0, 0x3a, 0, 0x5c, 0, 0xe9, 0, 0, 0xd8, 0, 0xdc, 0xff, 0xdf]
+        );
+        let decoded = decode_path(&encoded).unwrap();
+        assert_eq!(decoded.as_os_str().encode_wide().collect::<Vec<_>>(), units);
+        assert!(decode_path(b"w\x43").is_err());
+        assert!(decode_path(b"w\x43\0\x3a").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_path_preserves_non_utf8_unix_bytes() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let path = PathBuf::from(std::ffi::OsString::from_vec(b"/tmp/\xff.icatalog".to_vec()));
+        let encoded = encode_path(&path).unwrap();
+        assert_eq!(encoded, b"u/tmp/\xff.icatalog");
+        assert_eq!(decode_path(&encoded).unwrap(), path);
     }
 }

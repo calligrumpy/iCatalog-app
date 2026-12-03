@@ -5,6 +5,8 @@ use craft_dialogs::{Answer, Dialogs, FileDialog};
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Intent {
     Import,
+    Open,
+    New,
     Destination,
     SyncToken,
     SyncCa,
@@ -42,7 +44,10 @@ impl Pickers {
         });
         let dialog = match intent {
             Intent::Import => FileDialog::folder(),
-            Intent::Destination => FileDialog::save()
+            Intent::Open => {
+                FileDialog::open().filter(format!("{APP_NAME} catalogue"), &["icatalog", "sqlite"])
+            }
+            Intent::Destination | Intent::New => FileDialog::save()
                 .filter(format!("{APP_NAME} catalogue"), &["icatalog", "sqlite"])
                 .file_name("Library.icatalog"),
             Intent::SettingsApplication | Intent::OtherApplication => {
@@ -115,6 +120,14 @@ impl App {
                         continue;
                     };
                     match intent {
+                        Intent::Open => self.open_selected_catalogue(path, false, false),
+                        Intent::New => {
+                            let mut path = path;
+                            if path.extension().is_none() {
+                                path.set_extension("icatalog");
+                            }
+                            self.open_selected_catalogue(path, false, true);
+                        }
                         Intent::Import if self.can_edit() && !self.replica => {
                             action = Some(Action::Import(path));
                         }
@@ -373,6 +386,65 @@ mod tests {
             Answer::Paths(vec![selected.clone()]),
         );
         assert!(matches!(app.poll_pickers(), Some(Action::Import(path)) if path == selected));
+    }
+
+    #[test]
+    fn new_picker_creates_an_initialized_catalogue_without_overwriting() {
+        let (dir, mut app) = app();
+        let original = app.path.clone();
+        answer(&mut app, Intent::New, Answer::Cancelled);
+        app.poll_pickers();
+        assert_eq!(app.path, original);
+        let occupied = dir.path().join("occupied.icatalog");
+        std::fs::write(&occupied, b"preserve").unwrap();
+        answer(&mut app, Intent::New, Answer::Paths(vec![occupied.clone()]));
+        app.poll_pickers();
+        assert_eq!(app.path, original);
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"preserve");
+        assert!(app.status.contains("Cannot create catalogue"));
+        let sidecar_target = dir.path().join("sidecar.icatalog");
+        std::fs::write(dir.path().join("sidecar.icatalog-wal"), b"keep").unwrap();
+        answer(
+            &mut app,
+            Intent::New,
+            Answer::Paths(vec![sidecar_target.clone()]),
+        );
+        app.poll_pickers();
+        assert!(!sidecar_target.exists());
+        assert_eq!(app.path, original);
+        let requested = dir.path().join("new library");
+        answer(&mut app, Intent::New, Answer::Paths(vec![requested]));
+        app.poll_pickers();
+        let created = dir.path().join("new library.icatalog");
+        assert_eq!(app.path, created);
+        assert!(open_catalogue(&created)
+            .unwrap()
+            .catalog()
+            .catalogue()
+            .unwrap()
+            .is_some());
+    }
+
+    #[test]
+    fn open_picker_switches_only_to_a_valid_existing_catalogue() {
+        let (dir, mut app) = app();
+        let original = app.path.clone();
+        let missing = dir.path().join("missing.icatalog");
+        answer(&mut app, Intent::Open, Answer::Cancelled);
+        app.poll_pickers();
+        assert_eq!(app.path, original);
+        answer(&mut app, Intent::Open, Answer::Paths(vec![missing.clone()]));
+        app.poll_pickers();
+        assert_eq!(app.path, original);
+        assert!(!missing.exists());
+        assert!(app.status.contains("Cannot open catalogue"));
+        let other = dir.path().join("other.icatalog");
+        let mut context = Context::open(&other).unwrap();
+        dispatch_guarded(&mut context, "init", &Params::new()).unwrap();
+        drop(context);
+        answer(&mut app, Intent::Open, Answer::Paths(vec![other.clone()]));
+        app.poll_pickers();
+        assert_eq!(app.path, other);
     }
 
     #[cfg(target_os = "macos")]

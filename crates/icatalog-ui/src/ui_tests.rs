@@ -65,6 +65,23 @@ fn remove_smart_rule(h: &mut Harness<'_, App>, caption: &str) {
     h.run_steps(3);
 }
 
+#[test]
+fn file_open_is_available_and_guards_unsaved_keyword_drafts() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([900.0, 650.0]);
+    h.get_by_label("File").click();
+    settle(&mut h);
+    assert!(!h.get_by_label("Open…").accesskit_node().is_disabled());
+    assert!(!h.get_by_label("New…").accesskit_node().is_disabled());
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
+    h.state_mut().keyword_input = "draft".into();
+    h.get_by_label("File").click();
+    settle(&mut h);
+    assert!(h.get_by_label("Open…").accesskit_node().is_disabled());
+    assert!(h.get_by_label("New…").accesskit_node().is_disabled());
+}
+
 #[cfg(unix)]
 #[test]
 fn import_rejects_a_non_utf8_directory_instead_of_substituting_its_name() {

@@ -212,6 +212,56 @@ fn open_catalogue(path: &std::path::Path) -> icatalog_engine::Result<Context> {
     Ok(ctx)
 }
 
+// Build in a private sibling directory, then publish without replacing a file.
+fn create_new_catalogue(path: &Path) -> icatalog_engine::Result<Context> {
+    if path == Path::new(":memory:") || path.file_name().is_none() {
+        return Err(icatalog_engine::EngineError::BadParam(
+            "choose a catalogue filename".into(),
+        ));
+    }
+    let ensure_absent = || -> icatalog_engine::Result<()> {
+        for suffix in [
+            "",
+            "-journal",
+            "-wal",
+            "-shm",
+            ".sync-state.sqlite",
+            ".sync.toml",
+            ".sync-url",
+        ] {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(suffix);
+            match std::fs::symlink_metadata(Path::new(&name)) {
+                Ok(_) => {
+                    return Err(icatalog_engine::EngineError::BadParam(
+                        "catalogue or associated file already exists; choose another name".into(),
+                    ))
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    };
+    ensure_absent()?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let dir = tempfile::Builder::new()
+        .prefix(".icatalog-new-")
+        .tempdir_in(parent)?;
+    let staged = dir.path().join("catalogue.icatalog");
+    let mut ctx = Context::open(&staged)?;
+    dispatch_guarded(&mut ctx, "init", &Params::new())?;
+    drop(ctx);
+    std::fs::File::open(&staged)?.sync_all()?;
+    ensure_absent()?;
+    std::fs::hard_link(&staged, path)?;
+    drop(dir);
+    Context::open_existing(path)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ViewMode {
     List,
@@ -244,6 +294,8 @@ struct TreeState<'a> {
 struct NativeMenu {
     _menu: muda::Menu,
     _quit: muda::MenuItem,
+    new: muda::MenuItem,
+    open: muda::MenuItem,
     import: muda::MenuItem,
     update: muda::MenuItem,
     connect: muda::MenuItem,
@@ -455,6 +507,18 @@ fn install_native_menu(
             true,
             Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
         );
+        let new = MenuItem::with_id(
+            "file.new",
+            "New…",
+            true,
+            Some(Accelerator::new(Modifiers::META, Code::KeyN)),
+        );
+        let open = MenuItem::with_id(
+            "file.open",
+            "Open…",
+            true,
+            Some(Accelerator::new(Modifiers::META, Code::KeyO)),
+        );
         let import = MenuItem::with_id("file.import", "Import…", true, None::<Accelerator>);
         let update = MenuItem::with_id("file.update", "Update", true, None::<Accelerator>);
         let connect = MenuItem::with_id(
@@ -469,7 +533,7 @@ fn install_native_menu(
         // window button. The predefined item calls NSApp terminate directly.
         let built = app_menu.append_items(&[&settings, &quit]).is_ok()
             && file_menu
-                .append_items(&[&import, &update, &connect, &sync])
+                .append_items(&[&new, &open, &import, &update, &connect, &sync])
                 .is_ok()
             && menu
                 .append_items(&[&app_menu, &file_menu, &view_menu])
@@ -505,6 +569,8 @@ fn install_native_menu(
         Some(NativeMenu {
             _menu: menu,
             _quit: quit,
+            new,
+            open,
             import,
             update,
             connect,
@@ -1174,6 +1240,9 @@ impl App {
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.menu {
             menu.settings.set_enabled(self.can_open_settings());
+            menu.new.set_enabled(enabled && self.can_switch_catalogue());
+            menu.open
+                .set_enabled(enabled && self.can_switch_catalogue());
             menu.import
                 .set_enabled(enabled && !self.replica && self.can_edit_catalogue());
             menu.update
@@ -1227,28 +1296,44 @@ impl App {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    fn open_finder_catalogue(&mut self, path: PathBuf) {
-        if self.pickers.pending()
+    fn can_switch_catalogue(&self) -> bool {
+        !(self.pickers.pending()
             || self.worker.is_some()
             || self.sync_job.is_some()
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()
+            || self.delete_collection.is_some()
             || self.sync_dialog.is_some()
+            || self.conflict_dialog.is_some()
             || self.catalogue_error.is_some()
+            || self.original_open.is_some()
             || self.preview.is_open()
             || self.preview.is_loading()
-            || !self.keyword_input.is_empty()
-        {
-            self.status =
-                "Finish the current command or draft, then reopen the catalogue from Finder."
-                    .into();
+            || !self.keyword_input.is_empty())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn open_finder_catalogue(&mut self, path: PathBuf) {
+        self.open_selected_catalogue(path, true, false);
+    }
+
+    fn open_selected_catalogue(&mut self, path: PathBuf, finder: bool, create: bool) {
+        if !self.can_switch_catalogue() {
+            self.status = "Finish the current command or draft, then open the catalogue.".into();
             return;
         }
-        let ctx = match Context::open_existing(&path) {
+        let ctx = match if create {
+            create_new_catalogue(&path)
+        } else {
+            Context::open_existing(&path)
+        } {
             Ok(ctx) => ctx,
             Err(error) => {
-                self.status = format!("Cannot open Finder catalogue: {error}");
+                self.status = format!(
+                    "Cannot {} {}catalogue: {error}",
+                    if create { "create" } else { "open" },
+                    if finder { "Finder " } else { "" }
+                );
                 return;
             }
         };
@@ -1256,20 +1341,35 @@ impl App {
         let (mut next, refresh_result) =
             App::with_menu_and_refresh_result(ctx, path, None, empty_receiver);
         if let Err(error) = refresh_result {
-            self.status = format!("Cannot open Finder catalogue: {error}");
+            self.status = format!(
+                "Cannot open {}catalogue: {error}",
+                if finder { "Finder " } else { "" }
+            );
             return;
         }
         next.workspace = std::mem::take(&mut self.workspace);
         next.appearance = std::mem::take(&mut self.appearance);
+        next.applications = std::mem::take(&mut self.applications);
         next.menu = self.menu.take();
         let (_, empty_receiver) = std::sync::mpsc::channel();
         next.menu_events = std::mem::replace(&mut self.menu_events, empty_receiver);
+        #[cfg(target_os = "macos")]
         let inbox = self.mac_events.take();
         *self = next;
-        self.mac_events = inbox;
+        #[cfg(target_os = "macos")]
+        {
+            self.mac_events = inbox;
+        }
         self.set_menu_enabled(true);
         if self.status.is_empty() {
-            self.status = "Opened catalogue from Finder.".into();
+            self.status = if create {
+                "Created catalogue."
+            } else if finder {
+                "Opened catalogue from Finder."
+            } else {
+                "Opened catalogue."
+            }
+            .into();
         }
     }
 
@@ -3010,6 +3110,12 @@ impl eframe::App for App {
                 continue;
             }
             match id.as_str() {
+                "file.new" if self.can_switch_catalogue() => {
+                    self.pickers.ask(&ctx, pickers::Intent::New)
+                }
+                "file.open" if self.can_switch_catalogue() => {
+                    self.pickers.ask(&ctx, pickers::Intent::Open)
+                }
                 "file.import" if !self.replica && self.can_edit_catalogue() => {
                     self.pickers.ask(&ctx, pickers::Intent::Import);
                 }
@@ -3032,6 +3138,20 @@ impl eframe::App for App {
             egui::Panel::top("menu").show(ui, |ui| {
                 egui::MenuBar::new().ui(ui, |ui| {
                     ui.menu_button("File", |ui| {
+                        if ui
+                            .add_enabled(self.can_switch_catalogue(), egui::Button::new("New…"))
+                            .clicked()
+                        {
+                            ui.close();
+                            self.pickers.ask(&ctx, pickers::Intent::New);
+                        }
+                        if ui
+                            .add_enabled(self.can_switch_catalogue(), egui::Button::new("Open…"))
+                            .clicked()
+                        {
+                            ui.close();
+                            self.pickers.ask(&ctx, pickers::Intent::Open);
+                        }
                         let available = self.worker.is_none()
                             && self.settings_dialog.is_none()
                             && self.create_collection.is_none()

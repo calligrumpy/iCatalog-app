@@ -1,5 +1,7 @@
 # iCatalog development guide
 
+The desktop **File → New…** action creates and opens a new catalogue without overwriting an existing file; on macOS, use Command-N. The desktop **File → Open…** action selects an existing `.icatalog` or `.sqlite` catalogue. Opening validates the selection before switching; canceling or choosing an invalid file leaves the current catalogue open. Finish any active command or draft first. On macOS, Command-O opens the picker.
+
 Purpose: how to build, test, run and debug. Status vocabulary: **Decided** (owner decision or golden rule), **Proposed** (designed, not built), **Open** (unresolved). The `ivc`, `icatalog-catalog`, `icatalog-media`, `icatalog-engine`, `icatalog-sync`, `icatalog-cli` and `icatalog-ui` crates build today; `icatalog` also provides `sync-check` and `sync-resolve` for explicit, read-only sync inspection and durable conflict recovery.
 
 ## Desktop Settings (D124)

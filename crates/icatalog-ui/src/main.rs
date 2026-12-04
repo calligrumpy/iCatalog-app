@@ -78,7 +78,7 @@ fn send_scan_notification(title: &str) {
     #[cfg(target_os = "windows")]
     let _ = winrt_notification::Toast::new(APP_NAME)
         .title(title)
-        .text(body)
+        .text1(body)
         .show();
 }
 

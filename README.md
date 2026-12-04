@@ -16,7 +16,7 @@
 
 ## Get started
 
-For the current code, [build from source](#build-from-source). The latest package matrix was validated as workflow artifacts, but no release was published from this repository. New catalogues normally use the `.icatalog` extension; existing `.sqlite` catalogues remain supported.
+Download packaged builds from [GitHub Releases](https://github.com/giant-jungle-squirrel/iCatalog-app/releases), or [build from source](#build-from-source). New catalogues normally use the `.icatalog` extension; existing `.sqlite` catalogues remain supported.
 
 **Desktop:** launch `icatalog-ui` to see New, Open and recently opened catalogues. Create a catalogue, then use **File → Import…** to select a media directory. Open an existing catalogue by passing its path to `icatalog-ui` or choosing **File → Open…**.
 

@@ -25,7 +25,7 @@ fi
 DRAFT=true bash packaging/upload-release.sh "v$version" false "$scratch/assets"
 test -f "$scratch/assets/SHA256SUMS"
 test -f "$scratch/call"
-if rg -q -- --clobber "$scratch/call"; then echo 'Normal upload used clobber.' >&2; exit 1; fi
+if grep -Fq -- --clobber "$scratch/call"; then echo 'Normal upload used clobber.' >&2; exit 1; fi
 rm "$scratch/assets/SHA256SUMS" "$scratch/call" "$scratch/assets/icatalog-$version-windows-arm64.msi"
 printf fixture > "$scratch/assets/unexpected.msi"
 if DRAFT=true bash packaging/upload-release.sh "v$version" false "$scratch/assets"; then
@@ -34,4 +34,4 @@ fi
 rm "$scratch/assets/unexpected.msi"
 printf fixture > "$scratch/assets/icatalog-$version-windows-arm64.msi"
 DRAFT=false bash packaging/upload-release.sh "v$version" true "$scratch/assets"
-rg -q -- --clobber "$scratch/call"
+grep -Fq -- --clobber "$scratch/call"

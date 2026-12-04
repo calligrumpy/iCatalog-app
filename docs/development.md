@@ -312,6 +312,8 @@ The build matrix uses native [GitHub-hosted runners](https://docs.github.com/en/
 
 Only after every desktop build, Linux install test and NAS musl job passes does the upload job get `contents: write`, generate `SHA256SUMS` and attach all ten packages plus checksums (eight desktop packages and two CLI-only NAS archives). Normal uploads do not overwrite assets; explicit recovery enables replacement. The upload rechecks draft status immediately before uploading, though GitHub does not make that check and the upload atomic. Builds retain workflow artifacts for 14 days. Build jobs have read-only repository permissions and require no signing secrets.
 
+The [v0.4.0-alpha.2 release run](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47435106322) passed every native build, both Windows MSI lifecycle checks, three Linux installation checks, both NAS jobs and final upload. The [published prerelease](https://github.com/giant-jungle-squirrel/iCatalog-app/releases/tag/v0.4.0-alpha.2) contains ten packages and `SHA256SUMS`; every downloaded package passed the manifest, and the manifest matched GitHub's recorded digest. The earlier run 47429177231 exposed an external WiX cabinet beside each MSI; embedding the cabinet and testing installation from an isolated MSI path fixed the release set without moving the tag.
+
 Local packaging uses the same tasks as the workflow:
 
 ```sh

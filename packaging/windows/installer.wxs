@@ -4,6 +4,7 @@
            UpgradeCode="F4F1AC42-8946-4B87-84CA-C1E74777DAD6"
            Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of iCatalog is already installed." />
+    <MediaTemplate EmbedCab="yes" />
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">

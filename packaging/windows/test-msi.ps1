@@ -3,7 +3,15 @@ Set-StrictMode -Version Latest
 
 $version = (Select-String -Path crates/icatalog-cli/Cargo.toml -Pattern '^version = "([^"]+)"$').Matches[0].Groups[1].Value
 $arch = if ($env:RUST_TARGET -eq 'aarch64-pc-windows-msvc') { 'arm64' } else { 'x64' }
-$msi = (Resolve-Path -LiteralPath "target/release-assets/icatalog-$version-windows-$arch.msi").ProviderPath
+$expectedAssets = @("icatalog-$version-windows-$arch.msi", "icatalog-$version-windows-$arch.zip")
+$actualAssets = @(Get-ChildItem -LiteralPath 'target/release-assets' -File | ForEach-Object Name)
+if (@($actualAssets | Where-Object { $_ -notin $expectedAssets }).Count -ne 0 -or
+    @($expectedAssets | Where-Object { $_ -notin $actualAssets }).Count -ne 0) {
+    throw "Windows release assets differ from the expected MSI and ZIP: $($actualAssets -join ', ')."
+}
+$sourceMsi = (Resolve-Path -LiteralPath "target/release-assets/icatalog-$version-windows-$arch.msi").ProviderPath
+$msi = Join-Path $env:RUNNER_TEMP "icatalog-$version-windows-$arch-isolated.msi"
+Copy-Item -LiteralPath $sourceMsi -Destination $msi
 $installer = New-Object -ComObject WindowsInstaller.Installer
 $template = [string]$installer.SummaryInformation($msi, 0).Property(7)
 $expectedPlatform = if ($arch -eq 'arm64') { 'Arm64' } else { 'x64' }

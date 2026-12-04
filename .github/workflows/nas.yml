@@ -43,13 +43,6 @@ jobs:
           else
             echo 'present=false' >> "$GITHUB_OUTPUT"
           fi
-      - name: Use corrected release tooling for recovery builds
-        if: inputs.tooling_ref != ''
-        env:
-          WORKFLOW_SHA: ${{ inputs.tooling_ref }}
-        run: |
-          git fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
-          git restore --source=FETCH_HEAD -- packaging Taskfile.yml
       - name: Install native musl compiler and ELF tools
         run: |
           sudo apt-get update
@@ -63,9 +56,23 @@ jobs:
         run: |
           go install github.com/go-task/task/v3/cmd/task@v3.53.1
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Run tests with the pinned application's packaging
+        run: |
+          if [[ -f packaging/build-nas.sh ]]; then
+            bash packaging/build-nas.sh test "$RUST_TARGET"
+          else
+            cargo test --locked -p icatalog-cli -p icatalog-catalog -p icatalog-engine -p icatalog-media -p icatalog-sync
+          fi
+      - name: Use corrected release tooling for recovery builds
+        if: inputs.tooling_ref != ''
+        env:
+          WORKFLOW_SHA: ${{ inputs.tooling_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
+          git restore --source=FETCH_HEAD -- packaging Taskfile.yml
       - run: task nas:build -- "$RUST_TARGET"
       - run: task release:package -- "$RUST_TARGET"
-      - run: task nas:test -- "$RUST_TARGET"
+      - run: bash packaging/test-nas.sh "$RUST_TARGET"
       - name: Verify isolated systemd service lifecycle
         # Older recovery tags predate authentication/service support. Never skip
         # this check on normal builds, including if the source loses the unit.

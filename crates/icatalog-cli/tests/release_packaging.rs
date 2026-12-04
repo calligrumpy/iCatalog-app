@@ -149,8 +149,19 @@ fn release_upload_requires_draft_and_explicit_recovery_for_replacement() {
     let assets = scratch.path().join("assets");
     std::fs::create_dir(&bin).unwrap();
     std::fs::create_dir(&assets).unwrap();
-    for i in 0..8 {
-        std::fs::write(assets.join(format!("asset-{i}")), "fixture").unwrap();
+    for name in [
+        "icatalog-1.0.0-windows-x64.zip",
+        "icatalog-1.0.0-windows-x64.msi",
+        "icatalog-1.0.0-windows-arm64.zip",
+        "icatalog-1.0.0-windows-arm64.msi",
+        "icatalog-1.0.0-macos-arm64.tar.gz",
+        "icatalog-1.0.0-linux-amd64.deb",
+        "icatalog-1.0.0-linux-x86_64.rpm",
+        "icatalog-1.0.0-linux-x86_64.pkg.tar.zst",
+        "icatalog-1.0.0-x86_64-unknown-linux-musl.tar.gz",
+        "icatalog-1.0.0-aarch64-unknown-linux-musl.tar.gz",
+    ] {
+        std::fs::write(assets.join(name), "fixture").unwrap();
     }
     let gh = bin.join("gh");
     std::fs::write(&gh, "#!/bin/sh\nif [ \"$2\" = view ]; then printf '%s\\n' \"$DRAFT\"; else printf '%s\\n' \"$*\" > \"$CALL_LOG\"; fi\n").unwrap();

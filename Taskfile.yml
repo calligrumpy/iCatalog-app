@@ -189,6 +189,8 @@ tasks:
         platforms: [darwin, linux]
       - cmd: pwsh -NoProfile -File packaging/package-windows.ps1 -Target {{.CLI_ARGS}}
         platforms: [windows]
+      - cmd: pwsh -NoProfile -File packaging/windows/build-msi.ps1 -Target {{.CLI_ARGS}}
+        platforms: [windows]
 
   release:test:
     desc: Test release versions, archives, package metadata and NAS service commands

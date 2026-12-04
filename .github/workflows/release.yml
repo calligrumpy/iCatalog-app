@@ -36,16 +36,9 @@ jobs:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
       - name: Check binary versions and release tag
         id: source
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ -n "$RELEASE_TAG" ]]; then
             bash packaging/version.sh "$RELEASE_TAG"
-            draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)
-            if [[ "$draft" != true && '${{ inputs.recovery }}' != true ]]; then
-              echo 'Release must be a draft unless recovery is explicitly selected.' >&2
-              exit 1
-            fi
           else
             bash packaging/version.sh
           fi

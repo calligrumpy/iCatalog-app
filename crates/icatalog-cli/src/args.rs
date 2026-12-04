@@ -132,6 +132,28 @@ mod tests {
     }
 
     #[test]
+    fn batch_edit_option_reaches_command() {
+        let invocation = parse(
+            "edit",
+            &v(&[
+                "c",
+                "--assets",
+                "1,2",
+                "--rating",
+                "4",
+                "--keyword-exact",
+                "Paris, France",
+            ]),
+        )
+        .unwrap();
+        assert_eq!(invocation.params.get("assets"), Some("1,2"));
+        assert_eq!(
+            invocation.params.get("keyword-exact"),
+            Some("Paris, France")
+        );
+    }
+
+    #[test]
     fn extra_positional() {
         assert!(parse("list", &v(&["c", "extra"])).is_err());
         assert!(parse("find", &v(&["c", "a", "b"])).is_err());

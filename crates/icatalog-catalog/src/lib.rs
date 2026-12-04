@@ -16,6 +16,7 @@ use rusqlite::functions::FunctionFlags;
 use rusqlite::{params, Connection, OpenFlags};
 
 mod annotation;
+pub use annotation::AnnotationSelection;
 mod folder;
 mod metadata;
 mod model;

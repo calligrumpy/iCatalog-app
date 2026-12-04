@@ -261,3 +261,73 @@ fn invalid_rating_rolls_back_keywords_written_before_validation() {
     drop(ctx);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn batch_edit_changes_only_requested_fields_and_skips_duplicates() {
+    let (mut ctx, a, b, path) = seed("batch");
+    edit(
+        &mut ctx,
+        a,
+        &[("rating", "4"), ("keyword-exact", "Paris, France")],
+    );
+    edit(
+        &mut ctx,
+        b,
+        &[("label", "3"), ("keyword-exact", "existing")],
+    );
+    let mut params = Params::new();
+    params.set("assets", format!("{a},{b},{a}"));
+    params.set("rating", "4");
+    params.set("label", "2");
+    params.set("keyword-exact", "Paris, France");
+    let result = keep(dispatch(&mut ctx, "edit", &params).unwrap());
+    assert_eq!(result, "edited 2 of 2 assets");
+    for id in [a, b] {
+        let annotation = ctx.catalog().annotation(id).unwrap().unwrap();
+        assert_eq!((annotation.rating, annotation.label), (4, 2));
+    }
+    assert_eq!(names(&ctx, a), vec!["Paris, France"]);
+    assert_eq!(names(&ctx, b), vec!["Paris, France", "existing"]);
+    let generation = ctx.catalog().generation().unwrap();
+    assert_eq!(
+        keep(dispatch(&mut ctx, "edit", &params).unwrap()),
+        "edited 0 of 2 assets"
+    );
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+    drop(ctx);
+    let reopened = Context::open(&path).unwrap();
+    assert_eq!(reopened.catalog().annotation(b).unwrap().unwrap().label, 2);
+    drop(reopened);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn batch_edit_rejects_invalid_targets_and_rolls_back() {
+    let (mut ctx, a, b, path) = seed("batch-rollback");
+    let generation = ctx.catalog().generation().unwrap();
+    let mut params = Params::new();
+    params.set("assets", format!("{a},99999,{b}"));
+    params.set("keyword-exact", "must-not-survive");
+    assert!(matches!(
+        dispatch(&mut ctx, "edit", &params),
+        Err(EngineError::BadParam(_))
+    ));
+    assert!(names(&ctx, a).is_empty());
+    assert!(names(&ctx, b).is_empty());
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+    for invalid in ["", "1,", "0,1", "-1,2", "1,nope"] {
+        params.set("assets", invalid);
+        assert!(matches!(
+            dispatch(&mut ctx, "edit", &params),
+            Err(EngineError::BadParam(_))
+        ));
+    }
+    params.set("assets", a.to_string());
+    params.set("id", a.to_string());
+    assert!(matches!(
+        dispatch(&mut ctx, "edit", &params),
+        Err(EngineError::BadParam(_))
+    ));
+    drop(ctx);
+    let _ = std::fs::remove_file(path);
+}

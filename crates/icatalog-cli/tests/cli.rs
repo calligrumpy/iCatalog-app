@@ -317,6 +317,46 @@ fn unknown_long_option_rejects_edit_without_writing() {
 }
 
 #[test]
+fn edit_assets_option_updates_multiple_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("batch-edit.sqlite");
+    let p = path.to_str().unwrap();
+    assert!(icatalog(&["init", p]).status.success());
+    let catalogue = icatalog_engine::Context::open(&path).unwrap();
+    catalogue
+        .catalog()
+        .connection()
+        .execute_batch(
+            "INSERT INTO asset(id,uid,name,path) VALUES
+             (1,'a','a','/a'),(2,'b','b','/b')",
+        )
+        .unwrap();
+    drop(catalogue);
+
+    let output = icatalog(&[
+        "edit",
+        p,
+        "--assets",
+        "1,2",
+        "--rating",
+        "4",
+        "--keyword-exact",
+        "Paris, France",
+    ]);
+    assert!(output.status.success(), "{}", s(&output.stderr));
+    let catalogue = icatalog_engine::Context::open(&path).unwrap();
+    for id in [1, 2] {
+        assert_eq!(
+            catalogue.catalog().annotation(id).unwrap().unwrap().rating,
+            4
+        );
+        let keywords = catalogue.catalog().asset_keywords(id).unwrap();
+        assert_eq!(keywords.len(), 1);
+        assert_eq!(keywords[0].name, "Paris, France");
+    }
+}
+
+#[test]
 fn version_and_help() {
     let o = icatalog(&["--version"]);
     assert!(o.status.success());

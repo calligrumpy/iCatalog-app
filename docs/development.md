@@ -165,7 +165,7 @@ The table below mirrors `AGENTS.md` section 4; rows marked EXISTS are built. The
 | `import` | `icatalog import photos.sqlite --path ~/Pictures --kind removable` | Import a directory (EXISTS, raster only; builds a source + folder tree, D21) or a `.ivc`/`.mpcatalog` (not built). `--recursive` accepts `true`/`1`/`yes` or `false`/`0`/`no` (default true); other values fail before import (D79). |
 | `list` / `find` | `icatalog find photos.sqlite beach` | Browse and search; name/path substring matching handles Unicode case variants such as `CAFÉ`/`café` (D83) |
 | `update` | `icatalog update photos.sqlite` | Rescan folders for added/changed/missing files (EXISTS, D14); an absent source root is reported `offline` and never marked missing (D21). A path is marked missing only after a `NotFound` probe; access errors are counted and preserve its prior state (D77). Unreadable files are counted/skipped; a catalogue write failure aborts and rolls back the rescan. A decodable replacement is required before its asset and thumbnail advance. Changed media refreshes or removes stored raw XMP without changing user edits (D80). |
-| `edit` | `icatalog edit photos.sqlite --id 3 --rating 5 --keyword sunset` | Set one asset's keywords, rating and label (EXISTS, D16). Repeating an unchanged rating/label does not write or advance generation (D82). Use `--keyword-exact` or `--remove-keyword-exact` for one name containing commas. |
+| `edit` | `icatalog edit photos.sqlite --id 3 --rating 5 --keyword sunset` | Set keywords, rating and label (D16/D139). Use `--assets 3,4,5` instead of `--id 3` to apply one atomic edit to several assets. Repeating an unchanged rating/label does not write or advance generation (D82). Use `--keyword-exact` or `--remove-keyword-exact` for one name containing commas. |
 | `collection` | `icatalog collection photos.sqlite create --name "Favourites"` | Manual and Smart Collections: create, browse, rename, delete, edit rules and manual membership (D25/D35/D125) |
 | `previews` | `icatalog previews photos.sqlite generate` | Generate or convert embedded/external previews (EXISTS, D20/D44) |
 | `clone` | `icatalog clone photos.sqlite --url http://nas:8080` | Create a new verified local replica; no prior init/copy needed (EXISTS, D45) |
@@ -539,3 +539,9 @@ creation remains on the UI thread. Import/Update report live file counts in the
 status bar and completion metrics in a dismissible card (D134). Cancel scan requests cooperative cancellation; when the worker
 finishes, its transaction rolls back and the catalogue refreshes. CLI behavior
 and schema/sync protocol are unchanged.
+
+With multiple assets selected in Grid or List, Details shows a shared rating
+and Label value or Mixed when they differ (D139). Clicking a star or Label
+value applies it to every selected asset; Clear rating sets all to zero. Add
+keyword applies one exact name to every selected asset while retaining their
+other keywords.

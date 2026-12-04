@@ -1910,3 +1910,7 @@ Build per-user x64 and ARM64 MSIs with WiX 5.0.2 on the native Windows release r
 ## D138 — Preserve release ordering and independent Windows registrations (2026-12-04)
 
 Run tagged application tests before overlaying current packaging on recovery builds, including NAS tests. Check the current upload script separately against the exact ten expected asset names. Map alpha, beta, RC and stable releases to increasing MSI numeric versions and reject unsupported version ranges, so stable upgrades RC while an older RC cannot replace stable. Give the MSI its own ProgID and Default Apps registration, leaving the portable ZIP helper's existing identity intact. The Windows lifecycle check covers removal in both orders. Hosted MSI validation remains pending.
+
+## D139 — Edit annotations across selected assets (2026-12-04)
+
+The desktop Details panel offers Rating, Label and Add keyword for a multiple-asset selection. Label is the existing 0–7 annotation field. Uniform rating and label values are displayed; differing values show Mixed. Each action captures the selected asset ids and dispatches one `edit` command. `edit --assets` accepts bounded, deduplicated ids as an alternative to `--id` and applies the change in one transaction. Existing keywords on each asset are preserved when adding a keyword, including names containing commas. An aggregate catalogue query supplies the common or mixed rating and label state. No schema or sync protocol change is needed.

@@ -2,7 +2,76 @@ use rusqlite::{params, OptionalExtension};
 
 use crate::{Annotation, Catalog, CatalogError, Collection, Keyword, Result};
 
+/// Values shared by every asset in a selection. `None` means mixed values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnnotationSelection {
+    pub rating: Option<i64>,
+    pub label: Option<i64>,
+}
+
 impl Catalog {
+    /// Read rating and label across a bounded selection in one query.
+    /// Assets without an annotation have rating and label zero.
+    pub fn annotation_selection(&self, asset_ids: &[i64]) -> Result<AnnotationSelection> {
+        if asset_ids.is_empty() || asset_ids.len() > 512 {
+            return Err(CatalogError::InvalidQuery(
+                "select between 1 and 512 valid assets",
+            ));
+        }
+        let ids: Vec<_> = asset_ids
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if ids.iter().any(|id| *id <= 0) {
+            return Err(CatalogError::InvalidQuery(
+                "select between 1 and 512 valid assets",
+            ));
+        }
+        let marks = vec!["?"; ids.len()].join(",");
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT COUNT(*), MIN(COALESCE(annotation.rating, 0)),
+                    MAX(COALESCE(annotation.rating, 0)),
+                    MIN(COALESCE(annotation.label, 0)),
+                    MAX(COALESCE(annotation.label, 0))
+             FROM asset LEFT JOIN annotation ON annotation.asset_id = asset.id
+             WHERE asset.id IN ({marks})"
+        ))?;
+        let (count, min_rating, max_rating, min_label, max_label): (
+            i64,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+        ) = statement.query_row(rusqlite::params_from_iter(&ids), |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?;
+        if count != ids.len() as i64 {
+            return Err(CatalogError::InvalidQuery(
+                "selection includes a missing asset",
+            ));
+        }
+        Ok(AnnotationSelection {
+            rating: if min_rating == max_rating {
+                min_rating
+            } else {
+                None
+            },
+            label: if min_label == max_label {
+                min_label
+            } else {
+                None
+            },
+        })
+    }
+
     /// Manual and Smart Collections, ordered by name and then id.
     pub fn all_collections(&self) -> Result<Vec<Collection>> {
         let mut stmt = self

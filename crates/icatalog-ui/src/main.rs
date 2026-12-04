@@ -394,6 +394,8 @@ struct App {
     keyword_input: String,
     meta: Option<AssetMeta>,
     detail_for: Option<i64>,
+    multi_detail_for: Option<HashSet<i64>>,
+    multi_annotation: Option<icatalog_catalog::AnnotationSelection>,
     status: String,
     close_catalogue_requested: bool,
     last_scan_result: Option<ScanResult>,
@@ -805,6 +807,8 @@ impl App {
             keyword_input: String::new(),
             meta: None,
             detail_for: None,
+            multi_detail_for: None,
+            multi_annotation: None,
             status: String::new(),
             close_catalogue_requested: false,
             last_scan_result: None,
@@ -988,6 +992,8 @@ impl App {
                 && self.sync_dialog.is_none(),
         );
         self.list_metadata.clear();
+        self.multi_detail_for = None;
+        self.multi_annotation = None;
         if let Some(selected) = self.pending_asset_selection.take() {
             self.selection.restore_uids(selected, &self.assets);
         } else {
@@ -1702,6 +1708,8 @@ impl App {
         self.attempted_thumbnails.clear();
         self.thumbnail_loader.invalidate();
         self.detail_for = None;
+        self.multi_detail_for = None;
+        self.multi_annotation = None;
     }
 
     fn finish_local_recovery(
@@ -1860,6 +1868,22 @@ impl App {
     fn ensure_detail(&mut self) {
         if self.selection.ids.len() > 1 {
             self.detail_for = None;
+            if self.multi_detail_for.as_ref() != Some(&self.selection.ids) && self.worker.is_none()
+            {
+                let ids = self.selection.ordered(&self.assets);
+                match self.ctx.catalog().annotation_selection(&ids) {
+                    Ok(summary) => {
+                        self.multi_annotation = Some(summary);
+                        self.multi_detail_for = Some(self.selection.ids.clone());
+                        self.keyword_input.clear();
+                    }
+                    Err(error) => {
+                        self.multi_annotation = None;
+                        self.multi_detail_for = None;
+                        self.status = format!("Cannot load selected annotations: {error}");
+                    }
+                }
+            }
             return;
         }
         let Some(id) = self.selection.primary else {
@@ -2836,10 +2860,85 @@ impl App {
     fn details_panel(&mut self, ui: &mut egui::Ui) -> Option<Params> {
         if self.selection.ids.len() > 1 {
             ui.heading(format!("{} assets selected", self.selection.ids.len()));
+            let Some(summary) = self.multi_annotation else {
+                ui.label("Loading annotations…");
+                return None;
+            };
+            spacing::section(ui);
+            ui.heading("Annotations");
+            let mut edit = None;
+            ui.horizontal_wrapped(|ui| {
+                let caption = ui.label("Rating");
+                let mut value = summary.rating;
+                let response = rating::editor(ui, &mut value, "Rating").labelled_by(caption.id);
+                if summary.rating.is_none() {
+                    ui.label("Mixed");
+                }
+                if response.changed() {
+                    let rating = value.unwrap_or(0);
+                    edit = Some(selection_edit_params(
+                        &self.selection.ordered(&self.assets),
+                        "rating",
+                        &rating.to_string(),
+                    ));
+                }
+                if summary.rating.is_none() && ui.button("Clear rating").clicked() {
+                    edit = Some(selection_edit_params(
+                        &self.selection.ordered(&self.assets),
+                        "rating",
+                        "0",
+                    ));
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Label");
+                for label in 0..=7 {
+                    let selected = summary.label == Some(label);
+                    let response = ui.selectable_label(selected, label.to_string());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::Role::Button,
+                            ui.is_enabled(),
+                            selected,
+                            format!("Label {label}"),
+                        )
+                    });
+                    if response.clicked() && !selected {
+                        edit = Some(selection_edit_params(
+                            &self.selection.ordered(&self.assets),
+                            "label",
+                            &label.to_string(),
+                        ));
+                    }
+                }
+                if summary.label.is_none() {
+                    ui.label("Mixed");
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                let keyword_label = ui.label("Keyword");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.keyword_input)
+                        .hint_text("add to selection")
+                        .desired_width(150.0),
+                )
+                .labelled_by(keyword_label.id);
+                if ui.button("Add").clicked() {
+                    let name = self.keyword_input.trim().to_owned();
+                    if !name.is_empty() {
+                        edit = Some(selection_edit_params(
+                            &self.selection.ordered(&self.assets),
+                            "keyword-exact",
+                            &name,
+                        ));
+                        self.keyword_input.clear();
+                    }
+                }
+            });
             ui.label(
                 "Drag the selection onto a collection, or right-click for collection actions.",
             );
-            return None;
+            return edit;
         }
         let Some(id) = self.selection.primary else {
             ui.centered_and_justified(|ui| ui.label("Select an asset"));
@@ -3159,6 +3258,14 @@ fn edit_params(id: i64, key: &str, value: &str) -> Params {
     p.set("id", id.to_string());
     p.set(key, value.to_owned());
     p
+}
+
+fn selection_edit_params(ids: &[i64], key: &str, value: &str) -> Params {
+    let mut params = Params::new();
+    let assets = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    params.set("assets", assets);
+    params.set(key, value.to_owned());
+    params
 }
 
 fn import_params(dir: &Path) -> std::result::Result<Params, &'static str> {

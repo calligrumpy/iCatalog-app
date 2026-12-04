@@ -617,6 +617,39 @@ fn keyword_and_annotation_round_trip() {
 }
 
 #[test]
+fn annotation_selection_distinguishes_common_zero_from_mixed_values() {
+    let c = Catalog::open_in_memory().unwrap();
+    let a = c.insert_asset(&asset("selection-a", "a")).unwrap();
+    let b = c.insert_asset(&asset("selection-b", "b")).unwrap();
+    let ids = [b, a, a];
+    assert_eq!(
+        c.annotation_selection(&ids).unwrap(),
+        AnnotationSelection {
+            rating: Some(0),
+            label: Some(0)
+        }
+    );
+    c.set_annotation(&annotation(a, 3, 0)).unwrap();
+    assert_eq!(
+        c.annotation_selection(&ids).unwrap(),
+        AnnotationSelection {
+            rating: None,
+            label: Some(0)
+        }
+    );
+    c.set_annotation(&annotation(b, 3, 2)).unwrap();
+    assert_eq!(
+        c.annotation_selection(&ids).unwrap(),
+        AnnotationSelection {
+            rating: Some(3),
+            label: None
+        }
+    );
+    assert!(c.annotation_selection(&[a, 999]).is_err());
+    assert!(c.annotation_selection(&[]).is_err());
+}
+
+#[test]
 fn annotation_check_constraints() {
     let c = Catalog::open_in_memory().unwrap();
     let a = c.insert_asset(&asset("u", "p")).unwrap();

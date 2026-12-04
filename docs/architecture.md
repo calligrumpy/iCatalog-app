@@ -393,3 +393,8 @@ Import/Update commands report scan progress through a task-local Context sink;
 the shell worker requests cancellation through an atomic flag. Command dispatch
 rolls back the entire scan transaction if cancellation is observed. No schema,
 sync transport or new command id is involved.
+
+D139 extends `edit` with bounded multi-asset ids. One dispatch transaction applies
+each edit to every selected asset, retaining independent annotation revisions for
+sync. A catalogue aggregate query supplies common or mixed rating and label
+values to the Details panel, which caches them for the exact selection.

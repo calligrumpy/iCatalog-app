@@ -1415,7 +1415,7 @@ fn interaction_asset_modifier_selection_and_filter_pruning() {
         .click_modifiers(ctrl);
         settle(&mut h);
         assert_eq!(h.state().selection.ordered(&h.state().assets), vec![1, 3]);
-        assert!(h.query_by_label("Rating 5").is_none());
+        assert!(h.query_by_label("Rating 5").is_some());
         h.get(
             By::new()
                 .label("Red.bmp")

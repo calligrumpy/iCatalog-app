@@ -100,6 +100,49 @@ fn newly_selected_asset_and_inspector_annotations_match_on_the_release_frame() {
 }
 
 #[test]
+fn selected_assets_can_share_rating_label_and_keyword_edits() {
+    for mode in ["Grid", "List"] {
+        let fixture = Fixture::new();
+        let mut ctx = open_catalogue(&fixture.path()).unwrap();
+        let mut initial = Params::new();
+        initial.set("id", "1").set("rating", "2").set("label", "3");
+        dispatch_guarded(&mut ctx, "edit", &initial).unwrap();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.get_by_label(mode).click();
+        settle(&mut h);
+        h.state_mut().selection.ids.extend([1, 2]);
+        h.state_mut().selection.primary = Some(1);
+        settle(&mut h);
+        assert!(h.query_by_label("2 assets selected").is_some());
+        assert_eq!(h.query_all(By::new().label("Mixed")).count(), 2);
+
+        h.get_by_label("Rating 4").click();
+        settle(&mut h);
+        h.get_by_label("Label 6").click();
+        settle(&mut h);
+        h.state_mut().keyword_input = "one, two".into();
+        h.run();
+        assert_eq!(h.state().keyword_input, "one, two");
+        h.get_by_label("Add").click();
+        settle(&mut h);
+
+        for id in [1, 2] {
+            let annotation = ctx.catalog().annotation(id).unwrap().unwrap();
+            assert_eq!((annotation.rating, annotation.label), (4, 6));
+            assert!(
+                ctx.catalog()
+                    .asset_keywords(id)
+                    .unwrap()
+                    .iter()
+                    .any(|keyword| keyword.name == "one, two"),
+                "id {id}, status {}",
+                h.state().status
+            );
+        }
+    }
+}
+
+#[test]
 fn default_panels_and_details_visibility_survive_grid_list_switches() {
     let fixture = Fixture::new();
     for theme in [egui::Theme::Dark, egui::Theme::Light] {

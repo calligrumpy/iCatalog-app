@@ -11,15 +11,21 @@ impl Command for Edit {
         "edit"
     }
     fn label(&self) -> &'static str {
-        "Edit an asset's keywords, rating and label"
+        "Edit assets' keywords, rating and label"
     }
     fn params(&self) -> &'static [ParamSpec] {
         &[
             ParamSpec {
                 name: "id",
-                required: true,
+                required: false,
                 positional: false,
                 doc: "asset row id to edit (see `list`)",
+            },
+            ParamSpec {
+                name: "assets",
+                required: false,
+                positional: false,
+                doc: "comma-separated asset row ids to edit together (maximum 32000)",
             },
             ParamSpec {
                 name: "rating",
@@ -70,16 +76,16 @@ impl Command for Edit {
     }
     fn run(&self, ctx: &mut Context, params: &Params) -> Result<Outcome> {
         require_catalogue(ctx)?;
-        let id = params
-            .get_i64("id")?
-            .ok_or_else(|| EngineError::BadParam("missing required parameter 'id'".into()))?;
-        let asset = ctx
-            .catalog()
-            .asset(id)?
-            .ok_or_else(|| EngineError::BadParam(format!("no such asset: {id}")))?;
+        let ids = asset_ids(params)?;
 
-        let rating = params.get("rating").map(str::to_owned);
-        let label = params.get("label").map(str::to_owned);
+        let rating = params
+            .get("rating")
+            .map(|v| bounded(v, "rating", 5))
+            .transpose()?;
+        let label = params
+            .get("label")
+            .map(|v| bounded(v, "label", 7))
+            .transpose()?;
         let mut add_names = names(params.get("keyword"), "--keyword")?;
         let mut remove_names = names(params.get("remove-keyword"), "--remove-keyword")?;
         if let Some(name) = params.get("keyword-exact") {
@@ -110,78 +116,146 @@ impl Command for Edit {
             ));
         }
 
-        let mut changes: Vec<String> = Vec::new();
-        let existing = ctx.catalog().asset_keywords(id)?;
-        let mut present: HashSet<String> = existing.iter().map(|k| k.name.clone()).collect();
-
-        for name in add_names {
-            if present.contains(&name) {
-                continue;
+        let mut changed = 0;
+        let mut single_result = None;
+        for id in &ids {
+            let asset = ctx
+                .catalog()
+                .asset(*id)?
+                .ok_or_else(|| EngineError::BadParam(format!("no such asset: {id}")))?;
+            let changes = apply_edit(ctx, *id, rating, label, &add_names, &remove_names, clear)?;
+            if !changes.is_empty() {
+                changed += 1;
             }
-            let kid = ctx.catalog().ensure_keyword(&name, None)?;
-            ctx.catalog().add_asset_keyword(id, kid)?;
-            present.insert(name.clone());
-            changes.push(format!("+{name}"));
-        }
-        for name in remove_names {
-            let Some(k) = existing.iter().find(|k| k.name == name) else {
-                continue;
-            };
-            ctx.catalog().remove_asset_keyword(id, k.id)?;
-            changes.push(format!("-{name}"));
-        }
-        if clear && !existing.is_empty() {
-            for k in &existing {
-                ctx.catalog().remove_asset_keyword(id, k.id)?;
-            }
-            changes.push("keywords cleared".to_string());
-        }
-
-        if rating.is_some() || label.is_some() {
-            let mut ann = ctx.catalog().annotation(id)?.unwrap_or(Annotation {
-                asset_id: id,
-                rating: 0,
-                label: 0,
-                caption: None,
-                headline: None,
-                creator: None,
-                copyright: None,
-                updated_utc: None,
-            });
-            let mut annotation_changed = false;
-            if let Some(v) = &rating {
-                let r = bounded(v, "rating", 5)?;
-                if r != ann.rating {
-                    ann.rating = r;
-                    annotation_changed = true;
-                    changes.push(format!("rating {r}"));
-                }
-            }
-            if let Some(v) = &label {
-                let l = bounded(v, "label", 7)?;
-                if l != ann.label {
-                    ann.label = l;
-                    annotation_changed = true;
-                    changes.push(format!("label {l}"));
-                }
-            }
-            if annotation_changed {
-                ann.updated_utc = Some(utc_iso_now());
-                ctx.catalog().set_annotation(&ann)?;
+            if ids.len() == 1 {
+                single_result = Some(if changes.is_empty() {
+                    format!(
+                        "asset {id} ({}) already has these values; nothing changed",
+                        asset.name
+                    )
+                } else {
+                    format!("edited asset {id} ({}): {}", asset.name, changes.join(", "))
+                });
             }
         }
-
-        if changes.is_empty() {
-            return Ok(Outcome::text(format!(
-                "asset {id} ({}) already has these values; nothing changed",
-                asset.name
-            )));
+        if let Some(result) = single_result {
+            return Ok(Outcome::text(result));
         }
         Ok(Outcome::text(format!(
-            "edited asset {id} ({}): {}",
-            asset.name,
-            changes.join(", ")
+            "edited {changed} of {} assets",
+            ids.len()
         )))
+    }
+}
+
+fn apply_edit(
+    ctx: &mut Context,
+    id: i64,
+    rating: Option<i64>,
+    label: Option<i64>,
+    add_names: &[String],
+    remove_names: &[String],
+    clear: bool,
+) -> Result<Vec<String>> {
+    let mut changes: Vec<String> = Vec::new();
+    let existing = ctx.catalog().asset_keywords(id)?;
+    let mut present: HashSet<String> = existing.iter().map(|k| k.name.clone()).collect();
+
+    for name in add_names {
+        if present.contains(name.as_str()) {
+            continue;
+        }
+        let kid = ctx.catalog().ensure_keyword(name, None)?;
+        ctx.catalog().add_asset_keyword(id, kid)?;
+        present.insert(name.clone());
+        changes.push(format!("+{name}"));
+    }
+    for name in remove_names {
+        let Some(k) = existing.iter().find(|k| k.name == *name) else {
+            continue;
+        };
+        ctx.catalog().remove_asset_keyword(id, k.id)?;
+        changes.push(format!("-{name}"));
+    }
+    if clear && !existing.is_empty() {
+        for k in &existing {
+            ctx.catalog().remove_asset_keyword(id, k.id)?;
+        }
+        changes.push("keywords cleared".to_string());
+    }
+
+    if rating.is_some() || label.is_some() {
+        let mut ann = ctx.catalog().annotation(id)?.unwrap_or(Annotation {
+            asset_id: id,
+            rating: 0,
+            label: 0,
+            caption: None,
+            headline: None,
+            creator: None,
+            copyright: None,
+            updated_utc: None,
+        });
+        let mut annotation_changed = false;
+        if let Some(r) = rating {
+            if r != ann.rating {
+                ann.rating = r;
+                annotation_changed = true;
+                changes.push(format!("rating {r}"));
+            }
+        }
+        if let Some(l) = label {
+            if l != ann.label {
+                ann.label = l;
+                annotation_changed = true;
+                changes.push(format!("label {l}"));
+            }
+        }
+        if annotation_changed {
+            ann.updated_utc = Some(utc_iso_now());
+            ctx.catalog().set_annotation(&ann)?;
+        }
+    }
+
+    Ok(changes)
+}
+
+fn asset_ids(params: &Params) -> Result<Vec<i64>> {
+    match (params.get_i64("id")?, params.get("assets")) {
+        (Some(id), None) if id > 0 => Ok(vec![id]),
+        (None, Some(raw)) => {
+            if raw.len() > 704_000 {
+                return Err(EngineError::BadParam(
+                    "assets is too long (maximum 32000 ids)".into(),
+                ));
+            }
+            let mut ids = Vec::new();
+            let mut seen = HashSet::new();
+            for (index, value) in raw.split(',').enumerate() {
+                if index >= 32_000 {
+                    return Err(EngineError::BadParam(
+                        "select at most 32000 assets at once".into(),
+                    ));
+                }
+                let id = value
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|id| *id > 0)
+                    .ok_or_else(|| {
+                        EngineError::BadParam(
+                            "assets must be comma-separated positive integer ids".into(),
+                        )
+                    })?;
+                if seen.insert(id) {
+                    ids.push(id);
+                }
+            }
+            Ok(ids)
+        }
+        (Some(_), Some(_)) => Err(EngineError::BadParam(
+            "use either id or assets, not both".into(),
+        )),
+        _ => Err(EngineError::BadParam("provide id or assets".into())),
     }
 }
 

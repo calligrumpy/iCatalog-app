@@ -92,7 +92,7 @@ Requirements: start and update a catalogue from a CLI, and install that CLI on a
 | `import <catalogue> <path>` | EXISTS for raster directories (D13); legacy `.ivc` not built. Import a photo/media directory (creating a source and mirroring its directory tree into folders, grouped under a device in the UI; `--kind local\|optical\|removable\|network`), or a legacy `.ivc`/`.mpcatalog` (via crate `ivc`) |
 | `list` / `find <query>` | Browse and search items (name, path, keyword, rating, label, date); name/path substring searches handle Unicode case variants (D83); `find --rating 0` includes all assets and `--label 0` includes assets without annotations |
 | `update <catalogue> [--path <dir>]` | EXISTS (D14): rescan folders for added/changed/missing files |
-| `edit <catalogue> --id <id> [--rating 0-5] [--label 0-7] [--keyword <names>] [--keyword-exact <name>] [--remove-keyword <names>] [--remove-keyword-exact <name>] [--clear-keywords true]` | EXISTS (D16): set one asset's user annotations (keywords, rating, label); exact options preserve commas in one keyword; unchanged rating/label values do not write (D82) |
+| `edit <catalogue> --id <id> \| --assets <ids> [--rating 0-5] [--label 0-7] [--keyword <names>] [--keyword-exact <name>] [--remove-keyword <names>] [--remove-keyword-exact <name>] [--clear-keywords true]` | EXISTS (D16/D139): set one or several assets' user annotations atomically; exact options preserve commas in one keyword; unchanged rating/label values do not write (D82) |
 | `collection <catalogue> <action>` | EXISTS (D25/D35/D36/D37/D38/D125): manual and Smart Collections; `list`, `create --name <name>`, `create-smart --name <name> <rules>`, `preview-smart <rules>` (read-only count/summary, D37), `rename --id <collection> --name <name>`, `delete --id <collection>`, `rules --id <collection>`, `set-rules --id <collection> [--name <name>] <rules>`, `show --id <collection>`, `add/remove --id <collection> --asset <asset>` (manual only); `list`/`find --collection <id>` browse members |
 | `previews <catalogue> status\|generate\|external\|embed` | EXISTS (D20/D44): generate oriented 1920-pixel JPEG previews and convert embedded/external storage |
 | `preview <catalogue> --id <asset>` | EXISTS (D101): verify and decode a stored preview; CLI prints its details, desktop displays pixels |
@@ -285,6 +285,10 @@ D134 displays completed Import/Update metrics in a dismissible egui card and
 offers View → Last scan result for the current catalogue. Successful cards time
 out after ten seconds of focused use; errors remain until dismissed. A native
 system alert announces completion when the window is in the background.
+
+D139 enables multi-asset Rating, Label and Add keyword in Details. Mixed rating
+and label values are indicated; one `edit --assets` command applies each action
+atomically. Label remains the existing 0–7 annotation field.
 
 
 D124 adds Settings… (native macOS app menu/Command-comma; fallback File menu).

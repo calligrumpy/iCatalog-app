@@ -70,7 +70,7 @@ else
   install -m 644 packaging/icatalog-mime.xml "$stage/usr/share/mime/packages/"
   bash packaging/copy-notices.sh "$stage/usr/share/licenses/icatalog"
   # Debian/RPM use ~ for prereleases; Arch forbids '-' in pkgver.
-  package_version=${version/-/~}
+  package_version=$(printf '%s' "$version" | sed 's/-/~/')
   common=(-s dir -n icatalog --iteration 1
     --license MIT --description 'iCatalog media catalogue and command-line interface'
     --maintainer 'iCatalog contributors' -C "$stage")

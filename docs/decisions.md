@@ -1914,3 +1914,7 @@ Run tagged application tests before overlaying current packaging on recovery bui
 ## D139 — Edit annotations across selected assets (2026-12-04)
 
 The desktop Details panel offers Rating, Label and Add keyword for a multiple-asset selection. Label is the existing 0–7 annotation field. Uniform rating and label values are displayed; differing values show Mixed. Each action captures the selected asset ids and dispatches one `edit` command. `edit --assets` accepts bounded, deduplicated ids as an alternative to `--id` and applies the change in one transaction. Existing keywords on each asset are preserved when adding a keyword, including names containing commas. An aggregate catalogue query supplies the common or mixed rating and label state. No schema or sync protocol change is needed.
+
+## D140 — Keep Windows ARM64 builds independent of the x64 toast library (2026-12-04)
+
+The pinned `winrt-notification` crate links a Windows import library that it does not supply for ARM64. Use it for Windows x64 background scan alerts only. Windows ARM64 keeps the same in-app scan result card and View menu action without a system toast. This allows the native ARM64 desktop package to link while preserving scan results. Revisit the alert when a suitable native ARM64 notification library is qualified.

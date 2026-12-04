@@ -285,6 +285,8 @@ D134 displays completed Import/Update metrics in a dismissible egui card and
 offers View → Last scan result for the current catalogue. Successful cards time
 out after ten seconds of focused use; errors remain until dismissed. A native
 system alert announces completion when the window is in the background.
+On Windows ARM64 the result card remains available without a system toast because
+the pinned toast crate has no ARM64 import library (D140).
 
 D139 enables multi-asset Rating, Label and Add keyword in Details. Mixed rating
 and label values are indicated; one `edit --assets` command applies each action

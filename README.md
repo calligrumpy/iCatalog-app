@@ -2,6 +2,8 @@
 
 **A native, open-source media catalogue built in Rust.** iCatalog is a clean-room rebuild of the discontinued iView Media Pro organiser and its Expression Media / Phase One Media Pro lineage. It keeps your catalogue in SQLite, with a command-line interface, a desktop app and optional sync between local copies.
 
+![iCatalog desktop showing a photo grid, Smart Collection, and media details](docs/images/icatalog-desktop.png)
+
 [Get started](#get-started) · [Features](#features) · [Sync](#sync-between-computers) · [Build from source](#build-from-source) · [Project status](#project-status)
 
 ## Features

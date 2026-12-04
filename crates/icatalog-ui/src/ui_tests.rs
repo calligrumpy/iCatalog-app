@@ -2691,6 +2691,56 @@ fn interaction_create_collection_modal_failure_retry_and_busy_controls() {
 #[test]
 #[ignore = "GPU image comparisons: task ui:visual"]
 fn visual_snapshots() {
+    let mut home_recent = recent::Controller::default();
+    for path in [
+        "/Pictures/Studio.icatalog",
+        "/Volumes/Archive/Family.icatalog",
+        "/Pictures/Library.icatalog",
+    ] {
+        home_recent.record(Path::new(path)).unwrap();
+    }
+    let mut home = Harness::builder()
+        .allow_missing_glyphs()
+        .with_size([1100.0, 720.0])
+        .with_theme(egui::Theme::Dark)
+        .with_options(
+            SnapshotOptions::default()
+                .output_path(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots")),
+        )
+        .build_eframe(move |cc| {
+            typography::configure(&cc.egui_ctx);
+            Desktop::Home(Box::new(home::Home::for_test(home_recent)))
+        });
+    home.run();
+    home.snapshot("catalogue-home");
+    let recent_row = home.get_by_label("Library.icatalog /Pictures").rect();
+    home.hover_at(recent_row.center());
+    home.run_steps(2);
+    home.snapshot("catalogue-home-recent-hover");
+    let home_results = home.take_snapshot_results();
+    let mut light_recent = recent::Controller::default();
+    light_recent
+        .record(Path::new("/Pictures/Library.icatalog"))
+        .unwrap();
+    let mut light_home = Harness::builder()
+        .allow_missing_glyphs()
+        .with_size([1100.0, 720.0])
+        .with_theme(egui::Theme::Light)
+        .with_options(
+            SnapshotOptions::default()
+                .output_path(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots")),
+        )
+        .build_eframe(move |cc| {
+            typography::configure(&cc.egui_ctx);
+            Desktop::Home(Box::new(home::Home::for_test(light_recent)))
+        });
+    light_home.run();
+    let light_row = light_home.get_by_label("Library.icatalog /Pictures").rect();
+    light_home.hover_at(light_row.center());
+    light_home.run_steps(2);
+    light_home.snapshot("catalogue-home-recent-hover-light");
+    let light_home_results = light_home.take_snapshot_results();
+
     let fixture = Fixture::new();
     let mut h = fixture.harness([1100.0, 720.0]);
     // Hosted Mesa and local Metal differ by at most two channel levels at
@@ -2725,6 +2775,8 @@ fn visual_snapshots() {
     narrow.run();
     narrow.snapshot_options("catalogue-narrow", &linux_pixel_rounding_options);
     let mut results = h.take_snapshot_results();
+    results.extend(home_results);
+    results.extend(light_home_results);
     for (name, theme, size) in [
         ("catalogue-search", egui::Theme::Dark, [800.0, 600.0]),
         (

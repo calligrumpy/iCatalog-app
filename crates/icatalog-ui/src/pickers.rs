@@ -73,7 +73,7 @@ impl Pickers {
         }
     }
 
-    fn answers(&mut self) -> Vec<(Intent, Answer)> {
+    pub(super) fn answers(&mut self) -> Vec<(Intent, Answer)> {
         let answers = self
             .dialogs
             .as_mut()

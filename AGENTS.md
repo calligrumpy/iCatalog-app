@@ -46,6 +46,9 @@ packaging/          EXISTS: desktop release scripts/launcher (D34), static x86-6
 
 `ivc` (L0, EXISTS) lives in `ivc-file-research/crates/ivc` by design: standalone with no workspace deps; the app consumes it via a path dependency.
 
+Desktop startup (D135): without a catalogue argument, the native app shows a home screen with New, Open and recently opened catalogues. The recent list is local desktop state; explicit paths and Finder documents still open directly. No catalogue is created just by launching the app.
+File → Close (D136) returns from an open catalogue to Home in the same window, guarded during pending work and drafts; it does not quit the desktop app or write catalogue data.
+
 **Layering rule:** a crate may depend only on lower layers; `ivc` depends on nothing in the workspace. Nothing below `icatalog-ui` may use egui, eframe, winit or rfd. Until `cargo xtask layers` exists (PLANNED), the rule is enforced by a documented rule plus a layer test (EXISTS at `crates/icatalog-cli/tests/layers.rs`: parses each `Cargo.toml` and fails on an upward or forbidden dependency). New crates must be registered there. Only `icatalog-media` may hold media/metadata dependencies (image, EXIF, XMP, RAW, video); see D8 in `docs/decisions.md` and `ATTRIBUTION.md` for licences. The patched `tiny_http` source under `vendor/` is an excluded third-party dependency (D98); its licences and patch notes are retained.
 
 ## 3. Golden rules

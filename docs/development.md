@@ -272,11 +272,12 @@ Before finishing a task (**Decided**):
 
 The repo is under git with a root `.gitignore` covering `target/`, `log/`, `*.sqlite` and `*.icatalog` (in addition to `ivc-file-research/samples/.gitignore`). `log/devlog.md` (local, gitignored) records a terse entry per task.
 
-Use `.icatalog` for new catalogue filenames (D89). The desktop creates
-`catalogue.icatalog` when launched without a path, but reopens an existing
-`catalogue.sqlite` default when the new name is absent. An unbundled desktop
-uses the working directory; the macOS app bundle uses the user's home
-directory. Connect proposes
+Use `.icatalog` for new catalogue filenames (D89). The desktop shows a home
+screen when launched without a catalogue path (D135). New creates a selected
+catalogue, Open validates an existing one, and the recent list lives in local
+desktop settings. An explicit path or Finder document opens directly. File → Close
+returns to Home without quitting and blocks while work or drafts are pending (D136).
+Connect proposes
 `Library.icatalog`. The CLI accepts explicit filenames without changing their
 suffix; existing `.sqlite` catalogues remain valid. Every existing file is
 checked for the initialized iCatalog schema and identity before any migration

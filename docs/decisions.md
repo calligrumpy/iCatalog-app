@@ -890,9 +890,9 @@ catalogue row. Historical row values remain readable even when they fail
 today's new-ID policy. Existing `.sqlite` names and arbitrary user-chosen
 filenames remain supported because the file contents establish identity.
 
-Prefer `.icatalog` for new desktop files and documentation. A no-argument
-desktop launch reopens the old `catalogue.sqlite` default when no
-`catalogue.icatalog` is present. Rejected sync backups preserve the source
+Prefer `.icatalog` for new desktop files and documentation. At the time, a no-argument
+desktop launch reopened the old `catalogue.sqlite` default when no
+`catalogue.icatalog` was present (superseded by D135). Rejected sync backups preserve the source
 extension. Linux desktop packages register `.icatalog`. The current macOS
 window layer cannot receive Finder document-open events, so its bundle does
 not claim the extension yet. Windows ZIPs do not install a file association.
@@ -976,8 +976,8 @@ pending work or an unsaved draft. Check the first UI data load before switching,
 and reopen even the current path to pick up an externally replaced SQLite file.
 The release packager emits the document claim only when the packaged app source
 contains the Finder event adapter, so recovery builds from older tags do not
-advertise unsupported opening. A bundled app launched without a document
-places its default catalogue in the user's home directory; command-line paths
+advertise unsupported opening. At the time, a bundled app launched without a document
+placed its default catalogue in the user's home directory (superseded by D135); command-line paths
 remain byte-exact and the Finder process-serial argument is ignored only for
 bundled launches when it is not an existing path. Native smoke covers cold and
 running-app delivery.
@@ -1894,3 +1894,11 @@ Add a project-scoped publishing skill for alpha, beta and stable releases. Dispa
 ## D134 — Show scan results in a desktop notification (2026-12-03)
 
 Import and Update keep live progress and cancellation controls in the footer. On completion, the desktop shows a dismissible egui card with core metrics. The latest result for the current catalogue can be reopened from View → Last scan result. Successful results dismiss after ten seconds of focused time; failures and results with counted errors await dismissal. A native system alert fires when the desktop window is in the background. macOS uses its notification API, Windows uses WinRT, and Linux calls `notify-send` when available. System alerts are best effort and do not affect command results. The result is session-local UI state.
+
+## D135 — Show a catalogue home screen on desktop launch (2026-12-03)
+
+Show a Photoshop-style home screen for iCatalog when the desktop app opens without an explicit catalogue path. It lists recently opened catalogues and provides prominent New and Open buttons, so people can reach a catalogue without navigating the browser first. New creates a catalogue through the existing command; Open selects and validates an existing one. Selecting a recent entry opens that catalogue, with an actionable error if it has moved or is unavailable. A launch with an explicit catalogue path or Finder document opens that path directly. This replaces the no-argument default-catalogue startup behavior. Keep the bounded recent list in local desktop settings rather than in a catalogue or the sync protocol. The native egui home screen and headless interaction tests implement this decision. The home layout follows the PhotoCraft reference at a high level: a narrow left action rail and a wide right pane for recent catalogues, using iCatalog's own controls and assets. Recent rows gain a full-width contrasting background on hover while remaining unframed at rest.
+
+## D136 — Close the current desktop catalogue to Home (2026-12-04)
+
+Add File → Close to the native macOS and in-app File menus, with the platform's command-key shortcut. Closing releases the current catalogue and returns to the D135 home screen in the same window; it does not quit iCatalog. Keep the recent list, appearance and workspace state so the catalogue can be reopened. Disable or reject Close while a command, picker, modal, preview or unsaved keyword draft needs attention, using the existing catalogue-switch guard. Native menu events received during sync/recovery are discarded rather than applied after the busy state ends. A failed catalogue reopen after sync may also be closed from its recovery screen. Close is shell navigation, with no catalogue, schema or sync write.

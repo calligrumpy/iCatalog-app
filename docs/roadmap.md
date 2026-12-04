@@ -10,6 +10,9 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 ## 2. Done
 
+- **Desktop catalogue home (D135)** — no-argument launch shows New, Open and a local recent-catalogue list in a two-column layout; recent rows highlight on hover. Explicit paths and Finder documents open directly. Headless checks cover the home controls and recent selection, with reviewed visual snapshots.
+- **Close to Home (D136)** — File → Close in native and in-app menus releases the current catalogue and returns to Home; pending work and drafts block closing. Headless checks cover the menu, guard and recent reopen.
+
 - **M0 housekeeping** — repo under git; root `.gitignore` (`target/`, `log/`, `*.sqlite`, `*.icatalog`); `crates/*` workspace members; `log/devlog.md` (local, gitignored).
 - **Development agents (D59/D120/D132)** — seven project-scoped Codex roles in `.codex/agents/`: legacy-format research, media formats, catalogue/sync, native UI, release/deployment and independent read-only general and security review. [Scope and usage](agents.md); roles run on demand and do not change feature priorities.
 - **M1 schema** — `icatalog-catalog`: schema v1-v10 with migrations, the model + CRUD for every table (including `source` with device provenance and source-rooted folders, D21), `AssetQuery`/`CatalogStats`; round-trip, FK-cascade, constraint, raw-bytes, migration and never-panic tests. The one open piece — the `ivc` import mapping — is M2 work, not schema work.

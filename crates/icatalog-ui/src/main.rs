@@ -19,6 +19,7 @@ mod dialog;
 mod dock_ui;
 mod fieldset;
 mod formatting;
+mod home;
 mod icon_button;
 mod interaction;
 mod list_row;
@@ -27,6 +28,7 @@ mod navigation;
 mod pickers;
 mod preview;
 mod rating;
+mod recent;
 mod search_control;
 mod selection;
 mod settings;
@@ -106,43 +108,40 @@ fn run() -> eframe::Result<()> {
                 }
                 let finder_count = finder_paths.len();
                 let finder_path = finder_paths.pop();
-                let default = || default_catalogue_path(&macos_default_directory());
                 let bundled = std::env::current_exe()
                     .ok()
                     .is_some_and(|exe| is_macos_bundle(&exe));
                 let explicit = argument
                     .filter(|path| !ignore_finder_launch_argument(path, bundled, path.exists()));
-                let (path, ctx, error) = if let Some(path) = finder_path {
-                    match Context::open_existing(&path) {
-                        Ok(ctx) => (path, ctx, None),
-                        Err(err) => {
-                            let fallback = explicit.unwrap_or_else(default);
-                            let ctx = open_catalogue(&fallback)?;
-                            (
-                                fallback,
-                                ctx,
-                                Some(format!("Cannot open Finder catalogue: {err}")),
-                            )
+                let mut desktop = if let Some(path) = finder_path {
+                    match worker::open_initialized_existing(&path) {
+                        Ok(ctx) => {
+                            let mut app = App::new(cc, ctx, path);
+                            if finder_count > 1 && app.status.is_empty() {
+                                app.status = format!("Opened the last of {finder_count} catalogues sent by Finder; only one can be open.");
+                            }
+                            Desktop::Catalogue(Box::new(app))
+                        }
+                        Err(error) => {
+                            let mut home = home::Home::new(cc);
+                            home.status = format!("Cannot open Finder catalogue: {error}");
+                            Desktop::Home(Box::new(home))
                         }
                     }
+                } else if let Some(path) = explicit {
+                    let ctx = worker::open_initialized_existing(&path)?;
+                    Desktop::Catalogue(Box::new(App::new(cc, ctx, path)))
                 } else {
-                    let path = explicit.unwrap_or_else(default);
-                    let ctx = open_catalogue(&path)?;
-                    (path, ctx, None)
+                    Desktop::Home(Box::new(home::Home::new(cc)))
                 };
-                let mut app = App::new(cc, ctx, path);
-                app.mac_events = Some(inbox);
-                if let Some(error) = error {
-                    app.status = error;
-                } else if finder_count > 1 && app.status.is_empty() {
-                    app.status = format!(
-                        "Opened the last of {finder_count} catalogues sent by Finder; only one can be open."
-                    );
+                match &mut desktop {
+                    Desktop::Home(home) => home.mac_events = Some(inbox),
+                    Desktop::Catalogue(app) => app.mac_events = Some(inbox),
                 }
                 if quit_requested {
                     cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                Ok(Box::new(app))
+                Ok(Box::new(desktop))
             }),
         );
         drop(registration);
@@ -150,28 +149,19 @@ fn run() -> eframe::Result<()> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let path = argument.unwrap_or_else(|| default_catalogue_path(Path::new(".")));
-        let ctx =
-            open_catalogue(&path).map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
         eframe::run_native(
             APP_NAME,
             options,
-            Box::new(move |cc| Ok(Box::new(App::new(cc, ctx, path)))),
+            Box::new(move |cc| {
+                let desktop = if let Some(path) = argument {
+                    let ctx = worker::open_initialized_existing(&path)?;
+                    Desktop::Catalogue(Box::new(App::new(cc, ctx, path)))
+                } else {
+                    Desktop::Home(Box::new(home::Home::new(cc)))
+                };
+                Ok(Box::new(desktop))
+            }),
         )
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn macos_default_directory() -> PathBuf {
-    let bundled = std::env::current_exe()
-        .ok()
-        .is_some_and(|exe| is_macos_bundle(&exe));
-    if bundled {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."))
-    } else {
-        PathBuf::from(".")
     }
 }
 
@@ -207,24 +197,46 @@ fn ignore_finder_launch_argument(path: &Path, bundled: bool, exists: bool) -> bo
     bundled && !exists && is_finder_process_serial_number(path)
 }
 
-fn default_catalogue_path(dir: &Path) -> PathBuf {
-    let preferred = dir.join("catalogue.icatalog");
-    if preferred.exists() {
-        return preferred;
-    }
-    let older = dir.join("catalogue.sqlite");
-    if older.exists() {
-        return older;
-    }
-    preferred
-}
-
+#[cfg(test)]
 fn open_catalogue(path: &std::path::Path) -> icatalog_engine::Result<Context> {
     let mut ctx = Context::open(path)?;
     if ctx.catalog().catalogue()?.is_none() {
         dispatch_guarded(&mut ctx, "init", &Params::new())?;
     }
     Ok(ctx)
+}
+
+enum Desktop {
+    Home(Box<home::Home>),
+    Catalogue(Box<App>),
+}
+
+impl eframe::App for Desktop {
+    fn on_exit(&mut self) {
+        match self {
+            Self::Home(home) => home.flush_workspace(),
+            Self::Catalogue(app) => eframe::App::on_exit(app.as_mut()),
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        match self {
+            Self::Home(home) => {
+                if let Some(app) = home.ui(ui, frame) {
+                    *self = Self::Catalogue(Box::new(app));
+                    ui.ctx().request_repaint();
+                }
+            }
+            Self::Catalogue(app) => {
+                eframe::App::ui(app.as_mut(), ui, frame);
+                if app.close_catalogue_requested {
+                    let home = home::Home::from_app(app.as_mut());
+                    *self = Self::Home(Box::new(home));
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+    }
 }
 
 // Build in a private sibling directory, then publish without replacing a file.
@@ -311,6 +323,7 @@ struct NativeMenu {
     _quit: muda::MenuItem,
     new: muda::MenuItem,
     open: muda::MenuItem,
+    close: muda::MenuItem,
     import: muda::MenuItem,
     update: muda::MenuItem,
     connect: muda::MenuItem,
@@ -364,6 +377,7 @@ struct App {
     workspace: workspace::Controller,
     appearance: appearance::Controller,
     applications: applications::Controller,
+    recent: recent::Controller,
     original_picker_asset: Option<i64>,
     settings_dialog: Option<settings::Dialog>,
     list_metadata: HashMap<i64, Option<list_row::Metadata>>,
@@ -381,6 +395,7 @@ struct App {
     meta: Option<AssetMeta>,
     detail_for: Option<i64>,
     status: String,
+    close_catalogue_requested: bool,
     last_scan_result: Option<ScanResult>,
     scan_result_visible: bool,
     scan_result_elapsed: f32,
@@ -623,6 +638,12 @@ fn install_native_menu(
             true,
             Some(Accelerator::new(Modifiers::META, Code::KeyO)),
         );
+        let close = MenuItem::with_id(
+            "file.close",
+            "Close",
+            false,
+            Some(Accelerator::new(Modifiers::META, Code::KeyW)),
+        );
         let import = MenuItem::with_id("file.import", "Import…", true, None::<Accelerator>);
         let update = MenuItem::with_id("file.update", "Update", true, None::<Accelerator>);
         let connect = MenuItem::with_id(
@@ -637,7 +658,7 @@ fn install_native_menu(
         // window button. The predefined item calls NSApp terminate directly.
         let built = app_menu.append_items(&[&settings, &quit]).is_ok()
             && file_menu
-                .append_items(&[&new, &open, &import, &update, &connect, &sync])
+                .append_items(&[&new, &open, &close, &import, &update, &connect, &sync])
                 .is_ok()
             && menu
                 .append_items(&[&app_menu, &file_menu, &view_menu])
@@ -675,6 +696,7 @@ fn install_native_menu(
             _quit: quit,
             new,
             open,
+            close,
             import,
             update,
             connect,
@@ -698,17 +720,22 @@ impl App {
         interaction::configure(&cc.egui_ctx);
         let (menu_tx, menu_events) = std::sync::mpsc::channel();
         let menu = install_native_menu(&cc.egui_ctx, menu_tx);
-        let mut app = Self::with_menu(ctx, path, menu, menu_events);
+        let (mut app, refresh) = Self::with_menu_and_refresh_result(ctx, path, menu, menu_events);
         app.workspace = workspace::Controller::load_default();
         app.appearance = appearance::Controller::load_default();
         app.applications = applications::Controller::load_default();
+        app.recent = recent::Controller::load_default();
         app.appearance.apply(&cc.egui_ctx);
         if let Some(warning) = app.appearance.warning() {
             app.status = warning.to_owned();
         }
+        if refresh.is_ok() {
+            app.record_recent();
+        }
         app
     }
 
+    #[cfg(test)]
     fn with_menu(
         ctx: Context,
         path: PathBuf,
@@ -761,6 +788,7 @@ impl App {
             workspace: workspace::Controller::default(),
             appearance: appearance::Controller::default(),
             applications: applications::Controller::default(),
+            recent: recent::Controller::default(),
             original_picker_asset: None,
             settings_dialog: None,
             list_metadata: HashMap::new(),
@@ -778,6 +806,7 @@ impl App {
             meta: None,
             detail_for: None,
             status: String::new(),
+            close_catalogue_requested: false,
             last_scan_result: None,
             scan_result_visible: false,
             scan_result_elapsed: 0.0,
@@ -1359,6 +1388,9 @@ impl App {
             menu.new.set_enabled(enabled && self.can_switch_catalogue());
             menu.open
                 .set_enabled(enabled && self.can_switch_catalogue());
+            menu.close.set_enabled(
+                enabled && self.can_close_catalogue() && self.catalogue_error.is_none(),
+            );
             menu.import
                 .set_enabled(enabled && !self.replica && self.can_edit_catalogue());
             menu.update
@@ -1370,6 +1402,16 @@ impl App {
         }
         #[cfg(not(target_os = "macos"))]
         let _ = enabled;
+    }
+
+    fn record_recent(&mut self) {
+        if let Err(error) = self.recent.record(&self.path) {
+            if !self.status.is_empty() {
+                self.status.push(' ');
+            }
+            self.status
+                .push_str(&format!("Cannot save recent catalogues: {error}"));
+        }
     }
 
     fn close_allowed(&mut self) -> bool {
@@ -1413,19 +1455,31 @@ impl App {
     }
 
     fn can_switch_catalogue(&self) -> bool {
+        self.can_close_catalogue() && self.catalogue_error.is_none()
+    }
+
+    fn can_close_catalogue(&self) -> bool {
         !(self.pickers.pending()
             || self.worker.is_some()
             || self.sync_job.is_some()
+            || self.recovering_snapshot
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()
             || self.delete_collection.is_some()
             || self.sync_dialog.is_some()
             || self.conflict_dialog.is_some()
-            || self.catalogue_error.is_some()
             || self.original_open.is_some()
             || self.preview.is_open()
             || self.preview.is_loading()
             || !self.keyword_input.is_empty())
+    }
+
+    fn request_close_catalogue(&mut self) {
+        if self.can_close_catalogue() {
+            self.close_catalogue_requested = true;
+        } else {
+            self.status = "Finish the current command or draft, then close the catalogue.".into();
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -1441,7 +1495,7 @@ impl App {
         let ctx = match if create {
             create_new_catalogue(&path)
         } else {
-            Context::open_existing(&path)
+            worker::open_initialized_existing(&path)
         } {
             Ok(ctx) => ctx,
             Err(error) => {
@@ -1466,6 +1520,7 @@ impl App {
         next.workspace = std::mem::take(&mut self.workspace);
         next.appearance = std::mem::take(&mut self.appearance);
         next.applications = std::mem::take(&mut self.applications);
+        next.recent = std::mem::take(&mut self.recent);
         next.menu = self.menu.take();
         let (_, empty_receiver) = std::sync::mpsc::channel();
         next.menu_events = std::mem::replace(&mut self.menu_events, empty_receiver);
@@ -1487,6 +1542,7 @@ impl App {
             }
             .into();
         }
+        self.record_recent();
     }
 
     fn poll_worker(&mut self) {
@@ -3221,12 +3277,18 @@ impl eframe::App for App {
             }
         }
         if self.sync_job.is_some() || self.catalogue_error.is_some() || self.recovering_snapshot {
+            // Native menu events from a busy frame must not run later, after
+            // the command finishes and Close becomes available again.
+            while self.menu_events.try_recv().is_ok() {}
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.heading(APP_NAME);
                 if let Some(error) = self.catalogue_error.clone() {
                     ui.label(error);
                     if ui.button("Reopen catalogue").clicked() {
                         self.reopen_after_sync();
+                    }
+                    if ui.button("Close catalogue").clicked() {
+                        self.request_close_catalogue();
                     }
                 } else {
                     ui.spinner();
@@ -3290,6 +3352,7 @@ impl eframe::App for App {
                 "file.open" if self.can_switch_catalogue() => {
                     self.pickers.ask(&ctx, pickers::Intent::Open)
                 }
+                "file.close" => self.request_close_catalogue(),
                 "file.import" if !self.replica && self.can_edit_catalogue() => {
                     self.pickers.ask(&ctx, pickers::Intent::Import);
                 }
@@ -3309,6 +3372,9 @@ impl eframe::App for App {
         }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
             self.open_settings();
+        }
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::W)) {
+            self.request_close_catalogue();
         }
         // Fallback toolbar menu when no native menu bar could be installed
         // (non-macOS today).
@@ -3330,6 +3396,14 @@ impl eframe::App for App {
                             ui.close();
                             self.pickers.ask(&ctx, pickers::Intent::Open);
                         }
+                        if ui
+                            .add_enabled(self.can_close_catalogue(), egui::Button::new("Close"))
+                            .clicked()
+                        {
+                            ui.close();
+                            self.request_close_catalogue();
+                        }
+                        ui.separator();
                         let available = self.worker.is_none()
                             && self.settings_dialog.is_none()
                             && self.create_collection.is_none()
@@ -3381,6 +3455,10 @@ impl eframe::App for App {
                     ui.menu_button("View", |ui| self.workspace_menu(ui));
                 });
             });
+        }
+
+        if self.close_catalogue_requested {
+            return;
         }
 
         egui::Panel::bottom("status").show(ui, |ui| {
@@ -3711,20 +3789,5 @@ mod tests {
         std::fs::write(&path, b"not a SQLite database").unwrap();
         assert!(open_catalogue(&path).is_err());
         std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn no_argument_startup_reopens_the_previous_default() {
-        let dir = tempfile::tempdir().unwrap();
-        let older = dir.path().join("catalogue.sqlite");
-        assert_eq!(
-            default_catalogue_path(dir.path()),
-            dir.path().join("catalogue.icatalog")
-        );
-        std::fs::write(&older, b"existing").unwrap();
-        assert_eq!(default_catalogue_path(dir.path()), older);
-        let preferred = dir.path().join("catalogue.icatalog");
-        std::fs::write(&preferred, b"new").unwrap();
-        assert_eq!(default_catalogue_path(dir.path()), preferred);
     }
 }

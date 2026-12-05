@@ -544,7 +544,7 @@ and schema/sync protocol are unchanged.
 Windows x64 and ARM64 use the same WinRT notification code (D141), with an
 explicit app ID on the MSI Start menu shortcut and per-user registration for
 portable launches. Delivery is best effort; native builds and installer checks
-do not prove that a toast appeared on a logged-in desktop.
+passed in [artifact-only run 47569668986](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47569668986), but do not prove that a toast appeared on a logged-in desktop.
 
 With multiple assets selected in Grid or List, Details shows a shared rating
 and Label value or Mixed when they differ (D139). Clicking a star or Label

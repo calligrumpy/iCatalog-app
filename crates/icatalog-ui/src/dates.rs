@@ -148,10 +148,10 @@ fn system_format(date: DateTime<Utc>, floating: bool) -> Option<String> {
         .checked_add(11_644_473_600)?
         .checked_mul(10_000_000)?;
     let date = WindowsDateTime {
-        UniversalTime: ticks,
+        universal_time: ticks,
     };
     let short_date = DateTimeFormatter::ShortDate().ok()?;
-    let pattern = short_date.Patterns().ok()?.GetAt(0).ok()?.to_string();
+    let pattern = String::try_from(short_date.Patterns().ok()?.GetAt(0).ok()?).ok()?;
     if pattern.len() > 1024 {
         return None;
     }
@@ -167,11 +167,9 @@ fn system_format(date: DateTime<Utc>, floating: bool) -> Option<String> {
             formatter.Format(date)
         }
     };
-    Some(format!(
-        "{} at {}",
-        format(&short_date).ok()?,
-        format(&time).ok()?
-    ))
+    let formatted_date = String::try_from(format(&short_date).ok()?).ok()?;
+    let formatted_time = String::try_from(format(&time).ok()?).ok()?;
+    Some(format!("{formatted_date} at {formatted_time}"))
 }
 
 #[cfg(target_os = "linux")]

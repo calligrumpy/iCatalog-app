@@ -39,6 +39,8 @@ mod thumbnail_loader;
 mod typography;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(target_os = "windows")]
+mod windows_notification;
 mod worker;
 mod workspace;
 
@@ -75,15 +77,8 @@ fn send_scan_notification(title: &str) {
     let _ = std::process::Command::new("notify-send")
         .args(["-a", APP_NAME, title, body])
         .status();
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    let _ = winrt_notification::Toast::new(APP_NAME)
-        .title(title)
-        .text1(body)
-        .show();
-    // The pinned toast crate has no ARM64 import library. The in-app result
-    // remains available when a system notification cannot be sent.
-    #[cfg(all(target_os = "windows", not(target_arch = "x86_64")))]
-    let _ = (title, body);
+    #[cfg(target_os = "windows")]
+    windows_notification::send(title, body, APP_NAME);
 }
 
 fn run() -> eframe::Result<()> {

@@ -79,6 +79,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Installed CLI failed to reopen a catalogue.' }
     $menu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\iCatalog\iCatalog.lnk'
     if (!(Test-Path -LiteralPath $menu -PathType Leaf)) { throw 'Missing Start menu shortcut.' }
+    $shell = New-Object -ComObject Shell.Application
+    $menuFolder = $shell.NameSpace((Split-Path -Path $menu -Parent))
+    $menuItem = $menuFolder.ParseName((Split-Path -Path $menu -Leaf))
+    if ([string]$menuItem.ExtendedProperty('System.AppUserModel.ID') -cne 'iCatalog.Desktop') {
+        throw 'Start menu shortcut is missing the notification AppUserModelID.'
+    }
     $classes = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Classes')
     try {
         $open = $classes.OpenSubKey('iCatalog.MSI.Catalogue\shell\open\command')

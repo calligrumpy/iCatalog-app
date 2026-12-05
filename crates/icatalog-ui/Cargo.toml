@@ -37,10 +37,8 @@ mac-notification-sys = "0.6.15"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "unstable-locales"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62.2", features = ["Foundation", "Globalization_DateTimeFormatting"] }
-
-[target.'cfg(all(target_os = "windows", target_arch = "x86_64"))'.dependencies]
-winrt-notification = "0.5.1"
+windows = { version = "0.101.0", features = ["Data_Xml_Dom", "Foundation", "Globalization_DateTimeFormatting", "UI_Notifications"] }
+winreg = "0.55.0"
 
 [dev-dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std", "unstable-locales"] }

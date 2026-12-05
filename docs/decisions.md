@@ -1918,3 +1918,7 @@ The desktop Details panel offers Rating, Label and Add keyword for a multiple-as
 ## D140 — Keep Windows ARM64 builds independent of the x64 toast library (2026-12-04)
 
 The pinned `winrt-notification` crate links a Windows import library that it does not supply for ARM64. Use it for Windows x64 background scan alerts only. Windows ARM64 keeps the same in-app scan result card and View menu action without a system toast. This allows the native ARM64 desktop package to link while preserving scan results. Revisit the alert when a suitable native ARM64 notification library is qualified.
+
+## D141 — Share Windows scan notifications across x64 and ARM64 (2026-12-05)
+
+Replace the x64-only toast crate with the safe Rust bindings already used for Windows APIs, updated to a version with a safe COM apartment initializer. Build a text-only WinRT toast on the background notification thread for both Windows architectures. Register a distinct per-user AppUserModelID for portable launches, and put the same ID on the MSI Start menu shortcut. Registry and WinRT failures are best effort and do not change the scan result or in-app card. Native x64/ARM64 compilation and MSI shortcut checks validate the delivery path; a logged-in desktop check is still needed to confirm visible system presentation. D141 supersedes D140's ARM64 omission without changing catalogue commands, schema or sync.

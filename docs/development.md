@@ -541,8 +541,10 @@ creation remains on the UI thread. Import/Update report live file counts in the
 status bar and completion metrics in a dismissible card (D134). Cancel scan requests cooperative cancellation; when the worker
 finishes, its transaction rolls back and the catalogue refreshes. CLI behavior
 and schema/sync protocol are unchanged.
-Windows ARM64 keeps these results in the app without a background system toast
-(D140); the pinned toast crate supplies an import library only for Windows x64.
+Windows x64 and ARM64 use the same WinRT notification code (D141), with an
+explicit app ID on the MSI Start menu shortcut and per-user registration for
+portable launches. Delivery is best effort; native builds and installer checks
+do not prove that a toast appeared on a logged-in desktop.
 
 With multiple assets selected in Grid or List, Details shows a shared rating
 and Label value or Mixed when they differ (D139). Clicking a star or Label

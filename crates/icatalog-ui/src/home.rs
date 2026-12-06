@@ -5,6 +5,7 @@ use craft_dialogs::Answer;
 pub(super) struct Home {
     menu: Option<NativeMenu>,
     menu_events: std::sync::mpsc::Receiver<String>,
+    update_check: update_check::Controller,
     pickers: pickers::Pickers,
     recent: recent::Controller,
     workspace: workspace::Controller,
@@ -22,6 +23,7 @@ impl Home {
         let home = Self {
             menu: app.menu.take(),
             menu_events: std::mem::replace(&mut app.menu_events, empty_receiver),
+            update_check: std::mem::take(&mut app.update_check),
             pickers: pickers::Pickers::default(),
             recent: std::mem::take(&mut app.recent),
             workspace: std::mem::take(&mut app.workspace),
@@ -45,6 +47,7 @@ impl Home {
         Self {
             menu: None,
             menu_events,
+            update_check: update_check::Controller::default(),
             pickers: pickers::Pickers::default(),
             recent,
             workspace: workspace::Controller::default(),
@@ -66,6 +69,7 @@ impl Home {
         let home = Self {
             menu,
             menu_events,
+            update_check: update_check::Controller::default(),
             pickers: pickers::Pickers::default(),
             recent: recent::Controller::load_default(),
             workspace: workspace::Controller::load_default(),
@@ -142,6 +146,7 @@ impl Home {
         app.appearance = std::mem::take(&mut self.appearance);
         app.applications = std::mem::take(&mut self.applications);
         app.recent = std::mem::take(&mut self.recent);
+        app.update_check = std::mem::take(&mut self.update_check);
         app.menu = self.menu.take();
         let (_, empty_receiver) = std::sync::mpsc::channel();
         app.menu_events = std::mem::replace(&mut self.menu_events, empty_receiver);
@@ -224,6 +229,7 @@ impl Home {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) -> Option<App> {
         let ctx = ui.ctx().clone();
+        self.update_check.show(&ctx);
         self.workspace.poll_save(&ctx);
         let was_picking = self.pickers.pending();
         if let Some(app) = self.poll_picker() {
@@ -241,6 +247,7 @@ impl Home {
         }
         while let Ok(id) = self.menu_events.try_recv() {
             match id.as_str() {
+                "app.about" => self.update_check.open(&ctx),
                 "app.quit" => {
                     if self.close_allowed() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -268,6 +275,12 @@ impl Home {
                             self.pickers.ask(&ctx, pickers::Intent::Open);
                         }
                         ui.add_enabled(false, egui::Button::new("Close"));
+                    });
+                    ui.menu_button("Help", |ui| {
+                        if ui.button("About").clicked() {
+                            ui.close();
+                            self.update_check.open(&ctx);
+                        }
                     });
                 });
             });

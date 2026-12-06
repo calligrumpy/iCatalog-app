@@ -9,6 +9,15 @@ fn icatalog(args: &[&str]) -> Output {
 }
 
 #[test]
+fn update_check_is_listed_and_rejects_extra_arguments() {
+    let help = icatalog(&["--help"]);
+    assert!(s(&help.stdout).contains("check-updates  check for a newer iCatalog release"));
+    let rejected = icatalog(&["check-updates", "unexpected.icatalog"]);
+    assert!(!rejected.status.success());
+    assert!(s(&rejected.stderr).contains("takes no arguments"));
+}
+
+#[test]
 fn preview_command_validates_ids_without_creating_or_changing_catalogues() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("preview.icatalog");

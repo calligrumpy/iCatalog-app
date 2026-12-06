@@ -25,6 +25,49 @@ use std::time::{Duration, Instant};
 use support::bmp;
 
 #[test]
+fn about_is_available_from_help_on_home_and_in_a_catalogue() {
+    let mut home = Harness::builder()
+        .allow_missing_glyphs()
+        .with_size([1100.0, 720.0])
+        .build_eframe(|cc| {
+            typography::configure(&cc.egui_ctx);
+            Desktop::Home(Box::new(
+                home::Home::for_test(recent::Controller::default()),
+            ))
+        });
+    home.get_by_label("Help").click();
+    home.run_steps(6);
+    home.get_by_label("About").click();
+    home.run_steps(6);
+    let dialog = home.get_by_label(&format!("About {APP_NAME}")).rect();
+    assert!(dialog.center().distance(home.ctx.content_rect().center()) < 2.0);
+    let check = home.get_by_label("Check for Updates").rect();
+    let close = home.get_by_label("Close").rect();
+    assert!((check.center().y - close.center().y).abs() < 1.0);
+    assert!(check.right() <= close.left());
+    assert!(home
+        .query_by_label(&format!("Version {}", env!("CARGO_PKG_VERSION")))
+        .is_some());
+    home.get_by_label("Close window").click();
+    home.run_steps(6);
+    assert!(home.query_by_label("Check for Updates").is_none());
+
+    let fixture = Fixture::new();
+    let mut app = fixture.harness([1100.0, 720.0]);
+    app.get_by_label("Help").click();
+    app.run_steps(6);
+    app.get_by_label("About").click();
+    app.run_steps(6);
+    assert!(app.query_by_label("Check for Updates").is_some());
+    assert!(app
+        .query_by_label(&format!("Version {}", env!("CARGO_PKG_VERSION")))
+        .is_some());
+    app.get_by_label("Close window").click();
+    app.run_steps(6);
+    assert!(app.query_by_label("Check for Updates").is_none());
+}
+
+#[test]
 fn scan_result_keeps_metrics_and_flags_errors() {
     let result = ScanResult::from_outcome(
         "update",

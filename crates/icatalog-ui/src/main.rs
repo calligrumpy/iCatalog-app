@@ -39,6 +39,7 @@ mod thumbnail_loader;
 mod typography;
 #[cfg(test)]
 mod ui_tests;
+mod update_check;
 #[cfg(target_os = "windows")]
 mod windows_notification;
 mod worker;
@@ -410,6 +411,7 @@ struct App {
     menu: Option<NativeMenu>,
     /// Menu-item ids delivered from the native menu.
     menu_events: std::sync::mpsc::Receiver<String>,
+    update_check: update_check::Controller,
     worker: Option<worker::Worker>,
     pickers: pickers::Pickers,
     sync_dialog: Option<sync_ui::SyncDialog>,
@@ -657,7 +659,13 @@ fn install_native_menu(
 
         // Route Quit/⌘Q through the same pending-worker close guard as the
         // window button. The predefined item calls NSApp terminate directly.
-        let built = app_menu.append_items(&[&settings, &quit]).is_ok()
+        let about = MenuItem::with_id(
+            "app.about",
+            format!("About {APP_NAME}"),
+            true,
+            None::<Accelerator>,
+        );
+        let built = app_menu.append_items(&[&about, &settings, &quit]).is_ok()
             && file_menu
                 .append_items(&[&new, &open, &close, &import, &update, &connect, &sync])
                 .is_ok()
@@ -820,6 +828,7 @@ impl App {
             search: String::new(),
             menu,
             menu_events,
+            update_check: update_check::Controller::default(),
             worker: None,
             pickers: pickers::Pickers::default(),
             sync_dialog: None,
@@ -1526,6 +1535,7 @@ impl App {
         next.appearance = std::mem::take(&mut self.appearance);
         next.applications = std::mem::take(&mut self.applications);
         next.recent = std::mem::take(&mut self.recent);
+        next.update_check = std::mem::take(&mut self.update_check);
         next.menu = self.menu.take();
         let (_, empty_receiver) = std::sync::mpsc::channel();
         next.menu_events = std::mem::replace(&mut self.menu_events, empty_receiver);
@@ -3419,6 +3429,7 @@ impl eframe::App for App {
             self.dirty = false;
         }
         let ctx = ui.ctx().clone();
+        self.update_check.show(&ctx);
         if self.worker.is_some()
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()
@@ -3436,6 +3447,10 @@ impl eframe::App for App {
         // Native macOS menu clicks arrive through the handler installed in
         // `install_native_menu`; drain them before drawing.
         while let Ok(id) = self.menu_events.try_recv() {
+            if id == "app.about" {
+                self.update_check.open(&ctx);
+                continue;
+            }
             if id == "app.quit" {
                 if self.close_allowed() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -3559,6 +3574,12 @@ impl eframe::App for App {
                         }
                     });
                     ui.menu_button("View", |ui| self.workspace_menu(ui));
+                    ui.menu_button("Help", |ui| {
+                        if ui.button("About").clicked() {
+                            ui.close();
+                            self.update_check.open(&ctx);
+                        }
+                    });
                 });
             });
         }

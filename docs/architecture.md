@@ -21,6 +21,8 @@ Status column: EXISTS means present in the repo today; PLANNED means not created
 
 The shared user-facing name is `icatalog_catalog::APP_NAME`. The catalogue crate is the lowest existing app layer shared by the UI, engine and sync code that display it, so window/menu titles and runtime messages use the same constant without another dependency. Executable, crate and file names remain lowercase; documentation and Cargo descriptions use the product spelling directly.
 
+The on-demand `check-updates` command lives in `icatalog-sync`, using the existing HTTPS stack and an in-memory session so it needs no catalogue. Desktop and CLI supply their package version. The desktop About window shows the installed version and starts the check on a worker when requested; the window is available from Home and an open catalogue. The check compares published semantic versions, includes prereleases only for prerelease installations, and links to the GitHub releases page without installing anything. The request is bounded and timed out; no automatic checks are made.
+
 | Crate | Layer | Depends on | Role | Status |
 |---|---|---|---|---|
 | `ivc` (`ivc-file-research/crates/ivc`) | L0 | nothing in the workspace | Legacy `.ivc` parser | EXISTS |

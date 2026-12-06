@@ -54,6 +54,27 @@ fn run(raw: &[OsString]) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        "check-updates" => {
+            if raw.len() != 1 {
+                eprintln!("icatalog: check-updates takes no arguments");
+                return ExitCode::from(2);
+            }
+            let result = icatalog_engine::Context::open_in_memory().and_then(|mut ctx| {
+                let mut params = icatalog_engine::Params::new();
+                params.set("version", env!("CARGO_PKG_VERSION"));
+                dispatch_any(&mut ctx, "check-updates", &params)
+            });
+            match result {
+                Ok(outcome) => {
+                    println!("{}", outcome.render());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("icatalog: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         _ => dispatch_cli(cmd, raw.get(1..).unwrap_or(&[])),
     }
 }
@@ -136,6 +157,12 @@ fn help_text() -> String {
     let mut out = String::from("Usage: icatalog <command> <catalogue> [options]\n\n");
     out.push_str("Commands:\n");
     for c in all_commands() {
+        if c.id() == "check-updates" {
+            out.push_str(
+                "  check-updates  check for a newer iCatalog release (no catalogue required)\n",
+            );
+            continue;
+        }
         out.push_str(&format!("  {}  {}\n", c.id(), c.label()));
         for p in c.params() {
             let req = if p.required { " (required)" } else { "" };

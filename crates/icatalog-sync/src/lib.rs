@@ -21,6 +21,7 @@ pub mod protocol;
 pub mod security;
 pub mod server;
 pub mod transport;
+mod update_check;
 pub mod util;
 
 pub use clone::{clone_catalogue, CloneReport};

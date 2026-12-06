@@ -20,6 +20,7 @@ pub(crate) static ALL: &[&dyn Command] = &[
     &SyncResolve,
     &Serve,
     &crate::clone::CloneCatalogue,
+    &crate::update_check::CheckUpdates,
 ];
 
 /// The sync command registry, merged with the engine's by the shells.

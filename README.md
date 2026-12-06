@@ -32,6 +32,8 @@ icatalog update photos.icatalog
 
 The CLI also provides `edit`, `collection`, `previews`, `preview`, `status`, `clone`, `sync`, `sync-check`, `sync-resolve` and `serve`. Run `icatalog --help` for command usage; [the development guide](docs/development.md#4-driving-the-cli) has more examples.
 
+To see the installed version and check for a newer iCatalog release, choose **iCatalog → About iCatalog** on macOS or **Help → About** on Windows and Linux, then **Check for Updates**. You can also run `icatalog check-updates`. No catalogue is needed. Checks contact GitHub only when requested; stable installations check stable releases, while prerelease installations also check prereleases. The result links to the releases page for downloads; it does not install updates.
+
 ## Sync between computers
 
 Run `icatalog serve` against an existing catalogue on the machine that can access the original media. Use `icatalog clone` to create a local replica, then sync explicitly from the desktop app or CLI. Replicas send ratings, labels, keywords and Collection edits; media files are never uploaded. A failed transfer preserves local work, and conflicts have an explicit recovery flow.

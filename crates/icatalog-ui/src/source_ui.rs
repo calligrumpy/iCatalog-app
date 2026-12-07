@@ -198,7 +198,13 @@ impl App {
             return;
         }
         dialog.error = None;
-        match worker::Worker::start(self.path.clone(), "source".into(), params) {
+        let worker = worker::Worker::start_with_media_protection(
+            self.path.clone(),
+            "source".into(),
+            params,
+            self.protect_launch || self.appearance.protect_originals(),
+        );
+        match worker {
             Ok(worker) => {
                 self.worker = Some(worker);
                 self.scan_cancel_requested = false;

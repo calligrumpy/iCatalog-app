@@ -212,7 +212,7 @@ Decision:
 
 Rejected: mirroring the filesystem for every catalogued path with no source concept (unstable across mounts, and it cannot tell an offline disc from deleted files); and reusing `folder` as a many-to-many grouping (that is what collections are for). Also rejected for now: making the source the device itself with the chosen folder as a path inside it. The import root stays the source identity until stable volume identity exists, so a second import from the same device creates a second source under the same device header.
 
-Status: **schema v4/v5 and the import/update wiring are implemented and tested** (`source` with `device_id`/`device_label`, `folder.source_id`, `folder.path`; `import --kind`; offline sources in `update`; the UI groups source roots by device). D143 adds the source command and desktop management. Open: volume UUID/hardware identity and dedicated subfolder commands. Manual Collections are implemented in D25 and Smart Collections in D35. Legacy `.ivc` import must map `FSM!` into the same tree or keep it as a separate unsourced hierarchy.
+Status: **schema v4/v5 and the import/update wiring are implemented and tested** (`source` with `device_id`/`device_label`, `folder.source_id`, `folder.path`; `import --kind`; offline sources in `update`; the UI groups source roots by device). D143 adds the source command and desktop management. D146 adds subfolder commands. Open: volume UUID/hardware identity. Manual Collections are implemented in D25 and Smart Collections in D35. Legacy `.ivc` import must map `FSM!` into the same tree or keep it as a separate unsourced hierarchy.
 
 ## D22. Native macOS menu bar via `muda` (2026-10-23)
 
@@ -1964,3 +1964,22 @@ status bar. Finder and Explorer receive requests to select the original.
 On Linux, the desktop asks the file manager to select it through the
 freedesktop FileManager1 interface and opens the containing folder when
 that interface is unavailable.
+
+
+## D146 — Manage subfolders and protect originals (2026-12-07)
+
+Use the shared `folder` command to create and rename real subfolders and move
+selected originals within one mounted source and filesystem. Review the
+destination and item count in the desktop before a move. File operations
+preserve catalogue identities, annotations and previews. Exclusive filesystem
+operations refuse collisions and the engine journals the operation before
+changing media. Recovery checks recorded identities, resumes explicitly, and
+preserves files when it cannot resolve a path safely. Catalogue replacement
+and path changes wait for recovery.
+
+File operations are available by default on editable standalone and server
+catalogues. A launch flag, `ICATALOG_READ_ONLY_MEDIA=true` or a persisted desktop
+preference can protect originals while allowing catalogue edits and sync.
+The supplied Compose service enables protection and mounts the originals
+read-only. Native filesystem permissions provide the OS boundary. File move
+behaviour follows the interaction documented in the [iView MediaPro 3 manual](https://manualzz.com/doc/31481202/iview-3-mediapro-user-manual).

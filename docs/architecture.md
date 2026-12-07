@@ -25,14 +25,22 @@ The on-demand `check-updates` command lives in `icatalog-sync`, using the existi
 
 Source management (D143) uses the L2 `source` command from both shells. L1 owns source and asset writes. L2 verifies the filesystem and binds confirmation to the reviewed catalogue generation and operation. The desktop Folders panel runs the command on its background worker and presents the preview and confirmation.
 
+Folder operations (D146) run through the L2 `folder` command. L1 changes
+folder and asset locations in place. L2 reserves the catalogue writer, validates
+source ownership and records the intent in a bounded sidecar before touching
+media. Native moves refuse to replace existing paths. Recovery checks recorded
+file identities and applies catalogue paths in one transaction. Sync honours
+the pending journal and shares the file operation lock during catalogue
+replacement. The engine enforces the process media policy for both shells.
+
 | Crate | Layer | Depends on | Role | Status |
 |---|---|---|---|---|
 | `ivc` (`ivc-file-research/crates/ivc`) | L0 | nothing in the workspace | Legacy `.ivc` parser | EXISTS |
 | `icatalog-catalog` | L1 | `ivc` (for import mapping, Proposed), `rusqlite` (`bundled`, `functions`) | SQLite schema (migrations v1-v10) + model + CRUD + `AssetQuery`/`CatalogStats` (`query_assets`, `stats`) | EXISTS |
 | `icatalog-media` | L1 | `image` 0.25, `kamadak-exif`, `sha2` (no workspace dependency) | Raster probe, EXIF read, grid JPEG thumbnails, content hash, RGBA decode (D8, D13); optional EXIF orientation for thumbnails/display (D31); `raw` (embedded JPEG preview of DNG/CR2/NEF/ARW/PEF/RAF/CR3) and `xmp` (packet locate + tolerant parse) modules (D17) | EXISTS |
-| `icatalog-engine` | L2 | L0-L1 | Session `Context` + command registry; commands `init`, `open`, `import`, `list`, `find`, `status`, `update`, `refresh`, `source`, `edit`, `collection`, `previews`, `preview`; `dispatch_guarded` panic guard (D12, D14, D16) | EXISTS |
+| `icatalog-engine` | L2 | L0-L1 | Session `Context` + command registry; commands `init`, `open`, `import`, `list`, `find`, `status`, `update`, `refresh`, `source`, `folder`, `edit`, `collection`, `previews`, `preview`; `dispatch_guarded` panic guard (D12, D14, D16) | EXISTS |
 | `icatalog-sync` | L3 | L0-L2, `tiny_http`, `ureq`, Rustls and security configuration helpers | Protocol v2 (D20/D44): NAS-side `serve`, verified replica `clone` (D45), revision-checked annotation/Collection uploads, catalogue/preview pulls, embedded replica baseline, per-entity conflict backups, verified atomic replacement; exposes its own command registry | EXISTS |
-| `icatalog-cli` | L4 | `icatalog-engine`, `icatalog-sync` | Binary `icatalog`: thin wrapper dispatching engine + sync commands by id (`init/open/import/list/find/status/update/refresh/source/edit/collection/previews/preview/clone/sync/sync-check/sync-resolve/serve`, `--help`, `--version`, `commands`); only `init` creates a missing catalogue (D72) | EXISTS |
+| `icatalog-cli` | L4 | `icatalog-engine`, `icatalog-sync` | Binary `icatalog`: thin wrapper dispatching engine + sync commands by id (`init/open/import/list/find/status/update/refresh/source/folder/edit/collection/previews/preview/clone/sync/sync-check/sync-resolve/serve`, `--help`, `--version`, `commands`); only `init` creates a missing catalogue (D72) | EXISTS |
 | `icatalog-ui` | L4 | `icatalog-catalog`, `icatalog-engine`, `icatalog-media`, `icatalog-sync`, `eframe`/`egui`, `rfd`, `muda` (native macOS menu), `fmv-macos-events` (Finder document/quit events), `chrono` (date validation/locales), Foundation/Windows native regional date APIs | Binary `icatalog-ui`: thin native egui desktop shell (browse, thumbnail, metadata, `init`/`import`/`update`/`edit`/`collection`); desktop Connect/Clone and explicit Sync dialogs (D46); wasm PLANNED | EXISTS (native) |
 | `testkit` | test-only | as needed | Test helpers | PLANNED |
 | `xtask/` (repo root) | tooling | none | `cargo xtask layers`, `ci` | PLANNED |

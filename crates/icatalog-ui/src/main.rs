@@ -18,6 +18,7 @@ mod dates;
 mod dialog;
 mod dock_ui;
 mod fieldset;
+mod folder_ui;
 mod formatting;
 mod home;
 mod icon_button;
@@ -84,7 +85,11 @@ fn send_scan_notification(title: &str) {
 }
 
 fn run() -> eframe::Result<()> {
-    let argument = std::env::args_os().nth(1).map(PathBuf::from);
+    let (argument, protect_flag) = desktop_args(std::env::args_os().skip(1))
+        .map_err(|error| eframe::Error::AppCreation(std::io::Error::other(error).into()))?;
+    let protect_env = icatalog_engine::media_protection_from_env()
+        .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
+    let protect_launch = protect_flag || protect_env;
     let options = eframe::NativeOptions::default();
     #[cfg(target_os = "macos")]
     {
@@ -117,23 +122,23 @@ fn run() -> eframe::Result<()> {
                 let mut desktop = if let Some(path) = finder_path {
                     match worker::open_initialized_existing(&path) {
                         Ok(ctx) => {
-                            let mut app = App::new(cc, ctx, path);
+                            let mut app = App::new(cc, ctx, path, protect_launch);
                             if finder_count > 1 && app.status.is_empty() {
                                 app.status = format!("Opened the last of {finder_count} catalogues sent by Finder; only one can be open.");
                             }
                             Desktop::Catalogue(Box::new(app))
                         }
                         Err(error) => {
-                            let mut home = home::Home::new(cc);
+                            let mut home = home::Home::new(cc, protect_launch);
                             home.status = format!("Cannot open Finder catalogue: {error}");
                             Desktop::Home(Box::new(home))
                         }
                     }
                 } else if let Some(path) = explicit {
                     let ctx = worker::open_initialized_existing(&path)?;
-                    Desktop::Catalogue(Box::new(App::new(cc, ctx, path)))
+                    Desktop::Catalogue(Box::new(App::new(cc, ctx, path, protect_launch)))
                 } else {
-                    Desktop::Home(Box::new(home::Home::new(cc)))
+                    Desktop::Home(Box::new(home::Home::new(cc, protect_launch)))
                 };
                 match &mut desktop {
                     Desktop::Home(home) => home.mac_events = Some(inbox),
@@ -156,14 +161,34 @@ fn run() -> eframe::Result<()> {
             Box::new(move |cc| {
                 let desktop = if let Some(path) = argument {
                     let ctx = worker::open_initialized_existing(&path)?;
-                    Desktop::Catalogue(Box::new(App::new(cc, ctx, path)))
+                    Desktop::Catalogue(Box::new(App::new(cc, ctx, path, protect_launch)))
                 } else {
-                    Desktop::Home(Box::new(home::Home::new(cc)))
+                    Desktop::Home(Box::new(home::Home::new(cc, protect_launch)))
                 };
                 Ok(Box::new(desktop))
             }),
         )
     }
+}
+
+fn desktop_args(
+    arguments: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<(Option<PathBuf>, bool), String> {
+    let mut catalogue = None;
+    let mut protect = false;
+    let mut options = true;
+    for arg in arguments {
+        if options && arg == "--read-only-media" {
+            protect = true;
+        } else if options && arg == "--" {
+            options = false;
+        } else if catalogue.is_none() {
+            catalogue = Some(PathBuf::from(arg));
+        } else {
+            return Err("Expected one catalogue path and optional --read-only-media.".into());
+        }
+    }
+    Ok((catalogue, protect))
 }
 
 #[cfg(target_os = "macos")]
@@ -318,6 +343,8 @@ struct TreeState<'a> {
     selected: &'a mut FolderSelection,
     manage_enabled: bool,
     manage_root: &'a mut Option<i64>,
+    folder_write_error: Option<&'static str>,
+    folder_action: &'a mut Option<folder_ui::TreeAction>,
 }
 
 #[cfg(target_os = "macos")]
@@ -365,6 +392,9 @@ struct App {
     folders: Vec<Folder>,
     sources: Vec<Source>,
     source_dialog: Option<source_ui::Dialog>,
+    folder_dialog: Option<folder_ui::Dialog>,
+    media_operation_pending: bool,
+    protect_launch: bool,
     collections: Vec<Collection>,
     collection_counts: HashMap<i64, i64>,
     create_collection: Option<CreateCollectionDialog>,
@@ -499,6 +529,7 @@ struct DeleteCollectionDialog {
 
 struct DraggedAsset {
     ids: Vec<i64>,
+    move_selection: Option<folder_ui::MoveSelection>,
     name: String,
 }
 
@@ -729,7 +760,12 @@ fn install_native_menu(
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>, ctx: Context, path: PathBuf) -> Self {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        ctx: Context,
+        path: PathBuf,
+        protect_launch: bool,
+    ) -> Self {
         typography::configure(&cc.egui_ctx);
         interaction::configure(&cc.egui_ctx);
         let (menu_tx, menu_events) = std::sync::mpsc::channel();
@@ -737,6 +773,8 @@ impl App {
         let (mut app, refresh) = Self::with_menu_and_refresh_result(ctx, path, menu, menu_events);
         app.workspace = workspace::Controller::load_default();
         app.appearance = appearance::Controller::load_default();
+        app.protect_launch = protect_launch;
+        app.apply_media_protection();
         app.applications = applications::Controller::load_default();
         app.recent = recent::Controller::load_default();
         app.appearance.apply(&cc.egui_ctx);
@@ -806,6 +844,9 @@ impl App {
             original_picker_asset: None,
             settings_dialog: None,
             source_dialog: None,
+            folder_dialog: None,
+            media_operation_pending: false,
+            protect_launch: false,
             list_metadata: HashMap::new(),
             selection: selection::AssetSelection::default(),
             pending_asset_selection: None,
@@ -901,7 +942,7 @@ impl App {
         if has_sync_state {
             let mut params = Params::new();
             params.set("action", "list");
-            match worker::Worker::start(app.path.clone(), "sync-resolve".into(), params) {
+            match app.start_worker(app.path.clone(), "sync-resolve", params) {
                 Ok(worker) => {
                     app.worker = Some(worker);
                     app.opening_recovery = true;
@@ -927,7 +968,15 @@ impl App {
     }
 
     fn try_refresh(&mut self) -> icatalog_engine::Result<()> {
+        self.apply_media_protection();
         let replica = self.ctx.catalog().is_replica()?;
+        match self.ctx.media_operation_pending() {
+            Ok(pending) => self.media_operation_pending = pending,
+            Err(error) => {
+                self.media_operation_pending = true;
+                self.status = format!("Cannot inspect pending file operation: {error}");
+            }
+        }
         let folders = self.ctx.catalog().all_folders()?;
         let sources = self.ctx.catalog().all_sources()?;
         let collections = self.ctx.catalog().all_collections()?;
@@ -1032,11 +1081,29 @@ impl App {
         }
     }
 
+    fn media_protected(&self) -> bool {
+        self.protect_launch || self.appearance.protect_originals()
+    }
+
+    fn apply_media_protection(&mut self) {
+        self.ctx.set_media_read_only(self.media_protected());
+    }
+
+    fn start_worker(
+        &self,
+        path: PathBuf,
+        id: &str,
+        params: Params,
+    ) -> std::io::Result<worker::Worker> {
+        worker::Worker::start_with_media_protection(path, id.into(), params, self.media_protected())
+    }
+
     fn run_command(&mut self, id: &str, params: &Params) {
         if self.worker.is_some()
             || self.preview.is_fetching()
             || self.pickers.pending()
             || self.source_dialog.is_some()
+            || self.folder_dialog.is_some()
         {
             return;
         }
@@ -1059,7 +1126,7 @@ impl App {
             };
             return;
         }
-        match worker::Worker::start(self.path.clone(), id.to_string(), params.clone()) {
+        match self.start_worker(self.path.clone(), id, params.clone()) {
             Ok(worker) => {
                 self.worker = Some(worker);
                 if matches!(id, "import" | "update") {
@@ -1123,6 +1190,7 @@ impl App {
             && self.create_collection.is_none()
             && self.delete_collection.is_none()
             && self.source_dialog.is_none()
+            && self.folder_dialog.is_none()
             && !self.preview.is_open()
     }
 
@@ -1133,6 +1201,7 @@ impl App {
             && self.create_collection.is_none()
             && self.delete_collection.is_none()
             && self.source_dialog.is_none()
+            && self.folder_dialog.is_none()
             && self.sync_dialog.is_none()
             && self.conflict_dialog.is_none()
             && self.sync_decision.is_none()
@@ -1312,7 +1381,7 @@ impl App {
         if let Some(path) = &self.sync_preferences.ca_file {
             params.set("ca-file", path);
         }
-        match worker::Worker::start(self.path.clone(), "sync-check".into(), params) {
+        match self.start_worker(self.path.clone(), "sync-check", params) {
             Ok(worker) => {
                 self.worker = Some(worker);
                 self.opening_check = true;
@@ -1377,6 +1446,7 @@ impl App {
                 self.backup_return_path = Some(self.path.clone());
                 self.path = backup;
                 self.ctx = ctx;
+                self.apply_media_protection();
                 self.textures.clear();
                 self.attempted_thumbnails.clear();
                 self.thumbnail_loader.invalidate();
@@ -1405,6 +1475,7 @@ impl App {
             Ok(ctx) => {
                 self.path = path;
                 self.ctx = ctx;
+                self.apply_media_protection();
                 self.textures.clear();
                 self.attempted_thumbnails.clear();
                 self.thumbnail_loader.invalidate();
@@ -1428,7 +1499,8 @@ impl App {
         let enabled = enabled
             && !self.pickers.pending()
             && self.settings_dialog.is_none()
-            && self.source_dialog.is_none();
+            && self.source_dialog.is_none()
+            && self.folder_dialog.is_none();
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.menu {
             menu.last_scan
@@ -1516,6 +1588,7 @@ impl App {
             || self.create_collection.is_some()
             || self.delete_collection.is_some()
             || self.source_dialog.is_some()
+            || self.folder_dialog.is_some()
             || self.sync_dialog.is_some()
             || self.conflict_dialog.is_some()
             || self.original_open.is_some()
@@ -1569,6 +1642,8 @@ impl App {
         }
         next.workspace = std::mem::take(&mut self.workspace);
         next.appearance = std::mem::take(&mut self.appearance);
+        next.protect_launch = self.protect_launch;
+        next.apply_media_protection();
         next.applications = std::mem::take(&mut self.applications);
         next.recent = std::mem::take(&mut self.recent);
         next.update_check = std::mem::take(&mut self.update_check);
@@ -1623,6 +1698,14 @@ impl App {
             .is_some_and(source_ui::Dialog::pending)
         {
             self.finish_source_command(result);
+            return;
+        }
+        if self
+            .folder_dialog
+            .as_ref()
+            .is_some_and(folder_ui::Dialog::pending)
+        {
+            self.finish_folder_operation(result);
             return;
         }
         if self.opening_recovery {
@@ -2499,8 +2582,10 @@ impl App {
             self.selection.focus(id);
         }
         if can_edit && asset_drag {
+            let ids = self.selection.ordered(&self.assets);
             response.dnd_set_drag_payload(DraggedAsset {
-                ids: self.selection.ordered(&self.assets),
+                move_selection: self.move_selection(&ids),
+                ids,
                 name: if self.selection.ids.len() == 1 {
                     name.into()
                 } else {
@@ -2580,6 +2665,14 @@ impl App {
             }
             ui.separator();
             let ids = self.selection.ordered(&self.assets);
+            let file_error = self.folder_write_error(false);
+            let selection = if file_error.is_none() { self.move_selection(&ids) } else { None };
+            let help = file_error.or_else(|| selection.is_none().then_some("Select catalogued originals from one imported source."));
+            let clicked = folder_ui::action_button(ui, "Move to Folder…", help).clicked();
+            if let Some(selection) = selection.filter(|_| clicked) {
+                self.open_folder_move(selection, None);
+                ui.close();
+            }
             ui.add_enabled_ui(can_edit && self.selection_membership_loaded, |ui| {
                 ui.menu_button("Collections", |ui| {
                     if ids.len() > 1 {
@@ -3511,6 +3604,7 @@ impl eframe::App for App {
         if self.worker.is_some()
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()
+            || self.folder_dialog.is_some()
             || self.preview.is_open()
         {
             egui::DragAndDrop::clear_payload(&ctx);
@@ -3540,6 +3634,7 @@ impl eframe::App for App {
                 || self.settings_dialog.is_some()
                 || self.create_collection.is_some()
                 || self.source_dialog.is_some()
+                || self.folder_dialog.is_some()
                 || self.sync_dialog.is_some()
                 || self.preview.is_open()
             {
@@ -3841,6 +3936,10 @@ impl eframe::App for App {
                         .unwrap_or_else(|| self.path.display().to_string());
                     ui.label(egui::RichText::new(name).weak())
                         .on_hover_text(self.path.display().to_string());
+                    if self.media_protected() {
+                        ui.label("Originals protected")
+                            .on_hover_text("File and folder changes are disabled in this app.");
+                    }
                 });
             });
         });
@@ -3871,6 +3970,7 @@ impl eframe::App for App {
         self.create_collection_modal(&ctx);
         self.delete_collection_modal(&ctx);
         self.source_modal(&ctx);
+        self.folder_modal(&ctx);
         self.sync_modal(&ctx);
         self.conflict_modal(&ctx);
         self.preview.show(&ctx, &mut self.pickers);

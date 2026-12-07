@@ -1,4 +1,5 @@
 use crate::command::{Command, Outcome};
+use crate::commands::media_operation;
 use crate::context::Context;
 use crate::error::{EngineError, Result};
 use crate::params::Params;
@@ -30,7 +31,8 @@ pub fn dispatch(ctx: &mut Context, id: &str, params: &Params) -> Result<Outcome>
             Some("list" | "rules" | "show" | "preview-smart")
         ))
         || (id == "previews" && params.get("action") == Some("status"))
-        || (id == "source" && matches!(params.get("action"), Some("list" | "show")));
+        || (id == "source" && matches!(params.get("action"), Some("list" | "show")))
+        || (id == "folder" && matches!(params.get("action"), Some("list" | "pending")));
     if ctx.migrations_deferred() && !read_only {
         return Err(EngineError::Unsupported(
             "sync recovery is pending; inspect sync-resolve list and recover before editing".into(),
@@ -41,20 +43,64 @@ pub fn dispatch(ctx: &mut Context, id: &str, params: &Params) -> Result<Outcome>
             "command '{id}' is not available for this catalogue"
         )));
     }
-    run_atomic(ctx, id, |ctx| cmd.run(ctx, params))
+    let writes_media = media_operation::writes_media(id, params);
+    let changes_paths = media_operation::changes_media_paths(id, params);
+    let _file_lock = if writes_media {
+        media_operation::require_writable(ctx)?;
+        Some(media_operation::lock(ctx)?)
+    } else {
+        None
+    };
+    let result = run_atomic_with_lock(ctx, id, writes_media || changes_paths, |ctx| {
+        if changes_paths && ctx.media_operation_pending()? {
+            return Err(media_operation::recovery_required());
+        }
+        cmd.run(ctx, params)
+    });
+    if writes_media {
+        match result {
+            Ok(outcome) => {
+                media_operation::finish(ctx)?;
+                Ok(outcome)
+            }
+            Err(error) if ctx.media_operation_pending().unwrap_or(false) => {
+                Err(EngineError::Unsupported(format!(
+                    "{error}; {}",
+                    media_operation::recovery_required()
+                )))
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        result
+    }
 }
 
 /// Engine commands commit as a unit, including writes performed before an
 /// error or panic. Sync uses a separate dispatcher and file-replacement policy.
+#[cfg(test)]
 fn run_atomic(
     ctx: &mut Context,
     id: &str,
     run: impl FnOnce(&mut Context) -> Result<Outcome>,
 ) -> Result<Outcome> {
+    run_atomic_with_lock(ctx, id, false, run)
+}
+
+fn run_atomic_with_lock(
+    ctx: &mut Context,
+    id: &str,
+    immediate: bool,
+    run: impl FnOnce(&mut Context) -> Result<Outcome>,
+) -> Result<Outcome> {
     use icatalog_catalog::CatalogError;
     ctx.catalog()
         .connection()
-        .execute_batch("BEGIN DEFERRED")
+        .execute_batch(if immediate && !ctx.is_read_only() {
+            "BEGIN IMMEDIATE"
+        } else {
+            "BEGIN DEFERRED"
+        })
         .map_err(CatalogError::from)?;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(ctx)))
         .unwrap_or_else(|_| Err(EngineError::Internal(format!("command '{id}' panicked"))));

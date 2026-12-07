@@ -59,6 +59,7 @@ fn ids() {
             "edit",
             "collection",
             "source",
+            "folder",
             "previews",
             "preview"
         ]

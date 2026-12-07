@@ -5,6 +5,8 @@ use super::*;
 mod date_tests;
 #[path = "dialog_tests.rs"]
 mod dialog_tests;
+#[path = "folder_tests.rs"]
+mod folder_tests;
 #[path = "max_rating_tests.rs"]
 mod max_rating_tests;
 #[path = "preview_tests.rs"]

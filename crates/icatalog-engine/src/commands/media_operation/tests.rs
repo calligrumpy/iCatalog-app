@@ -1,0 +1,351 @@
+#![allow(clippy::unwrap_used)]
+
+use super::*;
+use crate::dispatch_guarded;
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    ctx: Context,
+    source: i64,
+    dest: i64,
+}
+
+impl Fixture {
+    fn new(second_name: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap().join("originals");
+        for name in ["a", "b", "target"] {
+            fs::create_dir_all(root.join(name)).unwrap();
+        }
+        for (relative, color) in [
+            ("a/first.png".into(), 11),
+            (format!("b/{second_name}"), 22),
+            ("target/existing.png".into(), 33),
+        ] {
+            image::RgbImage::from_pixel(8, 8, image::Rgb([color, 20, 10]))
+                .save(root.join(relative))
+                .unwrap();
+        }
+        let mut ctx = Context::open(dir.path().join("library.icatalog")).unwrap();
+        dispatch_guarded(&mut ctx, "init", &Params::new()).unwrap();
+        dispatch_guarded(
+            &mut ctx,
+            "import",
+            Params::new().set("path", root.to_str().unwrap()),
+        )
+        .unwrap();
+        let source = ctx.catalog().all_sources().unwrap().first().unwrap().id;
+        let dest = ctx
+            .catalog()
+            .folder_by_source_path(source, "target")
+            .unwrap()
+            .unwrap()
+            .id;
+        Self {
+            _dir: dir,
+            root,
+            ctx,
+            source,
+            dest,
+        }
+    }
+
+    fn asset_id(&self, path: &str) -> i64 {
+        let path: PathBuf = self.root.join(path).components().collect();
+        self.ctx
+            .catalog()
+            .asset_by_path(path.to_str().unwrap())
+            .unwrap()
+            .unwrap()
+            .id
+    }
+
+    fn params(&self, ids: &str) -> Params {
+        let mut params = Params::new();
+        params
+            .set("action", "move")
+            .set("parent", self.dest.to_string())
+            .set("assets", ids);
+        params
+    }
+
+    fn pending(&mut self, action: &str) -> Result<Outcome> {
+        dispatch_guarded(&mut self.ctx, "folder", Params::new().set("action", action))
+    }
+}
+
+#[test]
+fn interrupted_batch_verifies_every_destination_and_only_resumes_when_writable() {
+    let mut f = Fixture::new("second.png");
+    let path = f.ctx.path().to_owned();
+    let id = require_catalogue(&f.ctx).unwrap().id;
+    let first = f.asset_id("a/first.png");
+    let second = f.asset_id("b/second.png");
+    let request = request("move", &f.params(&format!("{first},{second}"))).unwrap();
+    let root = Root::open(&f.ctx, f.source).unwrap();
+    let journal = prepare(&f.ctx, id, root, request).unwrap();
+    write_journal(&f.ctx, &journal, false).unwrap();
+    fs::rename(f.root.join("a/first.png"), f.root.join("target/first.png")).unwrap();
+    f.ctx = Context::open_existing(path).unwrap();
+    assert!(f.ctx.media_operation_pending().unwrap());
+    assert!(f.pending("pending").unwrap().render().contains("first.png"));
+
+    f.ctx.set_media_read_only(true);
+    assert!(f
+        .pending("recover")
+        .unwrap_err()
+        .to_string()
+        .contains("originals are protected"));
+    f.ctx.set_media_read_only(false);
+    assert!(f.pending("cancel").is_err());
+    assert!(dispatch_guarded(&mut f.ctx, "update", &Params::new())
+        .unwrap_err()
+        .to_string()
+        .contains("file operation is pending"));
+
+    let collision = f.root.join("target/second.png");
+    fs::write(&collision, b"new arrival").unwrap();
+    assert!(f
+        .pending("recover")
+        .unwrap_err()
+        .to_string()
+        .contains("ambiguous"));
+    assert_eq!(fs::read(&collision).unwrap(), b"new arrival");
+    assert!(f.root.join("b/second.png").is_file());
+    fs::remove_file(collision).unwrap();
+
+    let before = f.ctx.catalog().asset(first).unwrap().unwrap();
+    let collection = f.ctx.catalog().insert_collection("Retain").unwrap();
+    f.ctx
+        .catalog()
+        .add_to_collection(collection, before.id)
+        .unwrap();
+    dispatch_guarded(
+        &mut f.ctx,
+        "edit",
+        Params::new()
+            .set("id", first.to_string())
+            .set("rating", "4"),
+    )
+    .unwrap();
+    f.pending("recover").unwrap();
+    dispatch_guarded(&mut f.ctx, "update", &Params::new()).unwrap();
+    let after = f.ctx.catalog().asset(first).unwrap().unwrap();
+    assert_eq!(before.uid, after.uid);
+    assert_eq!(after.folder_id, Some(f.dest));
+    assert_eq!(
+        f.ctx.catalog().annotation(first).unwrap().unwrap().rating,
+        4
+    );
+    assert_eq!(
+        f.ctx.catalog().collection_assets(collection).unwrap(),
+        [first]
+    );
+    assert!(!f.ctx.media_operation_pending().unwrap());
+    assert!(f.root.join("target/second.png").is_file());
+    assert!(!f.root.join("b/second.png").exists());
+}
+
+#[test]
+fn failed_commit_keeps_moved_file_and_recovery_journal() {
+    let mut f = Fixture::new("second.png");
+    let first = f.asset_id("a/first.png");
+    let before = f.ctx.catalog().asset(first).unwrap().unwrap();
+    f.ctx.catalog().connection().execute_batch(
+        "CREATE TABLE delayed_failure (id INTEGER REFERENCES asset(id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER fail_location_commit AFTER UPDATE OF path ON asset
+         BEGIN INSERT INTO delayed_failure VALUES (-1); END;",
+    ).unwrap();
+
+    let params = f.params(&first.to_string());
+    let error = dispatch_guarded(&mut f.ctx, "folder", &params).unwrap_err();
+    assert!(error.to_string().contains("FOREIGN KEY"));
+    assert_eq!(f.ctx.catalog().asset(first).unwrap(), Some(before));
+    assert!(!f.root.join("a/first.png").exists());
+    assert!(f.root.join("target/first.png").is_file());
+    assert!(f.ctx.media_operation_pending().unwrap());
+
+    f.ctx
+        .catalog()
+        .connection()
+        .execute_batch("DROP TRIGGER fail_location_commit")
+        .unwrap();
+    f.pending("recover").unwrap();
+    assert!(!f.ctx.media_operation_pending().unwrap());
+    assert_eq!(
+        f.ctx.catalog().asset(first).unwrap().unwrap().folder_id,
+        Some(f.dest)
+    );
+}
+
+#[test]
+fn rejects_folded_destination_collision_and_replaced_original_before_journalling() {
+    let mut f = Fixture::new("FIRST.PNG");
+    let first = f.asset_id("a/first.png");
+    let second = f.asset_id("b/FIRST.PNG");
+    let params = f.params(&format!("{first},{second}"));
+    assert!(dispatch_guarded(&mut f.ctx, "folder", &params)
+        .unwrap_err()
+        .to_string()
+        .contains("multiple selected files"));
+    fs::write(f.root.join("a/first.png"), b"file edited after import").unwrap();
+    let params = f.params(&first.to_string());
+    assert!(dispatch_guarded(&mut f.ctx, "folder", &params)
+        .unwrap_err()
+        .to_string()
+        .contains("refresh it before moving"));
+    assert!(!f.ctx.media_operation_pending().unwrap());
+    assert!(f.root.join("a/first.png").is_file());
+    assert!(!f.root.join("target/first.png").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn permission_failure_can_be_cancelled_without_touching_originals() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut f = Fixture::new("second.png");
+    let first = f.asset_id("a/first.png");
+    let target = f.root.join("target");
+    let permissions = fs::metadata(&target).unwrap().permissions();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o555)).unwrap();
+    // A test runner with privileged filesystem access cannot exercise EACCES.
+    if fs::write(target.join("permission-test"), b"test").is_ok() {
+        return;
+    }
+    let params = f.params(&first.to_string());
+    let error = dispatch_guarded(&mut f.ctx, "folder", &params).unwrap_err();
+    assert!(error.to_string().contains("Permission denied"));
+    assert!(f.ctx.media_operation_pending().unwrap());
+    f.pending("cancel").unwrap();
+    assert!(!f.ctx.media_operation_pending().unwrap());
+    assert!(f.root.join("a/first.png").is_file());
+    assert!(!target.join("first.png").exists());
+    fs::set_permissions(&target, permissions).unwrap();
+}
+
+#[test]
+fn a_staged_sync_blocks_folder_writes_from_an_older_context() {
+    let mut f = Fixture::new("second.png");
+    let first = f.asset_id("a/first.png");
+    let id = require_catalogue(&f.ctx).unwrap().id;
+    let state = icatalog_catalog::sync_state::SyncStateDb::open(f.ctx.path(), &id, true).unwrap();
+    state
+        .connection()
+        .execute_batch(
+            "CREATE TABLE sync_recovery (singleton INTEGER PRIMARY KEY, phase TEXT NOT NULL);
+         INSERT INTO sync_recovery VALUES (1, 'snapshot_ready');",
+        )
+        .unwrap();
+    assert!(!f.ctx.migrations_deferred());
+    let params = f.params(&first.to_string());
+    let error = dispatch_guarded(&mut f.ctx, "folder", &params).unwrap_err();
+    assert!(error.to_string().contains("interrupted sync snapshot"));
+    assert!(!f.ctx.media_operation_pending().unwrap());
+    assert!(f.root.join("a/first.png").is_file());
+}
+
+#[test]
+fn a_missing_case_alias_blocks_moves_and_a_nested_source_blocks_its_ancestor() {
+    let mut f = Fixture::new("second.png");
+    let first = f.asset_id("a/first.png");
+    let alias = f.root.join("target/FIRST.PNG");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([44, 20, 10]))
+        .save(&alias)
+        .unwrap();
+    dispatch_guarded(&mut f.ctx, "update", &Params::new()).unwrap();
+    fs::remove_file(&alias).unwrap();
+    let params = f.params(&first.to_string());
+    assert!(dispatch_guarded(&mut f.ctx, "folder", &params)
+        .unwrap_err()
+        .to_string()
+        .contains("already catalogued"));
+
+    let nested = f.root.join("a");
+    dispatch_guarded(
+        &mut f.ctx,
+        "import",
+        Params::new().set("path", nested.to_str().unwrap()),
+    )
+    .unwrap();
+    let folder = f
+        .ctx
+        .catalog()
+        .folder_by_source_path(f.source, "a")
+        .unwrap()
+        .unwrap();
+    assert!(dispatch_guarded(
+        &mut f.ctx,
+        "folder",
+        Params::new()
+            .set("action", "rename")
+            .set("id", folder.id.to_string())
+            .set("name", "other")
+    )
+    .unwrap_err()
+    .to_string()
+    .contains("source or catalogue boundary"));
+    assert!(nested.join("first.png").is_file());
+    assert!(!f.ctx.media_operation_pending().unwrap());
+}
+
+#[test]
+fn recovery_after_commit_only_clears_the_journal() {
+    let mut f = Fixture::new("second.png");
+    let first = f.asset_id("a/first.png");
+    let params = f.params(&first.to_string());
+    f.ctx
+        .catalog()
+        .connection()
+        .execute_batch("BEGIN IMMEDIATE")
+        .unwrap();
+    ManageFolders.run(&mut f.ctx, &params).unwrap();
+    f.ctx
+        .catalog()
+        .connection()
+        .execute_batch("COMMIT")
+        .unwrap();
+    let generation = require_catalogue(&f.ctx).unwrap().generation;
+    assert!(f.ctx.media_operation_pending().unwrap());
+    f.pending("recover").unwrap();
+    assert_eq!(require_catalogue(&f.ctx).unwrap().generation, generation);
+    assert_eq!(
+        f.ctx.catalog().asset(first).unwrap().unwrap().folder_id,
+        Some(f.dest)
+    );
+    assert!(f.root.join("target/first.png").is_file());
+    assert!(!f.ctx.media_operation_pending().unwrap());
+}
+
+#[test]
+fn a_subfolder_cannot_take_the_name_of_its_catalogue_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let mut ctx = Context::open(root.join("library.icatalog")).unwrap();
+    dispatch_guarded(&mut ctx, "init", &Params::new()).unwrap();
+    dispatch_guarded(
+        &mut ctx,
+        "import",
+        Params::new().set("path", root.to_str().unwrap()),
+    )
+    .unwrap();
+    let source = ctx.catalog().all_sources().unwrap().first().unwrap().id;
+    let folder = ctx
+        .catalog()
+        .folder_by_source_path(source, "")
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let error = dispatch_guarded(
+        &mut ctx,
+        "folder",
+        Params::new()
+            .set("action", "create")
+            .set("parent", folder.to_string())
+            .set("name", "LIBRARY.icatalog.media-operation.json"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("catalogue boundary"));
+    assert!(!ctx.media_operation_pending().unwrap());
+}

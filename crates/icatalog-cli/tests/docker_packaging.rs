@@ -28,6 +28,17 @@ mod unix {
         output
     }
 
+    #[track_caller]
+    fn originals_protected(output: Output) {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            text(&output.stderr)
+                .to_lowercase()
+                .contains("originals are protected"),
+            "{output:?}"
+        );
+    }
+
     #[test]
     fn image_build_rejects_bad_targets_and_missing_or_corrupt_binaries() {
         let scratch = tempfile::tempdir().unwrap();
@@ -106,6 +117,8 @@ mod unix {
                 "1000:1000",
                 "--cap-drop=ALL",
                 "--security-opt=no-new-privileges",
+                "--env",
+                "ICATALOG_READ_ONLY_MEDIA=true",
                 "--network",
                 &self.network,
                 "--mount",
@@ -338,6 +351,19 @@ mod unix {
             &containers.catalogue,
             &["import", catalogue, "--path", "/media"],
         ));
+        originals_protected(containers.cli(
+            &containers.catalogue,
+            &[
+                "folder",
+                catalogue,
+                "create",
+                "--parent",
+                "1",
+                "--name",
+                "forbidden",
+            ],
+        ));
+        assert!(!containers.media.join("forbidden").exists());
         success(containers.cli(&containers.catalogue, &["previews", catalogue, "external"]));
         success(containers.cli(&containers.catalogue, &["previews", catalogue, "generate"]));
         let previews: Vec<_> = std::fs::read_dir(containers.catalogue.join("previews"))
@@ -504,6 +530,20 @@ mod unix {
             exported_rules
         );
         if containers.compose_override.is_some() {
+            originals_protected(containers.compose(&[
+                "run",
+                "--rm",
+                "--no-deps",
+                "icatalog",
+                "folder",
+                catalogue,
+                "create",
+                "--parent",
+                "1",
+                "--name",
+                "forbidden-compose",
+            ]));
+            assert!(!containers.media.join("forbidden-compose").exists());
             let media_write = containers.engine(&[
                 "exec",
                 &containers.server,

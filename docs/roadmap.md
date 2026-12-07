@@ -10,6 +10,8 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 ## 2. Done
 
+- **Folder operations and Protect originals (D146)** — CLI and desktop can create and rename subfolders and move originals within a single source. The engine preserves asset identity and records interruptions for explicit recovery. Desktop Settings, a launch flag and the Docker environment can protect originals while catalogue editing stays available.
+
 - **Reveal originals (D145)** — the Grid and List asset menus can show an accessible original in Finder, Explorer or the Linux file manager.
 - **Refresh a single asset (D144)** — Grid and List offer Refresh on the asset context menu. The CLI exposes the same command. Refresh checks the selected original and applies Update's metadata and thumbnail handling without scanning its folder.
 - **Source management (D143)** — manage whole imported roots through the desktop Folders panel or the `source` CLI command. Inspection works on replicas. Rename preserves the label across reimport. Relink verifies originals and preserves asset identity, while Forget offers to keep entries in Unassigned or remove them from the catalogue.
@@ -29,7 +31,7 @@ Desktop asset context menus can open an accessible original in the system defaul
 
 ## 3. Implemented milestones and remaining gaps
 
-- **M2 engine + CLI** — *landed:* the `icatalog-engine` command registry + `dispatch_guarded` panic guard; the `icatalog` commands `init`, `open`, `import` (D13, now source-rooted folders with `--kind`, D21), `list`, `find`, `status`, `update` (D14, offline sources are not marked missing, D21), `edit` (D16), `previews` generation/storage actions (D20/D44) and `collection` actions including delete (D25/D125 and later Collection decisions; `list`/`find --collection`); the layer test; `icatalog-media` raster ingest (`image`), EXIF (`kamadak-exif`) and grid thumbnails; per-reason skip reporting in `import`/`update`; the adversarial-params fuzz test (`crates/icatalog-engine/tests/adversarial.rs`); non-UTF-8 OS arguments are handled without a CLI panic (D61). *Open:* dedicated subfolder commands, legacy `.ivc`/`.mpcatalog` import (deprioritised) and the PICT pixel decoder (`ivc` work, tracked in `ivc-file-research/AGENTS.md`).
+- **M2 engine + CLI** — *landed:* the `icatalog-engine` command registry + `dispatch_guarded` panic guard; the `icatalog` commands `init`, `open`, `import` (D13, now source-rooted folders with `--kind`, D21), `list`, `find`, `status`, `update` (D14, offline sources are not marked missing, D21), `edit` (D16), `previews` generation/storage actions (D20/D44) and `collection` actions including delete (D25/D125 and later Collection decisions; `list`/`find --collection`); the layer test; `icatalog-media` raster ingest (`image`), EXIF (`kamadak-exif`) and grid thumbnails; per-reason skip reporting in `import`/`update`; the adversarial-params fuzz test (`crates/icatalog-engine/tests/adversarial.rs`); non-UTF-8 OS arguments are handled without a CLI panic (D61). *Open:* legacy `.ivc`/`.mpcatalog` import (deprioritised) and the PICT pixel decoder (`ivc` work, tracked in `ivc-file-research/AGENTS.md`).
 - **M4 egui (desktop)** — *landed:* `icatalog-ui`, a thin native egui shell (D15) that browses assets, shows a stored thumbnail + metadata, edits rating/label/keywords, and dispatches `init`/`import`/`update`/`edit`/`collection` as engine commands. The left panel has a source-rooted folder tree grouped under collapsible device headers (D21; selecting a device shows all its sources' assets), the centre a grid/list view with search, and the right a details panel. Selecting a folder includes all descendants, including collapsed branches, and search narrows the subtree (D43). Manual Collections can be created through the sidebar's New Collection modal (D26), show catalogue-wide asset counts (D30), and are selected in the sidebar, with grid/list drag-and-drop (D27), multiple asset selection and tri-state collection membership checkboxes in the context submenu (D29). Shift-click ranges and Ctrl/⌘-click toggles combine selected collections without duplicate assets (D28). *Open:* the wasm build (trunk + wasm-bindgen; the target is not installed and no wasm status is claimed).
 - **D139 multi-asset annotations** — *landed:* Desktop Details supports rating, Label and keyword addition for multiple selected assets through one atomic edit command. Shared values are shown directly and differing values are marked Mixed. The CLI accepts `edit --assets` for the same operation.
 - **M3 sync** — *landed (D20/D44/D125):* protocol v2 server-authoritative catalogue sync, direct `clone` setup without a manual copy (D45), desktop Connect/Clone and explicit Sync dialogs with remembered local addresses (D46), revision-checked rating/label/keyword and Collection uploads including replica-originated deletion, an embedded replica baseline, idle no-ops, reported per-entity conflicts with draft backups and idempotent lost-response retry. Snapshot POSTs are retired. Server data writes advance generation transactionally; consistent downloads are checked for integrity, foreign keys and header/database agreement before backup and replacement. Collection UIDs distinguish concurrent creations; v10 tombstones protect deletion retries. Explicit `previews status|generate|external|embed` manages oriented 1920-pixel JPEGs with embedded/external storage; referenced previews are fetched using GET only and verified/cached by SHA-256. Replica media writes are blocked; annotation/Collection editing stays available. NAS packaging includes static archives (D58) and Docker/Compose (D60). Both NAS archives shipped in v0.2.0. *Open:* incremental catalogue pulls, automatic background sync, preview garbage collection and container publication. D100 supplies systemd service setup; D101 supplies stored-preview viewing.
@@ -142,8 +144,7 @@ margin; panel content insets and docking resize handles remain.
 
 ## 4. Next
 
-Close the remaining M2/M3 gaps: dedicated subfolder commands, incremental
-catalogue pulls and the Collection conversion/recovery operations listed below. Legacy
+Close the remaining M2/M3 gaps: incremental catalogue pulls and the Collection conversion/recovery operations listed below. Legacy
 catalogue import remains deprioritised. Install `wasm32-unknown-unknown` and run
 the first wasm check before claiming browser compatibility.
 
@@ -156,7 +157,7 @@ these remaining tasks.
 
 ## 5. Open backlog
 
-- Engine/CLI: dedicated subfolder commands and automatic volume identification. Legacy `.ivc`/`.mpcatalog` import mapping and PICT pixel decoding remain deprioritised.
+- Engine/CLI: automatic volume identification. Legacy `.ivc`/`.mpcatalog` import mapping and PICT pixel decoding remain deprioritised.
 - Media: sidecar XMP, HEIC/AVIF, video and broader D105 coverage/fixtures. Remaining creative-document families are listed below.
 - Validation: representative media-library benchmarks, native Windows/Linux GUI interaction and self-hosted native workflow execution. D121 native build/package qualification is complete.
 - Distribution: container registry publication, macOS Developer ID signing/notarization and Windows publisher signing.

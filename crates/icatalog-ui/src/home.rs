@@ -10,6 +10,7 @@ pub(super) struct Home {
     recent: recent::Controller,
     workspace: workspace::Controller,
     appearance: appearance::Controller,
+    protect_launch: bool,
     applications: applications::Controller,
     pub(super) status: String,
     #[cfg(target_os = "macos")]
@@ -28,6 +29,7 @@ impl Home {
             recent: std::mem::take(&mut app.recent),
             workspace: std::mem::take(&mut app.workspace),
             appearance: std::mem::take(&mut app.appearance),
+            protect_launch: app.protect_launch,
             applications: std::mem::take(&mut app.applications),
             status: "Closed catalogue.".into(),
             #[cfg(target_os = "macos")]
@@ -52,6 +54,7 @@ impl Home {
             recent,
             workspace: workspace::Controller::default(),
             appearance: appearance::Controller::default(),
+            protect_launch: false,
             applications: applications::Controller::default(),
             status: String::new(),
             #[cfg(target_os = "macos")]
@@ -59,7 +62,7 @@ impl Home {
         }
     }
 
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, protect_launch: bool) -> Self {
         typography::configure(&cc.egui_ctx);
         interaction::configure(&cc.egui_ctx);
         let (tx, menu_events) = std::sync::mpsc::channel();
@@ -74,6 +77,7 @@ impl Home {
             recent: recent::Controller::load_default(),
             workspace: workspace::Controller::load_default(),
             appearance,
+            protect_launch,
             applications: applications::Controller::load_default(),
             status: String::new(),
             #[cfg(target_os = "macos")]
@@ -144,6 +148,8 @@ impl Home {
         }
         app.workspace = std::mem::take(&mut self.workspace);
         app.appearance = std::mem::take(&mut self.appearance);
+        app.protect_launch = self.protect_launch;
+        app.apply_media_protection();
         app.applications = std::mem::take(&mut self.applications);
         app.recent = std::mem::take(&mut self.recent);
         app.update_check = std::mem::take(&mut self.update_check);

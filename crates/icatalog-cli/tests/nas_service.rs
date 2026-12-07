@@ -201,6 +201,8 @@ impl Drop for Server {
 fn start(directory: &Path, port: u16) -> Server {
     let mut server = Server(
         service_command(UNIT, directory, port)
+            // Exercise the same originals policy as the supplied Docker service.
+            .env("ICATALOG_READ_ONLY_MEDIA", "true")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

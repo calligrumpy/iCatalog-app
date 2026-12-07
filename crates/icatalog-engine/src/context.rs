@@ -12,6 +12,7 @@ pub struct Context {
     path: PathBuf,
     catalog: icatalog_catalog::Catalog,
     read_only: bool,
+    media_read_only: bool,
     migrations_deferred: bool,
     progress: Option<std::sync::Arc<dyn Fn(SyncProgress) + Send + Sync>>,
     scan_progress: Option<Arc<dyn Fn(ScanProgress) + Send + Sync>>,
@@ -25,6 +26,7 @@ impl Context {
             path: PathBuf::from(":memory:"),
             catalog: icatalog_catalog::Catalog::open_in_memory()?,
             read_only: false,
+            media_read_only: false,
             migrations_deferred: false,
             progress: None,
             scan_progress: None,
@@ -39,6 +41,7 @@ impl Context {
             path: path.as_ref().to_path_buf(),
             catalog: icatalog_catalog::Catalog::open_in_memory()?,
             read_only: false,
+            media_read_only: false,
             migrations_deferred: false,
             progress: None,
             scan_progress: None,
@@ -54,6 +57,7 @@ impl Context {
             path,
             catalog,
             read_only: false,
+            media_read_only: false,
             migrations_deferred,
             progress: None,
             scan_progress: None,
@@ -77,6 +81,7 @@ impl Context {
             path,
             catalog,
             read_only: false,
+            media_read_only: false,
             migrations_deferred,
             progress: None,
             scan_progress: None,
@@ -92,6 +97,7 @@ impl Context {
             path,
             catalog,
             read_only: true,
+            media_read_only: false,
             migrations_deferred: false,
             progress: None,
             scan_progress: None,
@@ -101,6 +107,45 @@ impl Context {
 
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Prevent commands from changing originals or their directories.
+    pub fn set_media_read_only(&mut self, protect: bool) {
+        self.media_read_only = protect;
+    }
+
+    pub fn media_read_only(&self) -> bool {
+        self.media_read_only
+    }
+
+    /// A pending media operation requires explicit inspection and recovery.
+    pub fn media_operation_pending(&self) -> Result<bool> {
+        crate::commands::media_operation::pending(self)
+    }
+
+    /// Block operations that would replace the catalogue while paths are pending.
+    pub fn require_no_pending_media_operation(&self) -> Result<()> {
+        if self.media_operation_pending()? {
+            return Err(crate::commands::media_operation::recovery_required());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_no_pending_sync_snapshot(&self, catalogue_id: &str) -> Result<()> {
+        use icatalog_catalog::sync_state::{companion_path, SyncStateDb};
+        match std::fs::symlink_metadata(companion_path(&self.path)?) {
+            Ok(_)
+                if SyncStateDb::open(&self.path, catalogue_id, false)?
+                    .snapshot_recovery_pending()? =>
+            {
+                Err(EngineError::Unsupported(
+                    "recover the interrupted sync snapshot before managing files".into(),
+                ))
+            }
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// The main file is held read-only until an interrupted sync snapshot has
@@ -263,7 +308,10 @@ impl Context {
     /// then reopen it. On failure the existing file is left in place and the
     /// connection is reopened. Used by the sync client's download-and-swap.
     pub fn replace_catalogue_file(&mut self, temp: &Path) -> Result<()> {
-        self.ensure_replaceable_path()?;
+        // Keep file operations out of the gap between closing SQLite's writer
+        // reservation and publishing the replacement.
+        let _media_lock = crate::commands::media_operation::lock(self)?;
+        self.require_no_pending_media_operation()?;
         let placeholder = icatalog_catalog::Catalog::open_in_memory()?;
         let old = std::mem::replace(&mut self.catalog, placeholder);
         drop(old);
@@ -308,4 +356,16 @@ fn open_catalogue(path: &Path, create: bool) -> Result<(icatalog_catalog::Catalo
         icatalog_catalog::Catalog::open_existing(path)?
     };
     Ok((catalog, false))
+}
+
+/// Process policy shared by CLI and desktop. A malformed value fails closed.
+pub fn media_protection_from_env() -> Result<bool> {
+    match std::env::var("ICATALOG_READ_ONLY_MEDIA") {
+        Ok(value) if value == "true" => Ok(true),
+        Ok(value) if value == "false" => Ok(false),
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        _ => Err(EngineError::BadParam(
+            "ICATALOG_READ_ONLY_MEDIA must be true or false".into(),
+        )),
+    }
 }

@@ -25,7 +25,7 @@ pub use command::{
     SyncOutcome, SyncPhase, SyncProgress, SyncResolveResult, SyncRules, SyncRunResult,
     SyncSharedField, SyncValue,
 };
-pub use context::Context;
+pub use context::{media_protection_from_env, Context};
 pub use error::{EngineError, Result};
 pub use params::Params;
 pub use registry::{command_ids, commands, dispatch, dispatch_guarded, find_command};

@@ -26,6 +26,18 @@ impl App {
             && ui
                 .add_enabled(manage_enabled, egui::Button::new(source_ui::MANAGE))
                 .clicked();
+        let recover = self.media_operation_pending
+            && ui
+                .add_enabled(
+                    !self.workspace_blocked(),
+                    egui::Button::new("Recover File Operation…"),
+                )
+                .clicked();
+        let folder_write_error = self.folder_write_error(false).or_else(|| {
+            self.workspace_blocked()
+                .then_some("Close the current dialog first.")
+        });
+        let mut folder_action = None;
         let mut manage_root = None;
         let mut sel = self.folder_sel.clone();
         if navigation::row(
@@ -174,23 +186,71 @@ impl App {
                     if row.clicked() {
                         *state.selected = FolderSelection::Folder(f.id);
                     }
-                    if let Some(id) = f.source_id.filter(|id| {
-                        parent.is_none()
-                            && f.path.as_deref() == Some("")
-                            && devices.contains_key(id)
-                    }) {
+                    if let Some(source) = f
+                        .source_id
+                        .filter(|id| f.path.is_some() && devices.contains_key(id))
+                    {
+                        let source_root = f.path.as_deref() == Some("");
                         row.context_menu(|ui| {
-                            if ui
-                                .add_enabled(
-                                    state.manage_enabled,
-                                    egui::Button::new("Manage Source…"),
+                            if source_root
+                                && parent.is_none()
+                                && ui
+                                    .add_enabled(
+                                        state.manage_enabled,
+                                        egui::Button::new("Manage Source…"),
+                                    )
+                                    .clicked()
+                            {
+                                *state.manage_root = Some(source);
+                                ui.close();
+                            }
+                            if folder_ui::action_button(
+                                ui,
+                                "New Subfolder…",
+                                state.folder_write_error,
+                            )
+                            .clicked()
+                            {
+                                *state.folder_action = Some(folder_ui::TreeAction::Create(f.id));
+                                ui.close();
+                            }
+                            if !source_root
+                                && folder_ui::action_button(
+                                    ui,
+                                    "Rename Folder…",
+                                    state.folder_write_error,
                                 )
                                 .clicked()
                             {
-                                *state.manage_root = Some(id);
+                                *state.folder_action = Some(folder_ui::TreeAction::Rename(f.id));
                                 ui.close();
                             }
                         });
+                        if state.folder_write_error.is_none()
+                            && row
+                                .dnd_hover_payload::<DraggedAsset>()
+                                .is_some_and(|asset| {
+                                    asset
+                                        .move_selection
+                                        .as_ref()
+                                        .is_some_and(|selection| selection.can_target(f))
+                                })
+                        {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                            ui.painter().rect_stroke(
+                                row.rect.expand(2.0),
+                                3.0,
+                                ui.visuals().selection.stroke,
+                                egui::StrokeKind::Outside,
+                            );
+                            if let Some(selection) = row
+                                .dnd_release_payload::<DraggedAsset>()
+                                .and_then(|asset| asset.move_selection.clone())
+                            {
+                                *state.folder_action =
+                                    Some(folder_ui::TreeAction::Drop(selection, f.id));
+                            }
+                        }
                     }
                 });
                 if state.expanded.contains(&f.id) {
@@ -206,6 +266,8 @@ impl App {
             selected: &mut sel,
             manage_enabled,
             manage_root: &mut manage_root,
+            folder_write_error,
+            folder_action: &mut folder_action,
         };
         egui::ScrollArea::vertical()
             .id_salt("folder_tree")
@@ -221,6 +283,10 @@ impl App {
         }
         if manage_all || manage_root.is_some() {
             self.open_source_manager(manage_root);
+        } else if recover {
+            self.inspect_folder_recovery();
+        } else if let Some(action) = folder_action {
+            self.open_folder_tree_action(action);
         }
     }
 
@@ -231,6 +297,7 @@ impl App {
             || self.create_collection.is_some()
             || self.delete_collection.is_some()
             || self.source_dialog.is_some()
+            || self.folder_dialog.is_some()
             || self.sync_dialog.is_some()
             || self.conflict_dialog.is_some()
             || self.sync_decision.is_some()

@@ -83,7 +83,7 @@ People trust iCatalog with catalogues of their life's photos, and a crash can lo
 
 Requirements: start and update a catalogue from a CLI, and install that CLI on a NAS (bare metal or Docker). The CLI and the `serve` service EXIST (D18); native static musl build/archive tasks and CI jobs EXIST (D58; native x86-64/ARM64 hosted checks and v0.2.0 release publication passed). Docker/Compose packaging EXISTS (D60); images are built locally, with no registry publication.
 
-`icatalog` subcommands (`icatalog init|open|check-updates|import|list|find|update|refresh|source|edit|collection|previews|preview|clone|sync|sync-check|sync-resolve|serve|status`; `update` (D14), `edit` (D16) and `sync`/`serve` (D18) EXIST; D99 check/recovery and D142 release-check commands EXIST) (each maps to a command):
+`icatalog` subcommands (`icatalog init|open|check-updates|import|list|find|update|refresh|source|folder|edit|collection|previews|preview|clone|sync|sync-check|sync-resolve|serve|status`; `update` (D14), `edit` (D16) and `sync`/`serve` (D18) EXIST; D99 check/recovery and D142 release-check commands EXIST) (each maps to a command):
 
 | Subcommand | Purpose |
 |---|---|
@@ -94,6 +94,7 @@ Requirements: start and update a catalogue from a CLI, and install that CLI on a
 | `list` / `find <query>` | Browse and search items (name, path, keyword, rating, label, date); name/path substring searches handle Unicode case variants (D83); `find --rating 0` includes all assets and `--label 0` includes assets without annotations |
 | `update <catalogue> [--path <dir>]` | EXISTS (D14): rescan folders for added/changed/missing files |
 | `source <catalogue> <action>` | EXISTS (D143): list/show imported roots, rename, relink with verified originals, or forget and keep/remove catalogue entries. Relink and Forget require preview confirmation. Desktop Folders → Manage Sources… uses the same commands. |
+| `folder <catalogue> <action>` | EXISTS (D146): list, create, rename and move within one imported source, plus pending, recover and cancel for interrupted file operations. `--read-only-media` and desktop Protect originals block writes to originals while allowing catalogue edits. |
 | `refresh <catalogue> --id <asset>` | EXISTS (D144): check one original and refresh its metadata and thumbnail if needed. Grid/List asset menus offer the same action. |
 | `edit <catalogue> --id <id> \| --assets <ids> [--rating 0-5] [--label 0-7] [--keyword <names>] [--keyword-exact <name>] [--remove-keyword <names>] [--remove-keyword-exact <name>] [--clear-keywords true]` | EXISTS (D16/D139): set one or several assets' user annotations atomically; exact options preserve commas in one keyword; unchanged rating/label values do not write (D82) |
 | `collection <catalogue> <action>` | EXISTS (D25/D35/D36/D37/D38/D125): manual and Smart Collections; `list`, `create --name <name>`, `create-smart --name <name> <rules>`, `preview-smart <rules>` (read-only count/summary, D37), `rename --id <collection> --name <name>`, `delete --id <collection>`, `rules --id <collection>`, `set-rules --id <collection> [--name <name>] <rules>`, `show --id <collection>`, `add/remove --id <collection> --asset <asset>` (manual only); `list`/`find --collection <id>` browse members |

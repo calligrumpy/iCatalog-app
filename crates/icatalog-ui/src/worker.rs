@@ -86,6 +86,15 @@ impl Worker {
     }
 
     pub fn start(path: PathBuf, id: String, params: Params) -> std::io::Result<Self> {
+        Self::start_with_media_protection(path, id, params, false)
+    }
+
+    pub fn start_with_media_protection(
+        path: PathBuf,
+        id: String,
+        params: Params,
+        media_read_only: bool,
+    ) -> std::io::Result<Self> {
         let progress = LatestProgress::default();
         let progress_sink = progress.clone();
         let scan_progress = LatestScanProgress::default();
@@ -101,6 +110,7 @@ impl Worker {
             .spawn(move || {
                 let read_only = matches!(id.as_str(), "sync-check" | "preview")
                     || source_inspection
+                    || (id == "folder" && matches!(params.get("action"), Some("list" | "pending")))
                     || (id == "sync-resolve"
                         && matches!(params.get("action"), Some("list" | "show")));
                 let mut context = match id.as_str() {
@@ -109,6 +119,7 @@ impl Worker {
                     _ if read_only => Context::open_read_only(&path)?,
                     _ => open_initialized_existing(&path)?,
                 };
+                context.set_media_read_only(media_read_only);
                 context.set_progress_sink(Some(std::sync::Arc::new(move |event| {
                     progress_sink.store(event);
                 })));

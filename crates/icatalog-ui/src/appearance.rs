@@ -1,4 +1,4 @@
-//! Computer-local appearance preferences, independent of catalogues and sync.
+//! Computer-local desktop preferences, independent of catalogues and sync.
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -20,12 +20,15 @@ pub(super) enum Preference {
 struct Saved {
     version: u32,
     appearance: Preference,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    protect_originals: bool,
 }
 
 /// Default is intentionally in-memory so headless fixtures never use real settings.
 #[derive(Default)]
 pub(super) struct Controller {
     preference: Preference,
+    protect_originals: bool,
     path: Option<PathBuf>,
     unavailable: bool,
     warning: Option<String>,
@@ -37,7 +40,8 @@ impl Controller {
             Some(path) => Self::load(path),
             None => Self {
                 unavailable: true,
-                warning: Some("Cannot locate an absolute appearance settings directory.".into()),
+                protect_originals: true,
+                warning: Some("Cannot locate an absolute desktop settings directory.".into()),
                 ..Self::default()
             },
         }
@@ -48,12 +52,16 @@ impl Controller {
             path: Some(path.clone()),
             ..Self::default()
         };
-        match read_preference(&path) {
-            Ok(Some(preference)) => controller.preference = preference,
+        match read_settings(&path) {
+            Ok(Some(saved)) => {
+                controller.preference = saved.appearance;
+                controller.protect_originals = saved.protect_originals;
+            }
             Ok(None) => {}
             Err(error) => {
+                controller.protect_originals = true;
                 controller.warning = Some(format!(
-                    "Cannot load appearance settings: {error}. Using System; the file is unchanged."
+                    "Cannot load desktop settings: {error}. Using System appearance and protecting originals."
                 ));
             }
         }
@@ -64,6 +72,10 @@ impl Controller {
         self.preference
     }
 
+    pub fn protect_originals(&self) -> bool {
+        self.protect_originals
+    }
+
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
     }
@@ -71,19 +83,35 @@ impl Controller {
     /// Only an explicit user selection writes, including replacing invalid settings.
     /// On failure both the previous file and the active preference are retained.
     pub fn set(&mut self, preference: Preference) -> Result<(), String> {
+        self.save(preference, self.protect_originals)
+    }
+
+    pub fn set_protect_originals(&mut self, protect_originals: bool) -> Result<(), String> {
+        self.save(self.preference, protect_originals)
+    }
+
+    fn save(&mut self, preference: Preference, protect_originals: bool) -> Result<(), String> {
         let saved = if self.unavailable {
-            Err("Cannot locate an absolute appearance settings directory.".into())
+            Err("Cannot locate an absolute desktop settings directory.".into())
         } else if let Some(path) = &self.path {
-            save_preference(path, preference)
+            save_settings(
+                path,
+                Saved {
+                    version: 1,
+                    appearance: preference,
+                    protect_originals,
+                },
+            )
         } else {
             Ok(())
         };
         if let Err(error) = saved {
-            let message = format!("Cannot save appearance settings: {error}");
+            let message = format!("Cannot save desktop settings: {error}");
             self.warning = Some(message.clone());
             return Err(message);
         }
         self.preference = preference;
+        self.protect_originals = protect_originals;
         self.warning = None;
         Ok(())
     }
@@ -120,7 +148,7 @@ fn state_path(directory: PathBuf) -> Option<PathBuf> {
         .then(|| directory.join("settings.json"))
 }
 
-fn read_preference(path: &Path) -> Result<Option<Preference>, String> {
+fn read_settings(path: &Path) -> Result<Option<Saved>, String> {
     // Reject FIFOs and symlinks before opening to avoid blocking startup.
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -128,33 +156,27 @@ fn read_preference(path: &Path) -> Result<Option<Preference>, String> {
         Err(error) => return Err(error.to_string()),
     };
     if !metadata.is_file() || metadata.len() > MAX_BYTES {
-        return Err("appearance settings must be a regular file of at most 4 KiB".into());
+        return Err("desktop settings must be a regular file of at most 4 KiB".into());
     }
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
         .map_err(|error| error.to_string())?;
     if bytes.len() as u64 > MAX_BYTES {
-        return Err("appearance settings exceed 4 KiB".into());
+        return Err("desktop settings exceed 4 KiB".into());
     }
     let saved: Saved =
-        serde_json::from_slice(&bytes).map_err(|_| "invalid appearance settings".to_owned())?;
+        serde_json::from_slice(&bytes).map_err(|_| "invalid desktop settings".to_owned())?;
     if saved.version != 1 {
-        return Err("unsupported appearance settings version".into());
+        return Err("unsupported desktop settings version".into());
     }
-    Ok(Some(saved.appearance))
+    Ok(Some(saved))
 }
 
-fn save_preference(path: &Path, appearance: Preference) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or("appearance settings path has no parent")?;
+fn save_settings(path: &Path, settings: Saved) -> Result<(), String> {
+    let parent = path.parent().ok_or("desktop settings path has no parent")?;
     std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    let body = serde_json::to_vec(&Saved {
-        version: 1,
-        appearance,
-    })
-    .map_err(|error| error.to_string())?;
+    let body = serde_json::to_vec(&settings).map_err(|error| error.to_string())?;
     let temporary = icatalog_sync::util::TempPath::reserve(path, "appearance")
         .map_err(|error| error.to_string())?;
     let mut file = std::fs::OpenOptions::new()

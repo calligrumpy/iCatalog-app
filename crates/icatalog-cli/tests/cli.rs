@@ -192,6 +192,7 @@ fn non_utf8_catalogue_path_is_byte_exact_and_text_arguments_fail_cleanly() {
     if supported {
         assert!(init.status.success(), "{}", s(&init.stderr));
         let status = Command::new(binary)
+            .arg("--read-only-media")
             .arg("status")
             .arg(&path)
             .output()
@@ -374,6 +375,7 @@ fn version_and_help() {
     assert!(o.status.success());
     let out = s(&o.stdout);
     assert!(out.contains("Usage") && out.contains("init"));
+    assert!(out.contains("--read-only-media") && out.contains("ICATALOG_READ_ONLY_MEDIA"));
     // The sync registry is merged into the shell's listing.
     assert!(out.contains("sync") && out.contains("serve") && out.contains("clone"));
 }

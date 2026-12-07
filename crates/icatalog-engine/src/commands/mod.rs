@@ -5,6 +5,7 @@ mod folders;
 mod import;
 mod init;
 mod list;
+pub(crate) mod media_operation;
 mod media_root;
 mod open;
 mod original;
@@ -34,6 +35,7 @@ pub(crate) static ALL: &[&dyn Command] = &[
     &edit::Edit,
     &collection::Collection,
     &source::ManageSource,
+    &media_operation::ManageFolders,
     &previews::Previews,
     &preview::Preview,
 ];

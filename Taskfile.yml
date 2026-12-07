@@ -70,7 +70,7 @@ tasks:
 
   # CLI
   cli:run:
-    desc: Run the icatalog CLI (e.g. -- refresh photos.icatalog --id 3)
+    desc: Run the icatalog CLI (e.g. -- --read-only-media folder photos.icatalog list)
     cmds:
       - cargo run -q -p icatalog-cli -- {{.CLI_ARGS}}
 
@@ -91,7 +91,7 @@ tasks:
 
   # Desktop UI
   ui:run:
-    desc: Run the icatalog-ui desktop shell (e.g. `task ui:run -- my.sqlite`)
+    desc: Run the icatalog-ui desktop shell (e.g. -- --read-only-media my.icatalog)
     cmds:
       - cargo run -q -p icatalog-ui -- {{.CLI_ARGS}}
 

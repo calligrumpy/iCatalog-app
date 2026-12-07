@@ -357,6 +357,7 @@ impl App {
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()
             || self.source_dialog.is_some()
+            || self.folder_dialog.is_some()
             || self.sync_dialog.is_some()
             || self.ctx.is_read_only()
         {
@@ -672,7 +673,7 @@ impl App {
         if let Some(session_id) = self.recovery_session_id.as_deref() {
             params.set("session-id", session_id);
         }
-        match worker::Worker::start(self.path.clone(), "sync-resolve".into(), params) {
+        match self.start_worker(self.path.clone(), "sync-resolve", params) {
             Ok(worker) => {
                 self.worker = Some(worker);
                 self.conflict_page_pending = Some(page);
@@ -785,7 +786,7 @@ impl App {
         self.recovery_selected_collections = collections;
         let mut params = Params::new();
         params.set("action", "recover");
-        match worker::Worker::start(path, "sync-resolve".into(), params) {
+        match self.start_worker(path, "sync-resolve", params) {
             Ok(worker) => {
                 self.worker = Some(worker);
                 self.recovering_snapshot = true;
@@ -908,7 +909,7 @@ impl App {
             return;
         };
         params.set("session-id", session_id);
-        match worker::Worker::start(self.path.clone(), "sync-resolve".into(), params) {
+        match self.start_worker(self.path.clone(), "sync-resolve", params) {
             Ok(worker) => {
                 self.worker = Some(worker);
                 self.conflict_choice_pending = Some((key.to_owned(), field.to_owned(), choice));
@@ -995,7 +996,7 @@ impl App {
                 return;
             }
         };
-        match worker::Worker::start(path.clone(), "sync-resolve".into(), params) {
+        match self.start_worker(path.clone(), "sync-resolve", params) {
             Ok(worker) => {
                 self.worker = Some(worker);
                 self.sync_progress = None;
@@ -1094,11 +1095,7 @@ impl App {
             }
             return;
         }
-        match worker::Worker::start(
-            path.clone(),
-            if clone { "clone" } else { "sync" }.into(),
-            params,
-        ) {
+        match self.start_worker(path.clone(), if clone { "clone" } else { "sync" }, params) {
             Ok(worker) => {
                 self.sync_progress = None;
                 self.worker = Some(worker);
@@ -1138,6 +1135,7 @@ impl App {
         match worker::open_initialized_existing(&self.path) {
             Ok(ctx) => {
                 self.ctx = ctx;
+                self.apply_media_protection();
                 self.textures.clear();
                 self.attempted_thumbnails.clear();
                 self.thumbnail_loader.invalidate();

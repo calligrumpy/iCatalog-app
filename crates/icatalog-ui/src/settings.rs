@@ -33,6 +33,7 @@ impl App {
             && self.settings_dialog.is_none()
             && self.create_collection.is_none()
             && self.source_dialog.is_none()
+            && self.folder_dialog.is_none()
             && self.sync_dialog.is_none()
             && self.conflict_dialog.is_none()
             && self.sync_decision.is_none()
@@ -82,6 +83,7 @@ impl App {
         let picking = self.pickers.pending();
         let mut close = false;
         let mut save = false;
+        let mut protection_changed = false;
         let response = egui::Modal::new(egui::Id::unique("settings"))
             .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(12))
             .show(ctx, |ui| {
@@ -114,10 +116,21 @@ impl App {
                                 {
                                     self.appearance.apply(ctx);
                                 }
+                                ui.small("Panel visibility and Reset Layout are in the View menu.");
+                                ui.separator();
+                                let mut protect = self.protect_launch || self.appearance.protect_originals();
+                                let protection = ui
+                                    .add_enabled(!self.protect_launch, egui::Checkbox::new(&mut protect, "Protect originals"))
+                                    .on_disabled_hover_text("Originals are protected for this launch.");
+                                if protection.changed()
+                                    && self.appearance.set_protect_originals(protect).is_ok()
+                                {
+                                    protection_changed = true;
+                                }
+                                ui.small("Prevents moving files and creating or renaming folders on this computer.");
                                 if let Some(error) = self.appearance.warning() {
                                     ui.colored_label(ui.visuals().error_fg_color, error);
                                 }
-                                ui.small("Panel visibility and Reset Layout are in the View menu.");
                             }
                             Section::Applications => {
                                 ui.label("Preferred applications on this computer");
@@ -277,6 +290,9 @@ impl App {
                     dialog.saved = false;
                 }
             }
+        }
+        if protection_changed {
+            self.apply_media_protection();
         }
         if !picking && !self.pickers.pending() && (close || response.should_close()) {
             self.settings_dialog = None;

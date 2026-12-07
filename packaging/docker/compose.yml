@@ -11,6 +11,8 @@ services:
     user: "${ICATALOG_UID:-1000}:${ICATALOG_GID:-1000}"
     userns_mode: "${ICATALOG_USERNS_MODE:-}"
     command: [serve, "/catalogue/${ICATALOG_CATALOGUE_FILE:-catalogue.sqlite}", --bind, "0.0.0.0", --port, "8080"]
+    environment:
+      ICATALOG_READ_ONLY_MEDIA: "true"
     ports:
       - "${ICATALOG_BIND:-127.0.0.1}:${ICATALOG_PORT:-8080}:8080"
     volumes:

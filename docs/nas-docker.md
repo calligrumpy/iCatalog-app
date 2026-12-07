@@ -151,6 +151,12 @@ and GID to the intended service account's numeric values. Create the catalogue
 directory with that account, or have the NAS administrator grant it write access.
 It needs write access to the directory as well as the SQLite file for journals,
 snapshots and external previews. Media is mounted read-only at `/media`.
+The supplied Compose service also sets `ICATALOG_READ_ONLY_MEDIA=true` for
+`serve` and for one-off maintenance commands. This makes iCatalog refuse to
+create or rename subfolders, move originals, or resume pending file operations.
+Import, refresh, preview generation, catalogue edits and sync can still run
+with the writable catalogue mount. The read-only media mount enforces filesystem
+permissions independently.
 
 Compose refuses missing host directories instead of creating them. Store these
 variables in your service environment or an environment file and supply it with
@@ -227,8 +233,9 @@ the bind-mounted catalogue and media. Back up the data directory with writers
 stopped. To upgrade, stop the service, back up its data, load/build the replacement
 image, then use `up -d --force-recreate` with the same mounts.
 
-If using `docker run` directly, pass `--init`, mount the catalogue directory
-read/write and media read-only, and select an appropriate `--user UID:GID`.
+If using `docker run` directly, pass `--init` and
+`--env ICATALOG_READ_ONLY_MEDIA=true`, mount the catalogue directory read/write
+and media read-only, and select an appropriate `--user UID:GID`.
 The image defaults to UID/GID `1000:1000`; it does not chown mounts or elevate
 permissions. Its default command is `serve /catalogue/catalogue.sqlite --bind
 0.0.0.0 --port 8080`.
@@ -272,9 +279,10 @@ mode until its command and security mount are changed.
 `task docker:test` uses disposable generated media and catalogues, an isolated
 container network and no host-published port by default. With
 `ICATALOG_TEST_COMPOSE=1`, the same test also exercises the supplied Docker Compose
-service using an ephemeral loopback port and its isolated network. It checks startup failure without
-file creation, import, external-preview generation/fetch, read-only mounts,
-non-root configuration, clone/edit/Collection sync, prompt signal handling and
+service using an ephemeral loopback port and its isolated network. It checks
+startup failure without file creation, import, external-preview
+generation/fetch, originals protection, read-only mounts, non-root
+configuration, clone/edit/Collection sync, prompt signal handling and
 fresh-clone persistence after replacing the server container.
 
 Run runtime checks on Linux-local storage visible to the engine. Local validation

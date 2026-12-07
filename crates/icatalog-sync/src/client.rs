@@ -134,6 +134,7 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
         // after an interrupted replacement. Keep this reservation through every
         // validation and transfer it to Context immediately before replacement.
         let recovery_guard = reserve_recovery_writer(ctx.path())?;
+        ctx.require_no_pending_media_operation()?;
         let journal_mode: String = recovery_guard
             .connection()
             .query_row("PRAGMA journal_mode", [], |row| row.get(0))
@@ -278,6 +279,7 @@ fn reserve_recovery_writer(path: &std::path::Path) -> Result<icatalog_catalog::C
 }
 
 fn sync_locked(ctx: &mut Context, t: &dyn Transport, base: &str) -> Result<SyncReport> {
+    ctx.require_no_pending_media_operation()?;
     let row = ctx
         .catalog()
         .catalogue()?

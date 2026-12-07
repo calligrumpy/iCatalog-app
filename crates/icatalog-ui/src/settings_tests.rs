@@ -214,6 +214,8 @@ fn session_security_paths_are_not_persisted_without_opt_in() {
         draft.token_file = Some(fixture.dir.path().join("secret.token"));
         draft.check_on_open = true;
     }
+    // The selected security file can change the dialog's size and position.
+    settle(&mut h);
     h.get_by_label("Save connection settings").click();
     settle(&mut h);
     assert!(h.state().settings_dialog.as_ref().unwrap().error.is_some());

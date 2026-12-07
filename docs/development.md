@@ -205,6 +205,41 @@ and repeat it with `--confirm <token>`. Both modes leave the original files on
 disk. A stale token requires a new preview. The same examples work with
 `task cli:run -- source photos.icatalog …`.
 
+### Organise originals on disk (D146)
+
+Find folder IDs with `icatalog folder photos.icatalog list`. An imported root
+can be a parent or destination. Use Manage Sources to change its display name.
+
+```sh
+icatalog folder photos.icatalog create --parent 2 --name "To review"
+icatalog folder photos.icatalog rename --id 3 --name "Reviewed"
+icatalog folder photos.icatalog move --parent 3 --assets 10,11
+icatalog --read-only-media import photos.icatalog /media
+```
+
+Folder and file operations require an editable standalone or server catalogue.
+Moves stay within one mounted source and one filesystem. The destination must
+be vacant and moves check the original against its stored content hash. Run
+Refresh if an original has been edited outside iCatalog. Moves and renames
+preserve catalogue IDs, annotations, Collections and stored previews.
+Operations handle up to 4,096 selected files or affected catalogue records.
+
+Start the CLI or desktop with `--read-only-media` to protect originals for that
+process. Set `ICATALOG_READ_ONLY_MEDIA=true` for all invocations in an environment.
+Ordinary launches allow file operations when filesystem permissions permit.
+Catalogue edits, import, refresh, preview generation and sync remain available
+in protected mode. To use this policy as an OS boundary, mount media read-only.
+
+After an interrupted operation, run `icatalog folder photos.icatalog pending`
+to see the paths and `icatalog folder photos.icatalog recover` to finish it.
+An unexpected file or directory at either location stops recovery. Resolve the
+collision without discarding either file, then retry. If all originals are
+still at their recorded starting paths, `folder photos.icatalog cancel` can
+clear an unapplied operation. For an interrupted folder creation that cannot
+verify the new directory's identity, move the directory aside before retrying.
+Keep the catalogue and its `.media-operation.json` companion together until
+recovery finishes. Update and catalogue replacement wait for recovery.
+
 Manual Collections (D25) use `collection <catalogue> <action>`, preserving the catalogue-first CLI convention:
 
 ```sh
@@ -259,6 +294,13 @@ Create/Edit Rules shows a live count across the whole catalogue and a plain-lang
 Ratings (D56/D57) share five-star components across List, Details and the Minimum/Maximum Rating fields in Create/Edit Smart Collection. List stars remain read-only so row clicks/drags retain their existing behavior. In the editors, click a star to set 1–5; click the current star again or press Delete/Backspace while a star is focused to clear. Details clearing means unrated (0); clearing a rating rule leaves an incomplete row until it is filled or removed. Keys 0–5 set a value, arrows adjust within bounds, and Home/End select 0/5. An explicit bound of 0 remains distinct from no rule and survives save/reopen. Each star has a 24-point target and accessible name/value grouping; pending saves disable editing. Existing command/preview validation, persistence and cancellation paths are unchanged. Headless checks cover pointer/keyboard/clear/disabled behavior in both themes at 1×/1.5×/2×, all persisted asset ratings, optional/zero Smart rules, cancellation, live counts and existing write-failure guards. No Taskfile command/gate change.
 
 ## 4a. Driving the GUI
+
+Right-click a folder in **Folders** to create or rename a subfolder. Select
+files and choose **Move to Folder…** in Grid or List, or drag the selection
+onto a source folder. Review the destination and item count before moving.
+**Settings → Appearance → Protect originals** applies across catalogues on this
+computer. The launch flag and environment lock protection on for the session.
+Inspect pending operations from Folders and choose whether to recover or cancel.
 
 Right-click an asset in Grid or List and choose **Refresh** (D144) to check its original and update the catalogue entry if needed. Refresh acts on the clicked asset even when several assets are selected. The status bar reports the result. Use Refresh on an editable standalone or server catalogue.
 

@@ -4,6 +4,11 @@ For setup and everyday use, start with [Using iCatalog sync](sync-user-guide.md)
 
 D20 is implemented in HTTP protocol v2, including Collection edits requested in D44. Schema v7 introduced sync state; schema v8 adds Maximum Rating rules (D57), schema v9 adds grouped All/Any rules (D117), and schema v10 adds Collection deletion tombstones (D125). The server owns media-derived catalogue data; replicas upload ratings, labels, keywords and Collections, including revision-checked deletions. Catalogues and previews travel server to client. D18/D19 snapshot uploads and fingerprint sidecars are retired. Desktop check-on-open and durable conflict recovery are described below (D99); incremental catalogue downloads remain unbuilt. D101 provides a native stored-preview viewer.
 
+An interrupted local file operation (D146) must be recovered before a sync
+can replace that catalogue. Inspect the paths with `folder pending` and recover
+from the machine that can access the originals. Protect originals still allows
+ordinary sync when there is no pending file operation.
+
 ## Model and identity
 
 Multiple-format Smart Collection rules (D109) keep their existing text representation. Update every client and the server before using format lists or extension aliases; older builds retain that text but match it as one literal format and can show different membership. No schema or protocol migration is involved.

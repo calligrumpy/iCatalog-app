@@ -36,6 +36,8 @@ log/
 *.sync-state
 *.sync-url
 *.sync.toml
+*.media-operation.json
+*.media-operation.lock
 
 # UI screenshot comparison artefacts (reviewed .png baselines are committed)
 **/tests/snapshots/**/*.diff.png

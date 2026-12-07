@@ -103,3 +103,89 @@ impl Catalog {
         Ok(out)
     }
 }
+
+impl Catalog {
+    /// Find a bounded group of folders at or beneath a source-relative path.
+    pub fn source_subtree(&self, source: i64, path: &str, limit: u32) -> Result<Vec<Folder>> {
+        let prefix = format!("{path}/");
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {FOLDER_COLUMNS} FROM folder
+             WHERE source_id = ?1 AND (path = ?2 OR substr(path, 1, length(?3)) = ?3)
+             ORDER BY id LIMIT ?4"
+        ))?;
+        let rows = stmt.query_map(params![source, path, prefix, limit], folder_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Find all owners of paths below an absolute directory, including
+    /// Unassigned and entries from other sources.
+    pub fn assets_below_directory(&self, prefix: &str, limit: u32) -> Result<Vec<crate::Asset>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, uid, folder_id, path, path_raw, name, name_raw, format, file_size,
+                    width, height, color_space, mtime, content_hash, missing
+             FROM asset WHERE substr(path, 1, length(?1)) = ?1 ORDER BY id LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![prefix, limit], crate::asset_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Update a source folder in place, retaining its hierarchy and assets.
+    pub fn relocate_folder(&self, id: i64, new_path: &str, name: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE folder SET path = ?2, name = ?3 WHERE id = ?1",
+            params![id, new_path, name],
+        )?;
+        Ok(())
+    }
+
+    /// Change only the filesystem location and folder assignment.
+    pub fn relocate_asset(&self, id: i64, folder: i64, new_path: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE asset SET folder_id = ?2, path = ?3 WHERE id = ?1",
+            params![id, folder, new_path],
+        )?;
+        Ok(())
+    }
+}
+
+impl Catalog {
+    pub fn source_subtree_asset_count(&self, source: i64, path: &str) -> Result<u64> {
+        let prefix = format!("{path}/");
+        Ok(self.conn.query_row(
+            "SELECT count(*) FROM asset JOIN folder ON folder.id = asset.folder_id
+             WHERE folder.source_id = ?1
+               AND (folder.path = ?2 OR substr(folder.path, 1, length(?3)) = ?3)",
+            params![source, path, prefix],
+            |row| row.get(0),
+        )?)
+    }
+}
+
+impl Catalog {
+    /// Detect case and normalization aliases in a destination folder even
+    /// when the corresponding original is offline or missing.
+    pub fn asset_name_conflicts(&self, folder: i64, name: &str, except: i64) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM asset WHERE folder_id = ?1 AND id <> ?3
+                           AND icatalog_name_eq(name, ?2))",
+            )?
+            .query_row(params![folder, name, except], |row| row.get(0))?)
+    }
+
+    pub fn child_folder_name_conflicts(
+        &self,
+        parent: i64,
+        source: i64,
+        name: &str,
+    ) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM folder WHERE parent_id = ?1 AND source_id = ?2
+                           AND icatalog_name_eq(name, ?3))",
+            )?
+            .query_row(params![parent, source, name], |row| row.get(0))?)
+    }
+}

@@ -311,6 +311,16 @@ fn register_text_search(conn: &Connection) -> Result<()> {
             })
         },
     )?;
+    conn.create_scalar_function(
+        "icatalog_name_eq",
+        2,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            let left: String = ctx.get(0)?;
+            let right: String = ctx.get(1)?;
+            Ok(caseless::canonical_caseless_match_str(&left, &right))
+        },
+    )?;
     Ok(())
 }
 

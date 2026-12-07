@@ -31,6 +31,10 @@ fn main() -> ExitCode {
 }
 
 fn run(raw: &[OsString]) -> ExitCode {
+    let (protect_originals, raw) = match raw.split_first() {
+        Some((flag, rest)) if flag == "--read-only-media" => (true, rest),
+        _ => (false, raw),
+    };
     let Some(first) = raw.first() else {
         println!("{}", help_text());
         return ExitCode::SUCCESS;
@@ -75,7 +79,7 @@ fn run(raw: &[OsString]) -> ExitCode {
                 }
             }
         }
-        _ => dispatch_cli(cmd, raw.get(1..).unwrap_or(&[])),
+        _ => dispatch_cli(cmd, raw.get(1..).unwrap_or(&[]), protect_originals),
     }
 }
 
@@ -103,7 +107,7 @@ fn dispatch_any(
     }
 }
 
-fn dispatch_cli(cmd: &str, rest: &[OsString]) -> ExitCode {
+fn dispatch_cli(cmd: &str, rest: &[OsString], protect_originals: bool) -> ExitCode {
     if !is_known(cmd) {
         eprintln!("unknown command '{cmd}'");
         eprintln!("{}", help_text());
@@ -117,6 +121,13 @@ fn dispatch_cli(cmd: &str, rest: &[OsString]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let protect_originals = match icatalog_engine::media_protection_from_env() {
+        Ok(environment_protection) => protect_originals || environment_protection,
+        Err(error) => {
+            eprintln!("icatalog: {error}");
+            return ExitCode::from(2);
+        }
+    };
     let session = match inv.command.as_str() {
         "clone" => icatalog_engine::Context::for_destination(&inv.catalogue),
         "init" => icatalog_engine::Context::open(&inv.catalogue),
@@ -124,6 +135,9 @@ fn dispatch_cli(cmd: &str, rest: &[OsString]) -> ExitCode {
             icatalog_engine::Context::open_read_only(&inv.catalogue)
         }
         "sync-resolve" if matches!(inv.params.get("action"), Some("list" | "show")) => {
+            icatalog_engine::Context::open_read_only(&inv.catalogue)
+        }
+        "folder" if matches!(inv.params.get("action"), Some("list" | "pending")) => {
             icatalog_engine::Context::open_read_only(&inv.catalogue)
         }
         "source"
@@ -148,6 +162,7 @@ fn dispatch_cli(cmd: &str, rest: &[OsString]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    ctx.set_media_read_only(protect_originals);
     match dispatch_any(&mut ctx, &inv.command, &inv.params) {
         Ok(o) => {
             println!("{}", o.render());
@@ -161,7 +176,8 @@ fn dispatch_cli(cmd: &str, rest: &[OsString]) -> ExitCode {
 }
 
 fn help_text() -> String {
-    let mut out = String::from("Usage: icatalog <command> <catalogue> [options]\n\n");
+    let mut out =
+        String::from("Usage: icatalog [--read-only-media] <command> <catalogue> [options]\n\n");
     out.push_str("Commands:\n");
     for c in all_commands() {
         if c.id() == "check-updates" {
@@ -182,6 +198,10 @@ fn help_text() -> String {
         }
     }
     out.push_str("\nGlobal:\n");
+    out.push_str(
+        "  --read-only-media  protect original files and folders while allowing catalogue edits\n",
+    );
+    out.push_str("                    also enabled by ICATALOG_READ_ONLY_MEDIA=true\n");
     out.push_str("  --help      show this help\n");
     out.push_str("  --version   show the version\n");
     out.push_str("  commands    list registered commands\n");

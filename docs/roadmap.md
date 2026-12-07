@@ -10,6 +10,7 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 ## 2. Done
 
+- **About and release checks (D142)** — the desktop About window shows the installed version from Home or an open catalogue; an explicit Check for Updates action and catalogue-free `icatalog check-updates` command compare published GitHub releases by semantic version. Stable installations consider stable releases, while prerelease installations also consider prereleases. The request is bounded and timed out, and results link to the releases page without installing anything. Unit, CLI argument and headless UI checks cover the feature; live GitHub and native menu interaction are not claimed by those tests.
 - **Desktop catalogue home (D135)** — no-argument launch shows New, Open and a local recent-catalogue list in a two-column layout; recent rows highlight on hover. Explicit paths and Finder documents open directly. Headless checks cover the home controls and recent selection, with reviewed visual snapshots.
 - **Close to Home (D136)** — File → Close in native and in-app menus releases the current catalogue and returns to Home; pending work and drafts block closing. Headless checks cover the menu, guard and recent reopen.
 

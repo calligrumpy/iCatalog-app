@@ -83,12 +83,13 @@ People trust iCatalog with catalogues of their life's photos, and a crash can lo
 
 Requirements: start and update a catalogue from a CLI, and install that CLI on a NAS (bare metal or Docker). The CLI and the `serve` service EXIST (D18); native static musl build/archive tasks and CI jobs EXIST (D58; native x86-64/ARM64 hosted checks and v0.2.0 release publication passed). Docker/Compose packaging EXISTS (D60); images are built locally, with no registry publication.
 
-`icatalog` subcommands (`icatalog init|open|import|list|find|update|edit|collection|previews|preview|clone|sync|sync-check|sync-resolve|serve|status`; `update` (D14), `edit` (D16) and `sync`/`serve` (D18) EXIST; D99 check/recovery commands EXIST) (each maps to a command):
+`icatalog` subcommands (`icatalog init|open|check-updates|import|list|find|update|edit|collection|previews|preview|clone|sync|sync-check|sync-resolve|serve|status`; `update` (D14), `edit` (D16) and `sync`/`serve` (D18) EXIST; D99 check/recovery and D142 release-check commands EXIST) (each maps to a command):
 
 | Subcommand | Purpose |
 |---|---|
 | `init` / `new <catalogue>` | Create an empty SQLite catalogue |
 | `open <catalogue>` | Open/validate an existing catalogue and print a summary (and later launch the GUI on it); only `init` creates a missing CLI catalogue |
+| `check-updates` | D142: explicitly compare published GitHub releases with the installed version without a catalogue; report a releases link, with no automatic check or install |
 | `import <catalogue> <path>` | EXISTS for raster directories (D13); legacy `.ivc` not built. Import a photo/media directory (creating a source and mirroring its directory tree into folders, grouped under a device in the UI; `--kind local\|optical\|removable\|network`), or a legacy `.ivc`/`.mpcatalog` (via crate `ivc`) |
 | `list` / `find <query>` | Browse and search items (name, path, keyword, rating, label, date); name/path substring searches handle Unicode case variants (D83); `find --rating 0` includes all assets and `--label 0` includes assets without annotations |
 | `update <catalogue> [--path <dir>]` | EXISTS (D14): rescan folders for added/changed/missing files |

@@ -4,7 +4,7 @@
 
 ![iCatalog desktop showing a photo grid, Smart Collection, and media details](docs/images/icatalog-desktop.png)
 
-[Get started](#get-started) · [Features](#features) · [Sync](#sync-between-computers) · [Build from source](#build-from-source) · [Project status](#project-status)
+[Get started](#get-started) · [Features](#features) · [Sync](#sync-between-computers) · [Development setup](#development-setup) · [Project status](#project-status)
 
 ## Features
 
@@ -16,7 +16,7 @@
 
 ## Get started
 
-Download packaged builds from [GitHub Releases](https://github.com/giant-jungle-squirrel/iCatalog-app/releases), or [build from source](#build-from-source). New catalogues normally use the `.icatalog` extension; existing `.sqlite` catalogues remain supported.
+Download packaged builds from [GitHub Releases](https://github.com/giant-jungle-squirrel/iCatalog-app/releases), or [build from source](#development-setup). New catalogues normally use the `.icatalog` extension; existing `.sqlite` catalogues remain supported.
 
 **Desktop:** launch `icatalog-ui` to see New, Open and recently opened catalogues. Create a catalogue, then use **File → Import…** to select a media directory. Open an existing catalogue by passing its path to `icatalog-ui` or choosing **File → Open…**.
 
@@ -40,17 +40,33 @@ Run `icatalog serve` against an existing catalogue on the machine that can acces
 
 Start with the [sync user guide](docs/sync-user-guide.md) for server setup, HTTPS and token options, cloning, everyday use and recovery. The [NAS Docker guide](docs/nas-docker.md) and [systemd guide](docs/nas-service.md) cover deployment.
 
-## Build from source
+## Development setup
 
-The repository pins its Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml). From the repository root:
+Install Git and [Rust through rustup](https://rustup.rs/). The repository pins Rust and its formatting, linting and editor components in [`rust-toolchain.toml`](rust-toolchain.toml); rustup installs that toolchain when you run Cargo from the repository root. Install the native build tools for your platform:
+
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`).
+- **Ubuntu/Debian desktop:** `sudo apt-get update && sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libgtk-3-dev libvulkan1 mesa-vulkan-drivers`.
+- **Windows:** Visual Studio C++ Build Tools with the **Desktop development with C++** workload and a Windows SDK. Windows ARM64 also needs the MSVC ARM64/ARM64EC tools and LLVM/Clang. See the [platform details](docs/development.md#1-prerequisites).
+
+Clone the repository, then run these commands from its root:
 
 ```sh
-cargo run -p icatalog-ui
+git clone https://github.com/giant-jungle-squirrel/iCatalog-app.git
+cd iCatalog-app
+rustup show active-toolchain
 cargo run -p icatalog-cli -- --help
+cargo run -p icatalog-ui
+```
+
+The desktop app opens its Home screen without creating a catalogue. To check a change before submitting it, run:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Windows builds also require the Visual Studio C++ build tools and Windows SDK; see [prerequisites](docs/development.md#1-prerequisites). [go-task](https://taskfile.dev) is optional for shortcuts such as `task ui:run`, `task cli:run -- <args>` and `task ci`.
+[go-task](https://taskfile.dev) is optional for everyday work; `task ui:run` and `task cli:run -- <args>` are run shortcuts, while `task ci` runs the full local gate, including the patched HTTP dependency tests. Read the [development guide](docs/development.md) for focused tests, debugging and platform notes, and [`AGENTS.md`](AGENTS.md) for architecture and contribution rules. The optional `samples/` media submodule is only needed for [corpus tests](docs/media-corpus.md).
 
 ## Under the hood
 

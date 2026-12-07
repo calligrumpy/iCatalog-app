@@ -439,6 +439,10 @@ fn replica_browsing_keeps_user_edits_available_and_disables_media_import_update(
     assert!(h.get_by_label("Update").accesskit_node().is_disabled());
     h.key_press(egui::Key::Escape);
     settle(&mut h);
+    open_asset_menu(&mut h, "Red.bmp");
+    assert!(h.get_by_label("Refresh").accesskit_node().is_disabled());
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
     h.get(
         By::new()
             .label("Red.bmp")
@@ -2276,6 +2280,87 @@ fn interaction_collections_shift_ranges_ctrl_command_toggles_and_search() {
         );
         assert!(ctx.catalog().collection_assets(delta).unwrap().is_empty());
     }
+}
+
+#[test]
+fn refresh_menu_updates_only_the_clicked_asset_in_grid_and_list() {
+    for mode in ["Grid", "List"] {
+        let fixture = Fixture::new();
+        let context = open_catalogue(&fixture.path()).unwrap();
+        let catalogue = context.catalog();
+        let red = fixture.dir.path().join("Red.bmp");
+        let blue = fixture.dir.path().join("Blue.bmp");
+        let replacement = bmp([30, 100, 230]);
+        std::fs::write(&red, bmp([200, 70, 60])).unwrap();
+        std::fs::write(&blue, &replacement).unwrap();
+        for (id, path) in [(1, red), (2, blue)] {
+            let mut asset = catalogue.asset(id).unwrap().unwrap();
+            asset.path = path.to_str().unwrap().to_owned();
+            catalogue.update_asset(&asset).unwrap();
+        }
+        let prior = catalogue.asset(1).unwrap().unwrap();
+        let old_thumbnail = catalogue.thumbnail(2, 256).unwrap().unwrap().bytes;
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.get_by_label(mode).click();
+        settle(&mut h);
+        h.get(
+            By::new()
+                .label("Red.bmp")
+                .role(egui::accesskit::Role::Button),
+        )
+        .click();
+        settle(&mut h);
+        h.get(
+            By::new()
+                .label("Blue.bmp")
+                .role(egui::accesskit::Role::Button),
+        )
+        .click_modifiers(egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        });
+        settle(&mut h);
+        open_asset_menu(&mut h, "Blue.bmp");
+        assert_eq!(h.state().selection.ids.len(), 2);
+        h.get_by_label("Refresh").click();
+        settle(&mut h);
+        let refreshed = catalogue.asset(2).unwrap().unwrap();
+        let hash = icatalog_media::content_hash(&replacement);
+        assert_eq!(refreshed.content_hash.as_deref(), Some(hash.as_str()));
+        assert_ne!(
+            catalogue.thumbnail(2, 256).unwrap().unwrap().bytes,
+            old_thumbnail
+        );
+        assert_eq!(catalogue.asset(1).unwrap().unwrap(), prior);
+        assert_eq!(h.state().selection.ids.len(), 2);
+        assert!(h.state().assets.iter().any(|asset| {
+            asset.id == 2 && asset.content_hash.as_deref() == Some(hash.as_str())
+        }));
+    }
+}
+
+#[test]
+fn refresh_menu_refuses_a_reused_asset_id() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    open_asset_menu(&mut h, "Red.bmp");
+
+    let context = open_catalogue(&fixture.path()).unwrap();
+    let path = fixture.dir.path().join("Replacement.bmp");
+    std::fs::write(&path, bmp([100, 180, 40])).unwrap();
+    context
+        .catalog()
+        .connection()
+        .execute(
+            "UPDATE asset SET uid='replacement', path=?1, name='Replacement.bmp' WHERE id=1",
+            [path.to_str().unwrap()],
+        )
+        .unwrap();
+    let replacement = context.catalog().asset(1).unwrap().unwrap();
+    h.get_by_label("Refresh").click();
+    settle(&mut h);
+    assert_eq!(context.catalog().asset(1).unwrap().unwrap(), replacement);
+    assert!(h.state().status.contains("different asset"));
 }
 
 #[test]

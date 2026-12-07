@@ -2,7 +2,8 @@
 use crate::{Context, EngineError, Result};
 use icatalog_catalog::{Annotation, Asset, AssetMeta, MetadataRaw, Thumbnail as CatalogThumbnail};
 use icatalog_media::XmpData;
-use std::io::Read;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 pub(super) const MAX_DEPTH: usize = 64;
@@ -385,8 +386,6 @@ pub(super) fn ingest(
     if md.len() > MAX_FILE {
         return Ok(Ingested::Skipped(SkipReason::TooLarge));
     }
-    let file_size = i64::try_from(md.len()).unwrap_or(i64::MAX);
-    let mtime = mtime_secs(&md);
     let known_path = ctx.catalog().asset_by_path(path_str)?;
     let mut existing = known_path;
     if !refresh {
@@ -415,6 +414,42 @@ pub(super) fn ingest(
             return Ok(Ingested::Duplicate);
         }
     }
+    let Ok(file) = File::open(path) else {
+        return Ok(Ingested::Failed);
+    };
+    ingest_opened(ctx, file, path_str, folder_id, existing, Some(md.len()))
+}
+
+/// Refresh the identified row, even when a legacy catalogue shares its path
+/// with another row. The caller has already opened and checked the original.
+pub(super) fn refresh_opened(ctx: &Context, file: File, asset: Asset) -> Result<Ingested> {
+    let path = asset.path.clone();
+    ingest_opened(ctx, file, &path, None, Some(asset), None)
+}
+
+fn ingest_opened(
+    ctx: &Context,
+    mut file: File,
+    path_str: &str,
+    folder_id: Option<i64>,
+    existing: Option<Asset>,
+    observed_len: Option<u64>,
+) -> Result<Ingested> {
+    let path = Path::new(path_str);
+    if !has_image_ext(path) {
+        return Ok(Ingested::Skipped(SkipReason::UnsupportedExt));
+    }
+    let Ok(md) = file.metadata() else {
+        return Ok(Ingested::Failed);
+    };
+    if !md.is_file() || observed_len.is_some_and(|length| md.len() != length) {
+        return Ok(Ingested::Failed);
+    }
+    if md.len() > MAX_FILE {
+        return Ok(Ingested::Skipped(SkipReason::TooLarge));
+    }
+    let file_size = i64::try_from(md.len()).unwrap_or(i64::MAX);
+    let mtime = mtime_secs(&md);
     let mut needs_thumbnail_repair = false;
     if let Some(a) = &existing {
         needs_thumbnail_repair = ctx
@@ -436,12 +471,9 @@ pub(super) fn ingest(
             if !needs_thumbnail_repair {
                 // Size and second-resolution mtime can remain unchanged after
                 // replacement. Hash before taking the unchanged fast path.
-                let Ok(file) = std::fs::File::open(path) else {
-                    return Ok(Ingested::Failed);
-                };
-                let Ok((current_hash, read_len)) =
-                    icatalog_media::content_hash_reader(file.take(MAX_FILE.saturating_add(1)))
-                else {
+                let Ok((current_hash, read_len)) = icatalog_media::content_hash_reader(
+                    (&mut file).take(MAX_FILE.saturating_add(1)),
+                ) else {
                     return Ok(Ingested::Failed);
                 };
                 if read_len > MAX_FILE {
@@ -456,13 +488,13 @@ pub(super) fn ingest(
                     }
                     return Ok(Ingested::Unchanged);
                 }
+                if file.seek(SeekFrom::Start(0)).is_err() {
+                    return Ok(Ingested::Failed);
+                }
             }
         }
     }
-    let bytes = match std::fs::File::open(path)
-        .map_err(|_| SourceReadError::Io)
-        .and_then(|file| read_source(file, md.len(), MAX_FILE))
-    {
+    let bytes = match read_source(file, md.len(), MAX_FILE) {
         Ok(bytes) => bytes,
         Err(SourceReadError::TooLarge) => return Ok(Ingested::Skipped(SkipReason::TooLarge)),
         Err(SourceReadError::Changed | SourceReadError::Io) => return Ok(Ingested::Failed),

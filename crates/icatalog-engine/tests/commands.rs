@@ -55,6 +55,7 @@ fn ids() {
             "status",
             "import",
             "update",
+            "refresh",
             "edit",
             "collection",
             "source",

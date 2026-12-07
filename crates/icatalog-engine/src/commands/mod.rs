@@ -5,11 +5,13 @@ mod folders;
 mod import;
 mod init;
 mod list;
+mod media_root;
 mod open;
 mod original;
 mod preview;
 mod preview_smart;
 mod previews;
+mod refresh;
 mod scan;
 mod smart_collection;
 mod source;
@@ -28,6 +30,7 @@ pub(crate) static ALL: &[&dyn Command] = &[
     &status::Status,
     &import::Import,
     &update::Update,
+    &refresh::Refresh,
     &edit::Edit,
     &collection::Collection,
     &source::ManageSource,

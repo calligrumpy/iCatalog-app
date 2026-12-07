@@ -1941,3 +1941,15 @@ token. Source ownership follows the folder's source ID, including for nested
 roots. Update preserves existing ownership. Explicit import can reattach an
 Unassigned asset at the same path when the content still matches. The existing
 schema and sync protocol carry source changes through catalogue snapshots.
+
+## D144 — Refresh one asset from its original (2026-12-07)
+
+Add **Refresh** to Grid and List asset context menus. It runs the background
+`refresh --id <asset>` engine command for the clicked asset, including when
+several assets are selected. The CLI accepts
+`icatalog refresh <catalogue> --id <asset>`. Refresh uses the same bounded
+media ingest as Update and preserves the asset ID, annotations and Collection
+memberships. If a replacement does not decode, the catalogue keeps the last
+good record and thumbnail. A missing original is marked missing when its source
+is available. An offline source reports an error and retains its previous state.
+Refresh is available on editable standalone and server catalogues.

@@ -70,7 +70,7 @@ tasks:
 
   # CLI
   cli:run:
-    desc: Run the icatalog CLI (e.g. -- source photos.icatalog list)
+    desc: Run the icatalog CLI (e.g. -- refresh photos.icatalog --id 3)
     cmds:
       - cargo run -q -p icatalog-cli -- {{.CLI_ARGS}}
 

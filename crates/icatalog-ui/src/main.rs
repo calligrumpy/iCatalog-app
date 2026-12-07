@@ -2523,6 +2523,21 @@ impl App {
                 self.open_preview(id);
                 ui.close();
             }
+            if ui
+                .add_enabled(
+                    can_edit && !self.replica && !self.workspace_blocked(),
+                    egui::Button::new("Refresh"),
+                )
+                .on_hover_text("Refresh this asset’s thumbnail and metadata from the original file")
+                .clicked()
+            {
+                if let Some(asset) = self.assets.iter().find(|asset| asset.id == id) {
+                    let mut params = Params::new();
+                    params.set("id", id.to_string()).set("uid", &asset.uid);
+                    self.run_command("refresh", &params);
+                }
+                ui.close();
+            }
             ui.separator();
             let ids = self.selection.ordered(&self.assets);
             ui.add_enabled_ui(can_edit && self.selection_membership_loaded, |ui| {

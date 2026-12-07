@@ -295,8 +295,8 @@ refuse v10 catalogues; update server and clients together.
 
 - **Encoding:** resolved by D10 (decoded text plus raw bytes). Mac Roman detection remains an `ivc` RE item.
 - **Path normalisation:** separators (legacy Mac paths versus POSIX/Windows), case, Unicode normalisation, and the rule that a catalogued path is never trusted to stay inside a directory (**Decided** in golden rules; representation **Open**).
-- Stable asset UIDs are used by D20 sync; detecting moved source files remains open.
-- **Source identity:** currently the absolute import-root path, so a NAS share remounted elsewhere or a drive that changes mount point looks like a new source. Volume UUID/label detection is **Open**.
+- Stable asset UIDs are used by D20 sync and preserved when a whole source is relinked (D143). Detecting individual files moved within a source remains open.
+- **Source identity:** the absolute import-root path. D143 relinks a moved root by updating its identity and mount path in place while preserving the source ID. Automatic volume UUID/label detection remains **Open**.
 - `size_class` (long edge in pixels, grid = 256), `source` (`"rendered"`), `derived_from` (`"<file_size>:<mtime>"`) and `content_hash` (`"sha256:<hex>"`) are **RESOLVED per D13**. The initial `asset.uid` is that hash unless an older asset retains it after changing content; then the new UID receives a numeric suffix (D66). Since D31, generator version 2 sets `orientation_applied` true when a valid EXIF orientation (1–8, including identity) has been applied to the thumbnail pixels. Thumbnail width/height describe the oriented pixels; asset dimensions and `asset_meta.orientation` retain source values. Missing/invalid orientation leaves pixels unchanged and the flag false. Older false-flag thumbnails use stored asset orientation at display time without a migration or rewrite. Raw-versus-decoded metadata storage is answered by D8.
 
 ## 5. Test requirements

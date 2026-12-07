@@ -111,9 +111,10 @@ happened, it verifies the installed catalogue instead. It does not upload or
 start another sync. A `retry` phase means replacement did not happen, so run
 ordinary `sync` explicitly. A failed recovery leaves the journal and read-only
 latch available for another attempt.
-Conflicts involving entities deleted on the server are currently preserved but
-cannot be resolved through this workflow; sync returns an error without
-replacing local work. Details of CLI
+If a server asset is removed, for example through Forget Source (D143), and a
+replica has pending edits for it, sync names the affected asset and stops before
+replacing the local catalogue. Recovery for server-deleted conflict entities
+remains open. Details of CLI
 action names and desktop controls are in the [development guide](development.md)
 and [sync user guide](sync-user-guide.md). `show`, `choose` and `apply` require
 the current `--session-id`; stale IDs are rejected. `list` accepts the session

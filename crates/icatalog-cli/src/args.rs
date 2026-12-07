@@ -12,7 +12,7 @@ pub struct Invocation {
 
 /// Parse the tokens after the command name. `args[0]` is the catalogue path;
 /// `--name value` sets a parameter; extra positionals are rejected except for
-/// `find` (query), `collection` and `previews` (action), which require one positional.
+/// commands that declare a positional parameter.
 pub fn parse(command: &str, args: &[OsString]) -> std::result::Result<Invocation, String> {
     let command_spec = icatalog_engine::find_command(command)
         .or_else(|| icatalog_sync::find_command(command))
@@ -57,16 +57,16 @@ pub fn parse(command: &str, args: &[OsString]) -> std::result::Result<Invocation
             positionals.push(tok);
         }
     }
-    if command == "find" || command == "collection" || command == "previews" {
-        let key = if command == "find" { "query" } else { "action" };
+    if let Some(spec) = command_spec.params().iter().find(|spec| spec.positional) {
+        let key = spec.name;
         let mut it = positionals.into_iter();
-        let Some(query) = it.next() else {
+        let Some(value) = it.next() else {
             return Err(format!("{command} requires a <{key}> argument"));
         };
         if let Some(extra) = it.next() {
             return Err(format!("unexpected argument '{extra}'"));
         }
-        params.set(key, query);
+        params.set(key, value);
     } else if let Some(p) = positionals.first() {
         return Err(format!("unexpected argument '{p}'"));
     }

@@ -13,6 +13,8 @@ mod preview_tests;
 mod search_tests;
 #[path = "settings_tests.rs"]
 mod settings_tests;
+#[path = "source_tests.rs"]
+mod source_tests;
 #[path = "../tests/support/mod.rs"]
 mod support;
 #[path = "workspace_tests.rs"]
@@ -2890,6 +2892,7 @@ fn visual_snapshots() {
         folders.snapshot(name);
         results.extend(folders.take_snapshot_results());
     }
+    source_tests::visual_snapshots(&mut results);
     let ctx = open_catalogue(&fixture.path()).unwrap();
     let id = ctx.catalog().insert_collection("Favourites").unwrap();
     ctx.catalog().add_to_collection(id, 1).unwrap();

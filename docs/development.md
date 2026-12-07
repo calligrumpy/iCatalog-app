@@ -168,6 +168,7 @@ The table below mirrors `AGENTS.md` section 4; rows marked EXISTS are built. The
 | `import` | `icatalog import photos.sqlite --path ~/Pictures --kind removable` | Import a directory (EXISTS, raster only; builds a source + folder tree, D21) or a `.ivc`/`.mpcatalog` (not built). `--recursive` accepts `true`/`1`/`yes` or `false`/`0`/`no` (default true); other values fail before import (D79). |
 | `list` / `find` | `icatalog find photos.sqlite beach` | Browse and search; name/path substring matching handles Unicode case variants such as `CAFÉ`/`café` (D83) |
 | `update` | `icatalog update photos.sqlite` | Rescan folders for added/changed/missing files (EXISTS, D14); an absent source root is reported `offline` and never marked missing (D21). A path is marked missing only after a `NotFound` probe; access errors are counted and preserve its prior state (D77). Unreadable files are counted/skipped; a catalogue write failure aborts and rolls back the rescan. A decodable replacement is required before its asset and thumbnail advance. Changed media refreshes or removes stored raw XMP without changing user edits (D80). |
+| `source` | `icatalog source photos.icatalog list` | List/show, rename, relink and forget imported roots (D143). |
 | `edit` | `icatalog edit photos.sqlite --id 3 --rating 5 --keyword sunset` | Set keywords, rating and label (D16/D139). Use `--assets 3,4,5` instead of `--id 3` to apply one atomic edit to several assets. Repeating an unchanged rating/label does not write or advance generation (D82). Use `--keyword-exact` or `--remove-keyword-exact` for one name containing commas. |
 | `collection` | `icatalog collection photos.sqlite create --name "Favourites"` | Manual and Smart Collections: create, browse, rename, delete, edit rules and manual membership (D25/D35/D125) |
 | `previews` | `icatalog previews photos.sqlite generate` | Generate or convert embedded/external previews (EXISTS, D20/D44) |
@@ -179,6 +180,29 @@ The table below mirrors `AGENTS.md` section 4; rows marked EXISTS are built. The
 | `status` / `info` | `icatalog status photos.sqlite` | Stats, generation, sync state |
 
 Each subcommand is a thin wrapper over a command: the engine registry (including `collection`) or the sync registry in `icatalog-sync` (`check-updates`, `clone`, `sync`, `sync-check`, `sync-resolve`, `serve`); the shell merges both (D18/D99/D142). `check-updates` uses an in-memory context and takes no catalogue argument.
+
+### Manage imported sources
+
+Run `icatalog source photos.icatalog list` to find a source ID. Use
+`show --id 1` to inspect it or `rename --id 1 --name "Photo Library"` to
+change the display name. These actions use the same command as **Manage
+Sources…** and the source root context menu in the desktop Folders panel.
+Replicas can inspect sources. Make changes in the standalone or server catalogue.
+
+After moving a library, run `icatalog source photos.icatalog relink --id 1 --path /new/root`.
+Relink checks the expected relative paths against stored content hashes. At least one
+original must match. Absent originals are counted and will be marked missing.
+Conflicting files, paths or inaccessible originals stop the relink. Review the
+report, then repeat the same command with `--confirm <token>`. The desktop uses a
+directory picker, a progress display with Cancel, and a confirmation dialog.
+Once confirmed, Open original, Update and reimport use the new location.
+
+To forget a source, use `forget --id 1 --assets keep` to move its entries to
+Unassigned or `forget --id 1 --assets remove` to remove its catalogue entries
+and their annotations and Collection memberships. Preview the selected mode
+and repeat it with `--confirm <token>`. Both modes leave the original files on
+disk. A stale token requires a new preview. The same examples work with
+`task cli:run -- source photos.icatalog …`.
 
 Manual Collections (D25) use `collection <catalogue> <action>`, preserving the catalogue-first CLI convention:
 

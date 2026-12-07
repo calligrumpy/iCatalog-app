@@ -32,6 +32,7 @@ impl App {
             && !self.pickers.pending()
             && self.settings_dialog.is_none()
             && self.create_collection.is_none()
+            && self.source_dialog.is_none()
             && self.sync_dialog.is_none()
             && self.conflict_dialog.is_none()
             && self.sync_decision.is_none()

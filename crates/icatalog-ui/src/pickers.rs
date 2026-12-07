@@ -18,6 +18,7 @@ pub(super) enum Intent {
     PreviewCa,
     SettingsApplication,
     OtherApplication,
+    SourceRoot,
 }
 
 #[derive(Default)]
@@ -31,6 +32,19 @@ impl Pickers {
         self.pending
     }
 
+    fn dialogs(&mut self, ctx: &egui::Context) -> &mut Dialogs<Intent> {
+        self.dialogs.get_or_insert_with(|| {
+            let ctx = ctx.clone();
+            Dialogs::new(std::sync::Arc::new(move || ctx.request_repaint()))
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn override_answer(&mut self, ctx: &egui::Context, answer: Answer) {
+        self.dialogs(ctx)
+            .set_override(Some(Box::new(move |_| answer.clone())));
+    }
+
     pub fn ask(&mut self, ctx: &egui::Context, intent: Intent) {
         if self.pending {
             if let Some(dialogs) = &self.dialogs {
@@ -38,12 +52,10 @@ impl Pickers {
             }
             return;
         }
-        let dialogs = self.dialogs.get_or_insert_with(|| {
-            let ctx = ctx.clone();
-            Dialogs::new(std::sync::Arc::new(move || ctx.request_repaint()))
-        });
+        let dialogs = self.dialogs(ctx);
         let dialog = match intent {
             Intent::Import => FileDialog::folder(),
+            Intent::SourceRoot => FileDialog::folder().title("Choose the source folder"),
             Intent::Open => {
                 FileDialog::open().filter(format!("{APP_NAME} catalogue"), &["icatalog", "sqlite"])
             }
@@ -131,6 +143,7 @@ impl App {
                         Intent::Import if self.can_edit() && !self.replica => {
                             action = Some(Action::Import(path));
                         }
+                        Intent::SourceRoot => self.relink_source_path(path),
                         Intent::Destination | Intent::SyncToken | Intent::SyncCa => {
                             if let Some(dialog) = &mut self.sync_dialog {
                                 if !dialog.pending {
@@ -215,6 +228,7 @@ impl App {
                             matches!(intent, Intent::PreviewToken),
                             Err(message.clone()),
                         ),
+                        Intent::SourceRoot => self.source_error(message.clone()),
                         _ => {}
                     }
                     if matches!(intent, Intent::OtherApplication) {

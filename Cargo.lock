@@ -2573,6 +2573,8 @@ dependencies = [
  "icatalog-media",
  "image",
  "rusqlite",
+ "rustix 1.1.5",
+ "sha2",
  "tempfile",
  "winapi-util",
 ]

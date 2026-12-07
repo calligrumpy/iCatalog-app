@@ -448,6 +448,117 @@ fn source_folders_unique_by_path_and_cascade() {
 }
 
 #[test]
+fn forgetting_a_source_preserves_unrelated_rows_and_can_keep_its_assets() {
+    for remove in [false, true] {
+        let c = Catalog::open_in_memory().unwrap();
+        c.insert_catalogue("forget", "now").unwrap();
+        let first = c
+            .ensure_source("local", "Outer", "/outer", "/outer", "t")
+            .unwrap();
+        let nested = c
+            .ensure_source("local", "Nested", "/outer/nested", "/outer/nested", "t")
+            .unwrap();
+        let first_root = c
+            .insert_folder_at(None, Some(first), "Outer", Some(""))
+            .unwrap();
+        let first_sub = c
+            .insert_folder_at(Some(first_root), Some(first), "part", Some("part"))
+            .unwrap();
+        let nested_root = c
+            .insert_folder_at(None, Some(nested), "Nested", Some(""))
+            .unwrap();
+        let mut original = asset("first", "/outer/part/photo.png");
+        original.folder_id = Some(first_sub);
+        let id = c.insert_asset(&original).unwrap();
+        original.id = id;
+        let mut other = asset("other", "/outer/nested/other.png");
+        other.folder_id = Some(nested_root);
+        other.id = c.insert_asset(&other).unwrap();
+        let col = c.insert_collection("Both").unwrap();
+        c.add_to_collection(col, id).unwrap();
+        c.add_to_collection(col, other.id).unwrap();
+        let rating = annotation(id, 4, 0);
+        c.set_annotation(&rating).unwrap();
+        assert_eq!(c.source_counts(first).unwrap(), (2, 1));
+        assert_eq!(
+            c.source_assets_after(first, None).unwrap(),
+            vec![original.clone()]
+        );
+        assert!(c.source_assets_after(first, Some(id)).unwrap().is_empty());
+
+        c.connection()
+            .execute_batch(
+                "CREATE TEMP TRIGGER prevent_forget BEFORE DELETE ON source
+             BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END",
+            )
+            .unwrap();
+        let generation = c.catalogue().unwrap().unwrap().generation;
+        assert!(c.forget_source(first, remove).is_err());
+        assert_eq!(c.catalogue().unwrap().unwrap().generation, generation);
+        assert_eq!(c.asset(id).unwrap(), Some(original.clone()));
+        assert_eq!(c.collection_assets(col).unwrap(), vec![id, other.id]);
+        c.connection()
+            .execute_batch("DROP TRIGGER prevent_forget")
+            .unwrap();
+
+        c.forget_source(first, remove).unwrap();
+        assert!(c.source(first).unwrap().is_none());
+        assert_eq!(c.all_folders().unwrap().len(), 1);
+        assert_eq!(c.asset(other.id).unwrap(), Some(other.clone()));
+        if remove {
+            assert!(c.asset(id).unwrap().is_none());
+            assert!(c.annotation(id).unwrap().is_none());
+            assert_eq!(c.collection_assets(col).unwrap(), vec![other.id]);
+        } else {
+            original.folder_id = None;
+            assert_eq!(c.asset(id).unwrap(), Some(original));
+            assert_eq!(c.annotation(id).unwrap(), Some(rating));
+            assert_eq!(c.collection_assets(col).unwrap(), vec![id, other.id]);
+        }
+    }
+}
+
+#[test]
+fn relinking_and_renaming_keep_asset_and_folder_identity() {
+    let c = Catalog::open_in_memory().unwrap();
+    let id = c
+        .ensure_source("network", "Old", "/old", "/old", "t")
+        .unwrap();
+    let folder = c.insert_folder_at(None, Some(id), "Old", Some("")).unwrap();
+    let mut original = asset("photo", "/old/photo.png");
+    original.folder_id = Some(folder);
+    original.id = c.insert_asset(&original).unwrap();
+    let collision = c
+        .insert_asset(&asset("existing", "/new/photo.png"))
+        .unwrap();
+    assert!(c
+        .asset_path_conflicts("/new/photo.png", original.id)
+        .unwrap());
+    assert!(c
+        .relink_source_asset(id, original.id, "/new/photo.png", false)
+        .is_err());
+    c.delete_asset(collision).unwrap();
+
+    c.rename_source(id, "Keep this name").unwrap();
+    c.relink_source(id, "/new", "now").unwrap();
+    c.relink_source_asset(id, original.id, "/new/photo.png", true)
+        .unwrap();
+    original.path = "/new/photo.png".into();
+    original.missing = true;
+    assert_eq!(c.asset(original.id).unwrap(), Some(original));
+    assert_eq!(c.folder(folder).unwrap().unwrap().name, "Keep this name");
+    assert!(c.source_by_identity("/old").unwrap().is_none());
+    assert_eq!(
+        c.ensure_source("network", "New", "/new", "/new", "then")
+            .unwrap(),
+        id
+    );
+    let source = c.source(id).unwrap().unwrap();
+    assert_eq!(source.label, "Keep this name");
+    assert_eq!(source.last_mount_path.as_deref(), Some("/new"));
+}
+
+#[test]
 fn thumbnail_round_trip_and_constraint() {
     let c = Catalog::open_in_memory().unwrap();
     let a = c.insert_asset(&asset("u", "p")).unwrap();

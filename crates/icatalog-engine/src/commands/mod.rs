@@ -12,6 +12,7 @@ mod preview_smart;
 mod previews;
 mod scan;
 mod smart_collection;
+mod source;
 mod status;
 mod update;
 
@@ -29,6 +30,7 @@ pub(crate) static ALL: &[&dyn Command] = &[
     &update::Update,
     &edit::Edit,
     &collection::Collection,
+    &source::ManageSource,
     &previews::Previews,
     &preview::Preview,
 ];

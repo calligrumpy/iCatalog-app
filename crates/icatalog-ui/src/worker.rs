@@ -92,11 +92,15 @@ impl Worker {
         let scan_progress_sink = scan_progress.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_for_thread = cancel.clone();
-        let cancellable = matches!(id.as_str(), "import" | "update");
+        let source_action = (id == "source").then(|| params.get("action")).flatten();
+        let cancellable =
+            matches!(id.as_str(), "import" | "update") || source_action == Some("relink");
+        let source_inspection = matches!(source_action, Some("list" | "show"));
         let handle = std::thread::Builder::new()
             .name("icatalog-command".into())
             .spawn(move || {
                 let read_only = matches!(id.as_str(), "sync-check" | "preview")
+                    || source_inspection
                     || (id == "sync-resolve"
                         && matches!(params.get("action"), Some("list" | "show")));
                 let mut context = match id.as_str() {
@@ -108,7 +112,7 @@ impl Worker {
                 context.set_progress_sink(Some(std::sync::Arc::new(move |event| {
                     progress_sink.store(event);
                 })));
-                if matches!(id.as_str(), "import" | "update") {
+                if cancellable {
                     context.set_cancel_flag(Some(cancel_for_thread));
                     context.set_scan_progress_sink(Some(Arc::new(move |event| {
                         scan_progress_sink.store(event);

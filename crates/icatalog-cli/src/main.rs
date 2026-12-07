@@ -126,6 +126,13 @@ fn dispatch_cli(cmd: &str, rest: &[OsString]) -> ExitCode {
         "sync-resolve" if matches!(inv.params.get("action"), Some("list" | "show")) => {
             icatalog_engine::Context::open_read_only(&inv.catalogue)
         }
+        "source"
+            if matches!(inv.params.get("action"), Some("list" | "show"))
+                || (matches!(inv.params.get("action"), Some("relink" | "forget"))
+                    && inv.params.get("confirm").is_none()) =>
+        {
+            icatalog_engine::Context::open_read_only(&inv.catalogue)
+        }
         _ => icatalog_engine::Context::open_existing(&inv.catalogue),
     };
     let mut ctx = match session {

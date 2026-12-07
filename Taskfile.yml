@@ -70,7 +70,7 @@ tasks:
 
   # CLI
   cli:run:
-    desc: Run the icatalog CLI (collection rules support flat AND options or grouped --rules-json; rules --output json exports groups)
+    desc: Run the icatalog CLI (e.g. -- source photos.icatalog list)
     cmds:
       - cargo run -q -p icatalog-cli -- {{.CLI_ARGS}}
 

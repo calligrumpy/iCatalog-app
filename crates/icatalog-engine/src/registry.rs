@@ -29,7 +29,8 @@ pub fn dispatch(ctx: &mut Context, id: &str, params: &Params) -> Result<Outcome>
             params.get("action"),
             Some("list" | "rules" | "show" | "preview-smart")
         ))
-        || (id == "previews" && params.get("action") == Some("status"));
+        || (id == "previews" && params.get("action") == Some("status"))
+        || (id == "source" && matches!(params.get("action"), Some("list" | "show")));
     if ctx.migrations_deferred() && !read_only {
         return Err(EngineError::Unsupported(
             "sync recovery is pending; inspect sync-resolve list and recover before editing".into(),

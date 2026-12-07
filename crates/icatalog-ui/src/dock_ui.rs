@@ -21,7 +21,12 @@ impl App {
     }
 
     fn folders_panel(&mut self, ui: &mut egui::Ui) {
-        // folder tree
+        let manage_enabled = self.can_manage_sources();
+        let manage_all = !self.sources.is_empty()
+            && ui
+                .add_enabled(manage_enabled, egui::Button::new(source_ui::MANAGE))
+                .clicked();
+        let mut manage_root = None;
         let mut sel = self.folder_sel.clone();
         if navigation::row(
             ui,
@@ -157,7 +162,7 @@ impl App {
                     }
                     let is_sel =
                         matches!(state.selected, FolderSelection::Folder(id) if *id == f.id);
-                    if navigation::row(
+                    let row = navigation::row(
                         ui,
                         is_sel,
                         &f.name,
@@ -165,10 +170,27 @@ impl App {
                             open: has_children && state.expanded.contains(&f.id),
                         },
                         false,
-                    )
-                    .clicked()
-                    {
+                    );
+                    if row.clicked() {
                         *state.selected = FolderSelection::Folder(f.id);
+                    }
+                    if let Some(id) = f.source_id.filter(|id| {
+                        parent.is_none()
+                            && f.path.as_deref() == Some("")
+                            && devices.contains_key(id)
+                    }) {
+                        row.context_menu(|ui| {
+                            if ui
+                                .add_enabled(
+                                    state.manage_enabled,
+                                    egui::Button::new("Manage Source…"),
+                                )
+                                .clicked()
+                            {
+                                *state.manage_root = Some(id);
+                                ui.close();
+                            }
+                        });
                     }
                 });
                 if state.expanded.contains(&f.id) {
@@ -182,6 +204,8 @@ impl App {
             expanded: &mut self.expanded,
             collapsed_devices: &mut self.collapsed_devices,
             selected: &mut sel,
+            manage_enabled,
+            manage_root: &mut manage_root,
         };
         egui::ScrollArea::vertical()
             .id_salt("folder_tree")
@@ -195,6 +219,9 @@ impl App {
             self.collection_anchor = None;
             self.dirty = true;
         }
+        if manage_all || manage_root.is_some() {
+            self.open_source_manager(manage_root);
+        }
     }
 
     pub(crate) fn workspace_blocked(&self) -> bool {
@@ -202,6 +229,8 @@ impl App {
             || self.pickers.pending()
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()
+            || self.delete_collection.is_some()
+            || self.source_dialog.is_some()
             || self.sync_dialog.is_some()
             || self.conflict_dialog.is_some()
             || self.sync_decision.is_some()

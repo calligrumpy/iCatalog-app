@@ -2074,6 +2074,114 @@ fn bmp() -> Vec<u8> {
     b[54..].fill(90);
     b
 }
+
+#[test]
+fn canonical_source_changes_replicate_and_removal_preserves_a_conflicting_edit() {
+    fn apply_source(context: &mut Context, args: &[(&str, &str)]) {
+        let mut params = Params::new();
+        for (name, value) in args {
+            params.set(*name, *value);
+        }
+        let preview = icatalog_engine::dispatch(context, "source", &params).unwrap();
+        let icatalog_engine::Outcome::Table { rows, .. } = preview else {
+            panic!("expected source change preview");
+        };
+        let token = rows
+            .iter()
+            .find(|row| row.first().is_some_and(|key| key == "confirm"))
+            .and_then(|row| row.get(1))
+            .unwrap();
+        params.set("confirm", token);
+        icatalog_engine::dispatch(context, "source", &params).unwrap();
+    }
+
+    let dir = temp_dir("canonical-source-management");
+    let path = make_catalogue(&dir, "server.sqlite", "test", 0);
+    let old = dir.join("old");
+    let new = dir.join("new");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("generated.bmp"), bmp()).unwrap();
+    let mut server = Context::open(&path).unwrap();
+    command(&mut server, "import", &[("path", old.to_str().unwrap())]);
+    let asset = server.catalog().asset(1).unwrap().unwrap();
+    let url = format!("http://127.0.0.1:{}", start_server(path.clone()));
+    let mut local = Context::for_destination(dir.join("replica.sqlite")).unwrap();
+    icatalog_sync::clone_catalogue(&mut local, &UreqTransport::new(), &url).unwrap();
+
+    command(&mut local, "source", &[("action", "list")]);
+    command(&mut local, "source", &[("action", "show"), ("id", "1")]);
+    let before = std::fs::read(local.path()).unwrap();
+    for (action, option, value) in [
+        ("rename", "name", "Replica name"),
+        ("relink", "path", old.to_str().unwrap()),
+        ("forget", "assets", "remove"),
+    ] {
+        let mut params = Params::new();
+        params
+            .set("action", action)
+            .set("id", "1")
+            .set(option, value);
+        if action != "rename" {
+            params.set("confirm", "0".repeat(64));
+        }
+        let error = icatalog_engine::dispatch(&mut local, "source", &params).unwrap_err();
+        assert!(error.to_string().contains("replica"), "{error}");
+    }
+    assert_eq!(std::fs::read(local.path()).unwrap(), before);
+
+    command(
+        &mut server,
+        "source",
+        &[("action", "rename"), ("id", "1"), ("name", "Moved source")],
+    );
+    std::fs::rename(old, &new).unwrap();
+    apply_source(
+        &mut server,
+        &[
+            ("action", "relink"),
+            ("id", "1"),
+            ("path", new.to_str().unwrap()),
+        ],
+    );
+    let report = sync(&mut local, &url);
+    assert!(matches!(report.action, SyncAction::Pulled { .. }));
+    assert!(report.conflicts.is_empty());
+    let source = local.catalog().source(1).unwrap().unwrap();
+    assert_eq!(source.label, "Moved source");
+    let moved = local.catalog().asset(asset.id).unwrap().unwrap();
+    assert_eq!(moved.uid, asset.uid);
+    assert_eq!(
+        Path::new(&moved.path).canonicalize().unwrap(),
+        new.join("generated.bmp").canonicalize().unwrap()
+    );
+
+    command(&mut local, "edit", &[("id", "1"), ("rating", "5")]);
+    let before = std::fs::read(local.path()).unwrap();
+    apply_source(
+        &mut server,
+        &[("action", "forget"), ("id", "1"), ("assets", "remove")],
+    );
+    // The existing conflict workflow cannot resolve an absent server entity.
+    // It must stop the pull and retain the edit in the live replica.
+    let error = client::sync_once(&mut local, &UreqTransport::new(), &url).unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains(&asset.uid), "{message}");
+    assert!(message.contains("pending annotation edits"), "{message}");
+    assert!(
+        message.contains("absent from the server catalogue"),
+        "{message}"
+    );
+    assert!(
+        message.contains("The local catalogue was kept"),
+        "{message}"
+    );
+    assert_eq!(std::fs::read(local.path()).unwrap(), before);
+    assert_eq!(local.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    assert!(server.catalog().asset(asset.id).unwrap().is_none());
+    assert!(server.catalog().all_sources().unwrap().is_empty());
+    assert!(new.join("generated.bmp").is_file());
+}
+
 struct GetOnly {
     gets: Cell<usize>,
 }

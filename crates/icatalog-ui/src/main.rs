@@ -33,6 +33,7 @@ mod search_control;
 mod selection;
 mod settings;
 mod smart_collection;
+mod source_ui;
 mod spacing;
 mod sync_ui;
 mod thumbnail_loader;
@@ -315,6 +316,8 @@ struct TreeState<'a> {
     expanded: &'a mut HashSet<i64>,
     collapsed_devices: &'a mut HashSet<String>,
     selected: &'a mut FolderSelection,
+    manage_enabled: bool,
+    manage_root: &'a mut Option<i64>,
 }
 
 #[cfg(target_os = "macos")]
@@ -360,6 +363,7 @@ struct App {
     asset_filter: Option<AssetQuery>,
     folders: Vec<Folder>,
     sources: Vec<Source>,
+    source_dialog: Option<source_ui::Dialog>,
     collections: Vec<Collection>,
     collection_counts: HashMap<i64, i64>,
     create_collection: Option<CreateCollectionDialog>,
@@ -800,6 +804,7 @@ impl App {
             recent: recent::Controller::default(),
             original_picker_asset: None,
             settings_dialog: None,
+            source_dialog: None,
             list_metadata: HashMap::new(),
             selection: selection::AssetSelection::default(),
             pending_asset_selection: None,
@@ -1027,7 +1032,11 @@ impl App {
     }
 
     fn run_command(&mut self, id: &str, params: &Params) {
-        if self.worker.is_some() || self.preview.is_fetching() || self.pickers.pending() {
+        if self.worker.is_some()
+            || self.preview.is_fetching()
+            || self.pickers.pending()
+            || self.source_dialog.is_some()
+        {
             return;
         }
         if matches!(id, "sync" | "sync-resolve") {
@@ -1112,6 +1121,7 @@ impl App {
             && self.settings_dialog.is_none()
             && self.create_collection.is_none()
             && self.delete_collection.is_none()
+            && self.source_dialog.is_none()
             && !self.preview.is_open()
     }
 
@@ -1121,6 +1131,7 @@ impl App {
             && self.settings_dialog.is_none()
             && self.create_collection.is_none()
             && self.delete_collection.is_none()
+            && self.source_dialog.is_none()
             && self.sync_dialog.is_none()
             && self.conflict_dialog.is_none()
             && self.sync_decision.is_none()
@@ -1393,7 +1404,10 @@ impl App {
     }
 
     fn set_menu_enabled(&self, enabled: bool) {
-        let enabled = enabled && !self.pickers.pending() && self.settings_dialog.is_none();
+        let enabled = enabled
+            && !self.pickers.pending()
+            && self.settings_dialog.is_none()
+            && self.source_dialog.is_none();
         #[cfg(target_os = "macos")]
         if let Some(menu) = &self.menu {
             menu.last_scan
@@ -1480,6 +1494,7 @@ impl App {
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()
             || self.delete_collection.is_some()
+            || self.source_dialog.is_some()
             || self.sync_dialog.is_some()
             || self.conflict_dialog.is_some()
             || self.original_open.is_some()
@@ -1581,6 +1596,14 @@ impl App {
         self.worker = None;
         self.scan_progress = None;
         self.scan_cancel_requested = false;
+        if self
+            .source_dialog
+            .as_ref()
+            .is_some_and(source_ui::Dialog::pending)
+        {
+            self.finish_source_command(result);
+            return;
+        }
         if self.opening_recovery {
             self.opening_recovery = false;
             self.finish_local_recovery(result);
@@ -3461,6 +3484,7 @@ impl eframe::App for App {
                 || self.worker.is_some()
                 || self.settings_dialog.is_some()
                 || self.create_collection.is_some()
+                || self.source_dialog.is_some()
                 || self.sync_dialog.is_some()
                 || self.preview.is_open()
             {
@@ -3791,6 +3815,7 @@ impl eframe::App for App {
         self.settings_modal(&ctx);
         self.create_collection_modal(&ctx);
         self.delete_collection_modal(&ctx);
+        self.source_modal(&ctx);
         self.sync_modal(&ctx);
         self.conflict_modal(&ctx);
         self.preview.show(&ctx, &mut self.pickers);

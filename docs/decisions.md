@@ -212,7 +212,7 @@ Decision:
 
 Rejected: mirroring the filesystem for every catalogued path with no source concept (unstable across mounts, and it cannot tell an offline disc from deleted files); and reusing `folder` as a many-to-many grouping (that is what collections are for). Also rejected for now: making the source the device itself with the chosen folder as a path inside it. The import root stays the source identity until stable volume identity exists, so a second import from the same device creates a second source under the same device header.
 
-Status: **schema v4/v5 and the import/update wiring are implemented and tested** (`source` with `device_id`/`device_label`, `folder.source_id`, `folder.path`; `import --kind`; offline sources in `update`; the UI groups source roots by device). Open: volume-UUID/hardware identity (two Macs' boot volumes both derive `"/"`; a share remounted elsewhere looks like a new source), a `source`/`folder` command surface (rename, relink, forget). Manual Collections are implemented in D25 and Smart Collections in D35. Legacy `.ivc` import must map `FSM!` into the same tree or keep it as a separate unsourced hierarchy.
+Status: **schema v4/v5 and the import/update wiring are implemented and tested** (`source` with `device_id`/`device_label`, `folder.source_id`, `folder.path`; `import --kind`; offline sources in `update`; the UI groups source roots by device). D143 adds the source command and desktop management. Open: volume UUID/hardware identity and dedicated subfolder commands. Manual Collections are implemented in D25 and Smart Collections in D35. Legacy `.ivc` import must map `FSM!` into the same tree or keep it as a separate unsourced hierarchy.
 
 ## D22. Native macOS menu bar via `muda` (2026-10-23)
 
@@ -1926,3 +1926,18 @@ Replace the x64-only toast crate with the safe Rust bindings already used for Wi
 ## D142 — Show the installed version and check releases on request (2026-12-06)
 
 The desktop About window is available from Home and an open catalogue, and shows the installed package version. Its Check for Updates button runs on a worker; `icatalog check-updates` offers the same catalogue-free command in the CLI. Both dispatch the `icatalog-sync` command through an in-memory engine context, using the existing HTTPS client. The command compares published GitHub release tags as semantic versions, excludes drafts, and considers prereleases only when the installed version is a prerelease. Network access occurs only on explicit request and has a timeout and response-size limit. The result links to the releases page; installation and automatic update checks are outside this feature. No catalogue, schema or sync protocol change.
+
+## D143 — Manage imported sources from the Folders panel and CLI (2026-12-07)
+
+Add `source list/show/rename/relink/forget` and a Manage Sources dialog in the
+Folders panel. The server or standalone catalogue owns source changes. Rename
+persists the source label and its root folder name. Relink checks expected
+relative paths against stored hashes, allows missing originals, and requires at
+least one verified original. It updates the root identity and asset paths
+atomically while preserving row IDs, annotations, previews and memberships.
+Forget either detaches owned assets to Unassigned or removes their catalogue
+entries. Original media stays on disk. Relink and Forget require a preview
+token. Source ownership follows the folder's source ID, including for nested
+roots. Update preserves existing ownership. Explicit import can reattach an
+Unassigned asset at the same path when the content still matches. The existing
+schema and sync protocol carry source changes through catalogue snapshots.

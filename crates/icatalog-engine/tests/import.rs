@@ -65,6 +65,85 @@ fn import_dedupe_thumbs() {
 }
 
 #[test]
+fn explicit_reimport_recovers_detached_matching_assets_and_preserves_source_label() {
+    let (mut ctx, base, dir) = setup("reattach-source");
+    let path = dir.join("a.png").to_str().unwrap().to_owned();
+    let mut params = Params::new();
+    params.set("path", dir.to_str().unwrap());
+    params.set("kind", "removable");
+    dispatch(&mut ctx, "import", &params).unwrap();
+    let source = ctx.catalog().all_sources().unwrap().remove(0);
+    ctx.catalog().rename_source(source.id, "Archive").unwrap();
+    run(&mut ctx, &dir, None).unwrap();
+    let saved = ctx.catalog().source(source.id).unwrap().unwrap();
+    assert_eq!(saved.label, "Archive");
+    assert_eq!(saved.kind, "removable");
+
+    let assets = ctx.catalog().source_assets_after(source.id, None).unwrap();
+    let old = ctx.catalog().asset_by_path(&path).unwrap().unwrap();
+    ctx.catalog().forget_source(source.id, false).unwrap();
+    png(&dir.join("a.png"), 40, 20, 73);
+    let reimport = run(&mut ctx, &dir, None).unwrap();
+    assert_eq!(metric(reimport, "imported"), 0);
+    let source = ctx.catalog().all_sources().unwrap().remove(0);
+    assert_eq!(ctx.catalog().source_counts(source.id).unwrap().1, 2);
+    let changed = ctx.catalog().asset(old.id).unwrap().unwrap();
+    assert!(changed.folder_id.is_none());
+    assert_eq!(changed.content_hash, old.content_hash);
+
+    png(&dir.join("a.png"), 40, 20, 1);
+    run(&mut ctx, &dir, None).unwrap();
+    let reattached = ctx.catalog().source_assets_after(source.id, None).unwrap();
+    assert_eq!(
+        reattached
+            .iter()
+            .map(|a| (&a.uid, a.id))
+            .collect::<Vec<_>>(),
+        assets.iter().map(|a| (&a.uid, a.id)).collect::<Vec<_>>()
+    );
+    drop(ctx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn update_leaves_detached_assets_unassigned_even_inside_another_source() {
+    let (mut ctx, base, dir) = setup("update-detached-source");
+    let leaf = dir.join("sub");
+    let file = leaf.join("d.png");
+    run(&mut ctx, &leaf, None).unwrap();
+    let nested = ctx.catalog().all_sources().unwrap().remove(0);
+    run(&mut ctx, &dir, None).unwrap();
+    let old = ctx
+        .catalog()
+        .asset_by_path(file.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    ctx.catalog().forget_source(nested.id, false).unwrap();
+    dispatch(&mut ctx, "update", &Params::new()).unwrap();
+    let current = ctx.catalog().asset(old.id).unwrap().unwrap();
+    assert_eq!(current.folder_id, None);
+
+    png(&file, 21, 15, 81);
+    let updated = dispatch(&mut ctx, "update", &Params::new()).unwrap();
+    assert_eq!(metric(updated, "changed"), 1);
+    let changed = ctx.catalog().asset(old.id).unwrap().unwrap();
+    assert_eq!(changed.folder_id, None);
+    assert_ne!(changed.content_hash, old.content_hash);
+
+    run(&mut ctx, &leaf, None).unwrap();
+    let relinked = ctx.catalog().asset(old.id).unwrap().unwrap();
+    assert_eq!(relinked.uid, old.uid);
+    let folder = ctx
+        .catalog()
+        .folder(relinked.folder_id.unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(folder.path.as_deref(), Some(""));
+    drop(ctx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
 fn bmp_and_gif_import_and_update_without_exif_errors() {
     let (mut ctx, base, dir) = setup("non-exif-containers");
     png(&dir.join("photo.bmp"), 19, 13, 23);

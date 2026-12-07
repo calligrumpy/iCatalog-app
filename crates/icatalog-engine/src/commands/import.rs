@@ -4,7 +4,6 @@ use super::scan::{ingest, note_skip, parse_recursive, skip_rows, walk, Ingested,
 use crate::{
     Command, Context, EngineError, Outcome, ParamSpec, Params, Result, ScanPhase, ScanProgress,
 };
-use std::path::Path;
 
 pub(crate) struct Import;
 
@@ -36,7 +35,7 @@ impl Command for Import {
                 name: "kind",
                 required: false,
                 positional: false,
-                doc: "source kind: local (default), optical, removable or network",
+                doc: "source kind: local, optical, removable or network (default: existing kind or local)",
             },
         ]
     }
@@ -46,8 +45,8 @@ impl Command for Import {
     fn run(&self, ctx: &mut Context, params: &Params) -> Result<Outcome> {
         let root = params.require("path")?;
         let recursive = parse_recursive(params.get("recursive"))?;
-        let kind = params.get("kind").unwrap_or("local");
-        if !SOURCE_KINDS.contains(&kind) {
+        let kind = params.get("kind");
+        if let Some(kind) = kind.filter(|kind| !SOURCE_KINDS.contains(kind)) {
             return Err(EngineError::BadParam(format!(
                 "unknown source kind '{kind}' (expected one of {})",
                 SOURCE_KINDS.join(", ")
@@ -58,7 +57,7 @@ impl Command for Import {
         }
         // Scan an absolute root so catalogued paths, folder chains and the
         // source's `last_mount_path` all agree without resolving symlinks.
-        let root_abs = std::path::absolute(root).unwrap_or_else(|_| Path::new(root).to_path_buf());
+        let root_abs = super::folders::absolute_root(root)?;
         // The import root is the source; its directory tree becomes the folder
         // tree, and each asset points at the folder for its own directory.
         let mut folderizer = Folderizer::for_import(ctx, &root_abs, kind)?;
@@ -70,7 +69,7 @@ impl Command for Import {
             completed: 0,
             total: None,
         });
-        let w = walk(&root_abs, recursive, ctx)?;
+        let w = walk(folderizer.root(), recursive, ctx)?;
         errors += w.errors;
         let total = u64::try_from(w.files.len()).unwrap_or(u64::MAX);
         ctx.report_scan_progress(ScanProgress {

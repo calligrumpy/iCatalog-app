@@ -391,11 +391,21 @@ fn sync_locked(ctx: &mut Context, t: &dyn Transport, base: &str) -> Result<SyncR
                 "server returned a conflict for an edit that was not uploaded".into(),
             )
         })?;
-        let server = server_current.get(key).ok_or_else(|| {
-            SyncError::Integrity(
+        let Some(server) = server_current.get(key) else {
+            // A verified snapshot has one annotation state for every asset,
+            // including unrated assets. Missing revision data is rejected
+            // while reading those states, before we reach this check.
+            if let delta::Value::Annotation(annotation) = &local.value {
+                return Err(SyncError::Integrity(format!(
+                    "asset {} has pending annotation edits and is absent from the server catalogue. \
+                     The local catalogue was kept. Save the local edits before replacing the replica.",
+                    annotation.uid
+                )));
+            }
+            return Err(SyncError::Integrity(
                 "conflicting server entity is absent from the downloaded catalogue".into(),
-            )
-        })?;
+            ));
+        };
         durable_conflicts.push((key.clone(), local.clone(), server.clone()));
     }
     // No writes were made to the locked local catalogue. Its committed main

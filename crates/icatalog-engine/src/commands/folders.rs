@@ -21,22 +21,55 @@ pub(super) struct Folderizer {
 
 impl Folderizer {
     /// Open the source at `root` (creating or refreshing it) and its root folder.
-    pub(super) fn for_import(ctx: &Context, root: &Path, kind: &str) -> Result<Self> {
-        let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
-        let identity = root.to_string_lossy().into_owned();
-        let label = root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| identity.clone());
+    pub(super) fn for_import(ctx: &Context, root: &Path, kind: Option<&str>) -> Result<Self> {
+        let identity = root.to_str().ok_or_else(|| {
+            crate::EngineError::BadParam("import directory must have a UTF-8 path".into())
+        })?;
+        let existing = match ctx.catalog().source_by_identity(identity)? {
+            Some(source) => Some(source),
+            None => {
+                let resolved = std::fs::canonicalize(root).ok();
+                ctx.catalog().all_sources()?.into_iter().find(|source| {
+                    source.last_mount_path.as_deref().is_some_and(|recorded| {
+                        let recorded = Path::new(recorded);
+                        recorded.is_absolute()
+                            && (recorded == root
+                                || resolved.as_ref().is_some_and(|root| {
+                                    std::fs::canonicalize(recorded).is_ok_and(|path| path == *root)
+                                }))
+                    })
+                })
+            }
+        };
+        // Existing assets use the recorded spelling, even when the picker
+        // selects a different alias of the same source directory.
+        let mount = existing
+            .as_ref()
+            .and_then(|source| source.last_mount_path.as_deref())
+            .unwrap_or(identity);
+        let identity = existing
+            .as_ref()
+            .map_or(identity, |source| source.identity.as_str());
+        let label = existing
+            .as_ref()
+            .map(|source| source.label.as_str())
+            .or_else(|| root.file_name().and_then(|name| name.to_str()))
+            .unwrap_or(identity);
+        let kind = kind
+            .or_else(|| existing.as_ref().map(|source| source.kind.as_str()))
+            .unwrap_or("local");
         let source_id = ctx.catalog().ensure_source(
             kind,
-            &label,
-            &identity,
-            &identity,
+            label,
+            identity,
+            mount,
             &crate::time::utc_now_iso8601(),
         )?;
-        Self::attach(ctx, source_id, &root, &label)
+        Self::attach(ctx, source_id, Path::new(mount), label)
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        &self.root
     }
 
     /// Attach to an existing source, but only when its root is currently
@@ -115,6 +148,10 @@ impl Folderizer {
         }
         Ok(cur_id)
     }
+}
+
+pub(super) fn absolute_root(path: &str) -> std::io::Result<PathBuf> {
+    Ok(std::path::absolute(path)?.components().collect())
 }
 
 /// The source with the longest `last_mount_path` that contains `path`.

@@ -388,23 +388,39 @@ pub(super) fn ingest(
     let file_size = i64::try_from(md.len()).unwrap_or(i64::MAX);
     let mtime = mtime_secs(&md);
     let known_path = ctx.catalog().asset_by_path(path_str)?;
-    if !refresh && known_path.is_some() {
-        return Ok(Ingested::Duplicate);
+    let mut existing = known_path;
+    if !refresh {
+        if let Some(asset) = existing.as_mut() {
+            // Explicit reimport can reattach a previously detached original.
+            // Keep the existing row and only attach when the bytes match.
+            if let (None, Some(folder_id), Some(hash)) =
+                (asset.folder_id, folder_id, asset.content_hash.as_deref())
+            {
+                if md.is_file()
+                    && !ctx.catalog().asset_path_conflicts(path_str, asset.id)?
+                    && std::fs::File::open(path)
+                        .and_then(|file| {
+                            icatalog_media::content_hash_reader(
+                                file.take(md.len().saturating_add(1)),
+                            )
+                        })
+                        .is_ok_and(|(actual, len)| len == md.len() && actual == hash)
+                {
+                    ctx.check_cancelled()?;
+                    asset.folder_id = Some(folder_id);
+                    asset.missing = false;
+                    ctx.catalog().update_asset(asset)?;
+                }
+            }
+            return Ok(Ingested::Duplicate);
+        }
     }
-    let mut existing = if refresh { known_path } else { None };
-    let mut folder_changed = false;
     let mut needs_thumbnail_repair = false;
-    if let Some(a) = &mut existing {
+    if let Some(a) = &existing {
         needs_thumbnail_repair = ctx
             .catalog()
             .thumbnail_generator_version(a.id, i64::from(icatalog_media::GRID_LONG_EDGE))?
             != Some(icatalog_media::GENERATOR_VERSION);
-        if let Some(fid) = folder_id {
-            if a.folder_id != Some(fid) {
-                a.folder_id = Some(fid);
-                folder_changed = true;
-            }
-        }
         let has_color_info = ctx
             .catalog()
             .metadata_raw_for_asset_scheme(a.id, "image_info")?
@@ -435,9 +451,6 @@ pub(super) fn ingest(
                     return Ok(Ingested::Failed);
                 }
                 if a.content_hash.as_deref() == Some(current_hash.as_str()) {
-                    if folder_changed {
-                        ctx.catalog().update_asset(a)?;
-                    }
                     if a.missing {
                         ctx.catalog().set_asset_missing(a.id, false)?;
                     }

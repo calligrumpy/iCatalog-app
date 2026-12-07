@@ -356,6 +356,7 @@ impl App {
         if self.worker.is_some()
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()
+            || self.source_dialog.is_some()
             || self.sync_dialog.is_some()
             || self.ctx.is_read_only()
         {

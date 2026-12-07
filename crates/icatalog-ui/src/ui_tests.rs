@@ -2364,7 +2364,7 @@ fn refresh_menu_refuses_a_reused_asset_id() {
 }
 
 #[test]
-fn open_original_menu_reports_missing_file_in_grid_and_list() {
+fn original_file_actions_report_the_clicked_missing_file_in_grid_and_list() {
     for mode in ["Grid", "List"] {
         let fixture = Fixture::new();
         let missing = fixture.dir.path().join("missing.bmp");
@@ -2381,20 +2381,24 @@ fn open_original_menu_reports_missing_file_in_grid_and_list() {
         let mut h = fixture.harness([1100.0, 720.0]);
         h.get_by_label(mode).click();
         settle(&mut h);
-        h.get(
-            By::new()
-                .label("Red.bmp")
-                .role(egui::accesskit::Role::Button),
-        )
-        .click_secondary();
-        settle(&mut h);
-        h.get_by_label("Open original").click();
-        settle(&mut h);
-        assert!(
-            h.state().status.contains("Cannot access original file"),
-            "{}",
-            h.state().status
-        );
+        for item in ["Open original", applications::REVEAL_LABEL] {
+            h.get(
+                By::new()
+                    .label("Blue.bmp")
+                    .role(egui::accesskit::Role::Button),
+            )
+            .click();
+            settle(&mut h);
+            open_asset_menu(&mut h, "Red.bmp");
+            h.get_by_label(item).click();
+            settle(&mut h);
+            assert!(
+                h.state().status.contains("Cannot access original file")
+                    && h.state().status.contains("missing.bmp"),
+                "{}",
+                h.state().status
+            );
+        }
     }
 }
 
@@ -3038,6 +3042,9 @@ fn visual_snapshots() {
             ..Default::default()
         });
     settle(&mut collections);
+    collections.ctx.data_mut(|data| {
+        data.insert_temp(egui::Id::unique("file-manager-snapshot"), true);
+    });
     collections
         .get(
             By::new()

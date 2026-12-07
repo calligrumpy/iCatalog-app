@@ -347,6 +347,7 @@ enum OriginalResult {
 #[derive(Clone)]
 enum OriginalTarget {
     Default,
+    Reveal(String),
     Application(PathBuf),
     Other,
 }
@@ -1155,37 +1156,57 @@ impl App {
         let catalogue = self.path.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         self.original_open = Some(rx);
-        self.status = "Opening original…".into();
-        std::thread::spawn(move || {
-            let result = (|| -> Result<OriginalResult, String> {
-                let mut ctx = Context::open_read_only(&catalogue).map_err(|e| e.to_string())?;
-                let mut params = Params::new();
-                params.set("id", id.to_string());
-                let outcome =
-                    dispatch_guarded(&mut ctx, "original", &params).map_err(|e| e.to_string())?;
-                let icatalog_engine::Outcome::Text(path) = outcome else {
-                    return Err("Unexpected original file response".into());
-                };
-                let path = std::path::Path::new(&path);
-                match target {
-                    OriginalTarget::Default => open::that_detached(path).map_err(|e| {
-                        format!("Cannot open original in its default application: {e}")
-                    })?,
-                    OriginalTarget::Application(app) => applications::launch(&app, path)?,
-                    OriginalTarget::Other => {
-                        if !applications::system_chooser(path) {
-                            return Ok(OriginalResult::ChooseApplication(id, catalogue.clone()));
+        self.status = if matches!(target, OriginalTarget::Reveal(_)) {
+            "Locating original…".into()
+        } else {
+            "Opening original…".into()
+        };
+        let worker = std::thread::Builder::new()
+            .name("original-file".into())
+            .spawn(move || {
+                let result = (|| -> Result<OriginalResult, String> {
+                    let mut ctx = Context::open_read_only(&catalogue).map_err(|e| e.to_string())?;
+                    let mut params = Params::new();
+                    params.set("id", id.to_string());
+                    if let OriginalTarget::Reveal(uid) = &target {
+                        params.set("uid", uid);
+                    }
+                    let outcome = dispatch_guarded(&mut ctx, "original", &params)
+                        .map_err(|e| e.to_string())?;
+                    let icatalog_engine::Outcome::Text(path) = outcome else {
+                        return Err("Unexpected original file response".into());
+                    };
+                    let path = std::path::Path::new(&path);
+                    match target {
+                        OriginalTarget::Reveal(_) => {
+                            return applications::reveal(path)
+                                .map(|message| OriginalResult::Status(message.into()));
+                        }
+                        OriginalTarget::Default => open::that_detached(path).map_err(|e| {
+                            format!("Cannot open original in its default application: {e}")
+                        })?,
+                        OriginalTarget::Application(app) => applications::launch(&app, path)?,
+                        OriginalTarget::Other => {
+                            if !applications::system_chooser(path) {
+                                return Ok(OriginalResult::ChooseApplication(
+                                    id,
+                                    catalogue.clone(),
+                                ));
+                            }
                         }
                     }
-                }
-                Ok(OriginalResult::Status(
-                    "Requested opening the original file.".into(),
-                ))
-            })();
-            let message = result.unwrap_or_else(OriginalResult::Status);
-            let _ = tx.send(message);
-            egui_ctx.request_repaint();
-        });
+                    Ok(OriginalResult::Status(
+                        "Requested opening the original file.".into(),
+                    ))
+                })();
+                let message = result.unwrap_or_else(OriginalResult::Status);
+                let _ = tx.send(message);
+                egui_ctx.request_repaint();
+            });
+        if let Err(error) = worker {
+            self.original_open = None;
+            self.status = format!("Cannot start original file action: {error}");
+        }
     }
 
     fn preview_fetch_source(&mut self, id: i64) -> Option<preview::FetchSource> {
@@ -2516,6 +2537,25 @@ impl App {
                     }
                 });
             });
+            let reveal_label = applications::REVEAL_LABEL;
+            // Use one desktop's label in the shared menu snapshot. The
+            // interactive tests exercise the actual label for this platform.
+            #[cfg(test)]
+            let reveal_label = if ui.ctx().data(|data| data.get_temp::<bool>(egui::Id::unique("file-manager-snapshot")).unwrap_or(false)) {
+                applications::FILE_MANAGER_LABEL
+            } else {
+                reveal_label
+            };
+            if ui
+                .add_enabled(self.can_open_preview() && self.original_open.is_none(), egui::Button::new(reveal_label))
+                .on_hover_text("Show the original file in its folder")
+                .clicked()
+            {
+                if let Some(asset) = self.assets.iter().find(|asset| asset.id == id) {
+                    self.open_original(id, OriginalTarget::Reveal(asset.uid.clone()), ui.ctx().clone());
+                }
+                ui.close();
+            }
             if ui
                 .add_enabled(self.can_open_preview(), egui::Button::new("View preview"))
                 .clicked()
@@ -3391,7 +3431,7 @@ impl eframe::App for App {
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.status = "Could not open original: background task stopped.".into();
+                    self.status = "Original file action stopped unexpectedly.".into();
                     self.original_open = None;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}

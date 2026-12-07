@@ -1953,3 +1953,14 @@ memberships. If a replacement does not decode, the catalogue keeps the last
 good record and thumbnail. A missing original is marked missing when its source
 is available. An offline source reports an error and retains its previous state.
 Refresh is available on editable standalone and server catalogues.
+
+## D145 — Reveal an original in the system file manager (2026-12-07)
+
+Add **Reveal in Finder** on macOS, **Reveal in Explorer** on Windows and
+**Show in File Manager** on Linux to the Grid and List asset menus. The
+desktop uses the existing read-only `original` command with the clicked
+asset's ID and expected UID. It reports inaccessible originals in the
+status bar. Finder and Explorer receive requests to select the original.
+On Linux, the desktop asks the file manager to select it through the
+freedesktop FileManager1 interface and opens the containing folder when
+that interface is unavailable.

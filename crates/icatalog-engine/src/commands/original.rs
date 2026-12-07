@@ -12,12 +12,20 @@ impl Command for Original {
         "Find an accessible original file"
     }
     fn params(&self) -> &'static [ParamSpec] {
-        &[ParamSpec {
-            name: "id",
-            required: true,
-            positional: false,
-            doc: "asset ID; prints the locally accessible original path",
-        }]
+        &[
+            ParamSpec {
+                name: "id",
+                required: true,
+                positional: false,
+                doc: "asset ID; prints the locally accessible original path",
+            },
+            ParamSpec {
+                name: "uid",
+                required: false,
+                positional: false,
+                doc: "expected stable asset UID",
+            },
+        ]
     }
     fn enabled(&self, ctx: &Context) -> bool {
         is_initialised(ctx)
@@ -31,6 +39,11 @@ impl Command for Original {
             .catalog()
             .asset(id)?
             .ok_or_else(|| EngineError::BadParam("asset does not exist".into()))?;
+        if params.get("uid").is_some_and(|uid| uid != asset.uid) {
+            return Err(EngineError::BadParam(
+                "this row now belongs to a different asset; select the asset again".into(),
+            ));
+        }
         let path = Path::new(&asset.path);
         if !path.is_absolute() {
             return Err(EngineError::Unsupported(

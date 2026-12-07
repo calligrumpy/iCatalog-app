@@ -288,6 +288,125 @@ pub(super) fn launch(app: &Path, original: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Encode a local path for the Linux desktop's D-Bus file interfaces.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn file_uri(path: &Path) -> String {
+    use std::fmt::Write as _;
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut uri = String::from("file://");
+    for byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(byte) {
+            uri.push(char::from(*byte));
+        } else {
+            let _ = write!(&mut uri, "%{byte:02X}");
+        }
+    }
+    uri
+}
+
+#[cfg(any(test, not(any(target_os = "macos", target_os = "windows"))))]
+pub(super) const FILE_MANAGER_LABEL: &str = "Show in File Manager";
+#[cfg(target_os = "macos")]
+pub(super) const REVEAL_LABEL: &str = "Reveal in Finder";
+#[cfg(target_os = "windows")]
+pub(super) const REVEAL_LABEL: &str = "Reveal in Explorer";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub(super) const REVEAL_LABEL: &str = FILE_MANAGER_LABEL;
+
+#[cfg(target_os = "macos")]
+fn finder_command(path: &Path) -> Command {
+    let mut command = Command::new("/usr/bin/open");
+    command.arg("-R").arg("--").arg(path);
+    command
+}
+
+#[cfg(target_os = "windows")]
+fn explorer_selection(path: &Path) -> Result<std::ffi::OsString, String> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStrExt;
+
+    if path
+        .as_os_str()
+        .encode_wide()
+        .any(|unit| matches!(unit, 0 | 34))
+    {
+        return Err("Cannot reveal an original with an invalid Windows path.".into());
+    }
+    // Explorer parses its own comma-separated switches. Quote just the path,
+    // including commas, while keeping /select, outside the quotes.
+    let mut selection = OsString::from("/select,\"");
+    selection.push(path);
+    selection.push("\"");
+    Ok(selection)
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn show_items_command(path: &Path) -> Command {
+    let mut command = Command::new("gdbus");
+    command.args([
+        "call",
+        "--session",
+        "--timeout",
+        "3",
+        "--dest",
+        "org.freedesktop.FileManager1",
+        "--object-path",
+        "/org/freedesktop/FileManager1",
+        "--method",
+        "org.freedesktop.FileManager1.ShowItems",
+        &format!("['{}']", file_uri(path)),
+        "",
+    ]);
+    command
+}
+
+pub(super) fn reveal(path: &Path) -> Result<&'static str, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let status = finder_command(path)
+            .status()
+            .map_err(|error| format!("Cannot reveal original in Finder: {error}"))?;
+        if !status.success() {
+            return Err(format!("Cannot reveal original in Finder ({status})."));
+        }
+        Ok("Requested revealing the original in Finder.")
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+
+        let system_root = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or("Cannot locate Windows File Explorer.")?;
+        Command::new(system_root.join("explorer.exe"))
+            .raw_arg(explorer_selection(path)?)
+            .spawn()
+            .map_err(|error| format!("Cannot reveal original in Explorer: {error}"))?;
+        Ok("Requested revealing the original in Explorer.")
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        #[cfg(target_os = "linux")]
+        if show_items_command(path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            return Ok("Requested showing the original in the file manager.");
+        }
+
+        let folder = path
+            .parent()
+            .ok_or("The original has no containing folder.")?;
+        open::that_detached(folder)
+            .map_err(|error| format!("Cannot open containing folder: {error}"))?;
+        Ok("Requested opening the containing folder.")
+    }
+}
+
 /// Returns false when no usable native chooser is available.
 pub(super) fn system_chooser(path: &Path) -> bool {
     #[cfg(target_os = "windows")]
@@ -300,16 +419,7 @@ pub(super) fn system_chooser(path: &Path) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::ffi::OsStrExt;
-        let mut uri = String::from("file://");
-        for byte in path.as_os_str().as_bytes() {
-            if byte.is_ascii_alphanumeric() || b"/-._~".contains(byte) {
-                uri.push(char::from(*byte));
-            } else {
-                use std::fmt::Write as _;
-                let _ = write!(&mut uri, "%{byte:02X}");
-            }
-        }
+        let uri = file_uri(path);
         Command::new("gdbus")
             .args([
                 "call",
@@ -338,6 +448,54 @@ pub(super) fn system_chooser(path: &Path) -> bool {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finder_reveals_path_without_reinterpreting_its_characters() {
+        let path = Path::new("/Volumes/Photos/Trips, 2026/A \"photo\".jpg");
+        let command = finder_command(path);
+        assert_eq!(command.get_program(), "/usr/bin/open");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [
+                std::ffi::OsStr::new("-R"),
+                std::ffi::OsStr::new("--"),
+                path.as_os_str()
+            ]
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn explorer_quotes_the_file_path_after_the_select_switch() {
+        let path = Path::new(r"C:\Photos\Trips, 2026\A & B.jpg");
+        assert_eq!(
+            explorer_selection(path).unwrap(),
+            r#"/select,"C:\Photos\Trips, 2026\A & B.jpg""#
+        );
+        assert!(explorer_selection(Path::new(r#"C:\Photos\Bad"name.jpg"#)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_manager_receives_a_single_escaped_file_uri() {
+        let command = show_items_command(Path::new("/Photos/é #%, 'A'.jpg"));
+        assert_eq!(command.get_program(), "gdbus");
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(
+            args.get(9).copied(),
+            Some(std::ffi::OsStr::new(
+                "org.freedesktop.FileManager1.ShowItems"
+            ))
+        );
+        assert_eq!(
+            args.get(10).copied(),
+            Some(std::ffi::OsStr::new(
+                "['file:///Photos/%C3%A9%20%23%25%2C%20%27A%27.jpg']"
+            ))
+        );
+        assert_eq!(args.get(11).copied(), Some(std::ffi::OsStr::new("")));
+    }
 
     #[test]
     fn settings_round_trip_removal_and_invalid_file_preservation() {

@@ -10,6 +10,7 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 ## 2. Done
 
+- **Reveal originals (D145)** — the Grid and List asset menus can show an accessible original in Finder, Explorer or the Linux file manager.
 - **Refresh a single asset (D144)** — Grid and List offer Refresh on the asset context menu. The CLI exposes the same command. Refresh checks the selected original and applies Update's metadata and thumbnail handling without scanning its folder.
 - **Source management (D143)** — manage whole imported roots through the desktop Folders panel or the `source` CLI command. Inspection works on replicas. Rename preserves the label across reimport. Relink verifies originals and preserves asset identity, while Forget offers to keep entries in Unassigned or remove them from the catalogue.
 - **About and release checks (D142)** — the desktop About window shows the installed version from Home or an open catalogue; an explicit Check for Updates action and catalogue-free `icatalog check-updates` command compare published GitHub releases by semantic version. Stable installations consider stable releases, while prerelease installations also consider prereleases. The request is bounded and timed out, and results link to the releases page without installing anything. Unit, CLI argument and headless UI checks cover the feature; live GitHub and native menu interaction are not claimed by those tests.

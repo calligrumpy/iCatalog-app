@@ -20,6 +20,12 @@ fn original_requires_an_accessible_regular_file_and_ignores_stale_missing_flag()
         dispatch_guarded(&mut ctx, "original", &params).unwrap(),
         Outcome::Text(file.to_str().unwrap().into())
     );
+    params.set("uid", "old-asset");
+    assert!(dispatch_guarded(&mut ctx, "original", &params)
+        .unwrap_err()
+        .to_string()
+        .contains("different asset"));
+    params.set("uid", "test");
     std::fs::remove_file(&file).unwrap();
     assert!(dispatch_guarded(&mut ctx, "original", &params)
         .unwrap_err()

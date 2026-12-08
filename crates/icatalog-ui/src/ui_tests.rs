@@ -2342,6 +2342,17 @@ fn refresh_menu_updates_only_the_clicked_asset_in_grid_and_list() {
 }
 
 #[test]
+fn refresh_is_disabled_while_a_keyword_draft_exists() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    open_asset_menu(&mut h, "Red.bmp");
+    h.state_mut().keyword_input = "unfinished keyword".into();
+    h.run_steps(2);
+    assert!(h.get_by_label("Refresh").accesskit_node().is_disabled());
+    assert_eq!(h.state().keyword_input, "unfinished keyword");
+}
+
+#[test]
 fn refresh_menu_refuses_a_reused_asset_id() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([1100.0, 720.0]);

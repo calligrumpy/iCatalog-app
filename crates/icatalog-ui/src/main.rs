@@ -2650,7 +2650,7 @@ impl App {
             }
             if ui
                 .add_enabled(
-                    can_edit && !self.replica && !self.workspace_blocked(),
+                    can_edit && !self.replica && !self.workspace_blocked() && self.keyword_input.is_empty(),
                     egui::Button::new("Refresh"),
                 )
                 .on_hover_text("Refresh this asset’s thumbnail and metadata from the original file")

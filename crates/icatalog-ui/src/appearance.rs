@@ -31,6 +31,7 @@ pub(super) struct Controller {
     protect_originals: bool,
     path: Option<PathBuf>,
     unavailable: bool,
+    repair_invalid: bool,
     warning: Option<String>,
 }
 
@@ -60,6 +61,7 @@ impl Controller {
             Ok(None) => {}
             Err(error) => {
                 controller.protect_originals = true;
+                controller.repair_invalid = true;
                 controller.warning = Some(format!(
                     "Cannot load desktop settings: {error}. Using System appearance and protecting originals."
                 ));
@@ -108,17 +110,11 @@ impl Controller {
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
                 let lock_path = path.with_extension("lock");
                 let lock = open_settings_lock(&lock_path)?;
-                lock.lock().map_err(|error| error.to_string())?;
+                lock.try_lock().map_err(|error| error.to_string())?;
                 match read_settings(path) {
                     Ok(Some(current)) => settings = current,
                     Ok(None) => {}
-                    Err(error)
-                        if !self.warning.as_deref().is_some_and(|warning| {
-                            warning.starts_with("Cannot load desktop settings:")
-                        }) =>
-                    {
-                        return Err(error)
-                    }
+                    Err(error) if !self.repair_invalid => return Err(error),
                     Err(_) => {}
                 }
                 if let Some(value) = preference {
@@ -152,6 +148,7 @@ impl Controller {
         }
         self.preference = settings.appearance;
         self.protect_originals = settings.protect_originals;
+        self.repair_invalid = false;
         self.warning = None;
         Ok(())
     }
@@ -374,6 +371,38 @@ mod tests {
         controller.set(Preference::Dark)?;
         assert_eq!(Controller::load(link).preference(), Preference::Dark);
         assert!(std::fs::symlink_metadata(&fifo)?.file_type().is_fifo());
+        Ok(())
+    }
+
+    #[test]
+    fn busy_settings_lock_preserves_preferences() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("settings.json");
+        let lock = open_settings_lock(&path.with_extension("lock"))?;
+        lock.lock()?;
+        let mut controller = Controller::load(path.clone());
+        assert!(controller.set(Preference::Dark).is_err());
+        assert_eq!(controller.preference(), Preference::System);
+        assert!(!path.exists());
+        lock.unlock()?;
+        controller.set(Preference::Dark)?;
+        assert_eq!(Controller::load(path).preference(), Preference::Dark);
+        Ok(())
+    }
+
+    #[test]
+    fn busy_lock_does_not_prevent_retrying_invalid_settings_repair(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("settings.json");
+        std::fs::write(&path, "invalid")?;
+        let mut controller = Controller::load(path.clone());
+        let lock = open_settings_lock(&path.with_extension("lock"))?;
+        lock.lock()?;
+        assert!(controller.set(Preference::Dark).is_err());
+        lock.unlock()?;
+        controller.set(Preference::Dark)?;
+        assert_eq!(Controller::load(path).preference(), Preference::Dark);
         Ok(())
     }
 

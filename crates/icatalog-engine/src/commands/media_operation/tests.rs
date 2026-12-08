@@ -484,3 +484,65 @@ fn folder_operations_protect_the_external_preview_directory() {
     assert!(error.to_string().contains("catalogue boundary"));
     assert!(!root.join("previews/new").exists());
 }
+
+#[test]
+fn folder_destinations_cannot_occupy_missing_asset_paths() {
+    let mut f = Fixture::new("second.png");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([90, 20, 10]))
+        .save(f.root.join("missing.png"))
+        .unwrap();
+    dispatch_guarded(
+        &mut f.ctx,
+        "import",
+        Params::new().set("path", f.root.to_str().unwrap()),
+    )
+    .unwrap();
+    let missing = f.asset_id("missing.png");
+    fs::remove_file(f.root.join("missing.png")).unwrap();
+    f.ctx.catalog().set_asset_missing(missing, true).unwrap();
+    let asset = f.asset_id("a/first.png");
+    fs::remove_file(f.root.join("a/first.png")).unwrap();
+    f.ctx.catalog().set_asset_missing(asset, true).unwrap();
+    let parent = f
+        .ctx
+        .catalog()
+        .folder_by_source_path(f.source, "a")
+        .unwrap()
+        .unwrap()
+        .id;
+    for name in ["first.png", "FIRST.PNG"] {
+        let error = dispatch_guarded(
+            &mut f.ctx,
+            "folder",
+            Params::new()
+                .set("action", "create")
+                .set("parent", parent.to_string())
+                .set("name", name),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("already has an asset"),
+            "{error}"
+        );
+        assert!(!f.root.join("a").join(name).exists());
+    }
+    let source_folder = f
+        .ctx
+        .catalog()
+        .folder_by_source_path(f.source, "b")
+        .unwrap()
+        .unwrap()
+        .id;
+    let error = dispatch_guarded(
+        &mut f.ctx,
+        "folder",
+        Params::new()
+            .set("action", "rename")
+            .set("id", source_folder.to_string())
+            .set("name", "missing.png"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("already has an asset"));
+    assert!(f.root.join("b/second.png").is_file());
+    assert!(!f.ctx.media_operation_pending().unwrap());
+}

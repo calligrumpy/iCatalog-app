@@ -95,6 +95,7 @@ fn child_path(parent: &str, name: &str) -> String {
 
 fn ensure_new_folder(
     ctx: &Context,
+    root: &Root,
     source: i64,
     parent: i64,
     name: &str,
@@ -106,6 +107,20 @@ fn ensure_new_folder(
         || !ctx.catalog().source_subtree(source, path, 1)?.is_empty()
     {
         return Err(bad(format!("the catalogue already has a folder at {path}")));
+    }
+    let destination = root.recorded.join(path);
+    let destination = text_path(&destination)?;
+    let occupied: bool = ctx
+        .catalog()
+        .connection()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM asset WHERE icatalog_name_eq(path, ?1))",
+            [destination],
+            |row| row.get(0),
+        )
+        .map_err(icatalog_catalog::CatalogError::from)?;
+    if occupied {
+        return Err(bad(format!("the catalogue already has an asset at {path}")));
     }
     Ok(())
 }
@@ -233,7 +248,7 @@ fn rename_changes(ctx: &Context, root: &Root, folder: &Folder, name: &str) -> Re
         ));
     }
     let to = child_path(parent_path, name);
-    ensure_new_folder(ctx, root.source, parent.id, name, &to)?;
+    ensure_new_folder(ctx, root, root.source, parent.id, name, &to)?;
     let folders = ctx
         .catalog()
         .source_subtree(root.source, from, MAX_CHANGES + 1)?;
@@ -329,7 +344,7 @@ pub(super) fn build(ctx: &Context, root: &Root, request: &Request) -> Result<Cha
         Request::Create { name, .. } => {
             super::validate_name(name)?;
             let new = child_path(folder_path(&folder)?, name);
-            ensure_new_folder(ctx, root.source, folder.id, name, &new)?;
+            ensure_new_folder(ctx, root, root.source, folder.id, name, &new)?;
             Ok(Changes {
                 entries: vec![Paths {
                     from: None,

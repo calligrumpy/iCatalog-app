@@ -233,6 +233,46 @@ fn relink_detects_an_unassigned_destination_through_a_root_alias() {
 }
 
 #[test]
+fn relink_rejects_case_alias_of_an_unassigned_original() {
+    let mut fixture = Fixture::new();
+    let target = fixture._dir.path().join("existing-case");
+    std::fs::create_dir(&target).unwrap();
+    let upper = target.join("A.png");
+    image::RgbImage::from_pixel(8, 8, image::Rgb([220, 3, 9]))
+        .save(&upper)
+        .unwrap();
+    if !target.join("a.png").exists() {
+        return;
+    }
+    dispatch(
+        &mut fixture.ctx,
+        "import",
+        Params::new().set("path", target.to_str().unwrap()),
+    )
+    .unwrap();
+    let source = fixture
+        .ctx
+        .catalog()
+        .source_by_identity(target.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    fixture
+        .ctx
+        .catalog()
+        .forget_source(source.id, false)
+        .unwrap();
+    std::fs::copy(fixture.new.join("a.png"), &upper).unwrap();
+    let mut params = fixture.relink();
+    params.set("path", target.to_str().unwrap());
+    let preview = dispatch(&mut fixture.ctx, "source", &params).unwrap();
+    assert!(field(&preview, "problem")
+        .unwrap()
+        .contains("another asset uses"));
+    assert!(field(&preview, "confirm").is_none());
+    fixture.assert_original_paths();
+}
+
+#[test]
 fn relink_normalizes_a_trailing_separator_so_import_reuses_the_source() {
     let mut fixture = Fixture::new();
     let mut params = fixture.relink();

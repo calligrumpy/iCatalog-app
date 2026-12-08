@@ -195,7 +195,7 @@ impl Catalog {
         after: Option<i64>,
     ) -> Result<Vec<(i64, String)>> {
         let mut statement = self.conn.prepare_cached(
-            "SELECT id, path FROM asset WHERE name = ?1
+            "SELECT id, path FROM asset WHERE icatalog_name_eq(name, ?1)
                AND id >= coalesce(?2, -9223372036854775808) AND id IS NOT ?2
              ORDER BY id LIMIT 256",
         )?;

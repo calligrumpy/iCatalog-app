@@ -557,6 +557,8 @@ impl Root {
                     protected_prefix(&boundaries.preview_dir, entry)
                         || protected_prefix(entry, &boundaries.preview_dir)
                 })
+                || (boundaries.external_previews
+                    && protects_possible_preview_store(&self.real, &actual)?)
                 || boundaries.roots.iter().any(|(id, raw, real)| {
                     *id != self.source
                         && (overlap(raw, &self.recorded, &stored)
@@ -592,6 +594,7 @@ impl Root {
 struct Boundaries {
     catalogue_paths: Vec<PathBuf>,
     preview_dir: PathBuf,
+    external_previews: bool,
     roots: Vec<(i64, PathBuf, Option<PathBuf>)>,
 }
 
@@ -631,9 +634,52 @@ impl Boundaries {
         Ok(Self {
             catalogue_paths,
             preview_dir,
+            external_previews: ctx.catalog().preview_mode()? == "external",
             roots,
         })
     }
+}
+
+// A catalogue opened through a symlink can have a preview store beside that
+// symlink. Its location is not recorded, so preserve any possible store.
+fn protects_possible_preview_store(root: &Path, path: &Path) -> Result<bool> {
+    let is_preview = |name: &std::ffi::OsStr| {
+        name.to_str()
+            .is_some_and(|name| caseless::canonical_caseless_match_str(name, "previews"))
+    };
+    path.strip_prefix(root)
+        .map_err(|_| bad("entry is outside the source"))?;
+    if path.components().any(|part| is_preview(part.as_os_str())) {
+        return Ok(true);
+    }
+    let mut pending = vec![path.to_path_buf()];
+    let mut visited = 0usize;
+    while let Some(directory) = pending.pop() {
+        let metadata = match fs::symlink_metadata(&directory) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(io_at(&directory, error)),
+        };
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            continue;
+        }
+        for entry in fs::read_dir(&directory).map_err(|error| io_at(&directory, error))? {
+            let entry = entry.map_err(|error| io_at(&directory, error))?;
+            visited += 1;
+            if visited > 100_000 {
+                return Err(bad(
+                    "folder contains too many entries to check for external previews",
+                ));
+            }
+            if is_preview(&entry.file_name()) && entry.file_type()?.is_dir() {
+                return Ok(true);
+            }
+            if entry.file_type()?.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn protected_prefix(path: &Path, prefix: &Path) -> bool {

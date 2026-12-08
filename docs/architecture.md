@@ -25,7 +25,7 @@ The on-demand `check-updates` command lives in `icatalog-sync`, using the existi
 
 Source management (D143) uses the L2 `source` command from both shells. L1 owns source and asset writes. L2 verifies the filesystem and binds confirmation to the reviewed catalogue generation and operation. The desktop Folders panel runs the command on its background worker and presents the preview and confirmation.
 
-Folder operations (D146) run through the L2 `folder` command. L1 changes
+Folder operations (D146) run through the L2 `folder` command. When external previews are enabled, folder operations protect paths containing a directory named `previews` and directories containing one inside imported sources because catalogue symlink aliases can place preview stores there. The check stops with an error after 100,000 entries. L1 changes
 folder and asset locations in place. L2 reserves the catalogue writer, validates
 source ownership and records the intent in a bounded sidecar before touching
 media. Native moves refuse to replace existing paths. Recover and Cancel check

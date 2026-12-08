@@ -486,6 +486,67 @@ fn folder_operations_protect_the_external_preview_directory() {
 }
 
 #[test]
+fn possible_external_preview_stores_and_ancestors_are_protected() {
+    let dir = tempfile::tempdir().unwrap();
+    let ancestor = dir.path().join("media");
+    let store = ancestor.join("nested/previews");
+    std::fs::create_dir_all(&store).unwrap();
+    assert!(super::protects_possible_preview_store(dir.path(), &ancestor).unwrap());
+    assert!(
+        super::protects_possible_preview_store(dir.path(), &store.join("missing.jpg")).unwrap()
+    );
+    assert!(
+        !super::protects_possible_preview_store(dir.path(), &dir.path().join("other")).unwrap()
+    );
+    let named_root = dir.path().join("previews");
+    std::fs::create_dir(&named_root).unwrap();
+    assert!(
+        super::protects_possible_preview_store(&named_root, &named_root.join("ordinary")).unwrap()
+    );
+}
+
+#[test]
+fn external_preview_mode_protects_an_alias_store_ancestor() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir_all(root.join("media/nested/previews")).unwrap();
+    image::RgbImage::from_pixel(8, 8, image::Rgb([11, 20, 10]))
+        .save(root.join("media/nested/previews/preview.png"))
+        .unwrap();
+    let mut ctx = Context::open(root.join("library.icatalog")).unwrap();
+    dispatch_guarded(&mut ctx, "init", &Params::new()).unwrap();
+    dispatch_guarded(
+        &mut ctx,
+        "import",
+        Params::new().set("path", root.join("media").to_str().unwrap()),
+    )
+    .unwrap();
+    dispatch_guarded(
+        &mut ctx,
+        "previews",
+        Params::new().set("action", "external"),
+    )
+    .unwrap();
+    let source = ctx.catalog().all_sources().unwrap()[0].id;
+    let folder = ctx
+        .catalog()
+        .folder_by_source_path(source, "nested")
+        .unwrap()
+        .unwrap();
+    let error = dispatch_guarded(
+        &mut ctx,
+        "folder",
+        Params::new()
+            .set("action", "rename")
+            .set("id", folder.id.to_string())
+            .set("name", "renamed"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("catalogue boundary"));
+    assert!(root.join("media/nested/previews/preview.png").is_file());
+}
+
+#[test]
 fn folder_destinations_cannot_occupy_missing_asset_paths() {
     let mut f = Fixture::new("second.png");
     image::RgbImage::from_pixel(8, 8, image::Rgb([90, 20, 10]))

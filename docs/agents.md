@@ -84,8 +84,8 @@ versions or promise planned features.
   from Next/backlog and retain only the unfinished portion of partial items.
   Record the reconciliation in the devlog. This is required without a separate
   user request; passing tests do not verify prose status.
-- Obtain an independent `reviewer` pass for changes to migrations, imports, catalogue
-  replacement or sync recovery. Run it after the relevant implementation settles;
+- Obtain an independent `reviewer` pass for the changes listed in
+  [AGENTS.md section 8](../AGENTS.md#8-parallel-agents). Run it after the relevant implementation settles;
   its findings do not replace tests. The coordinator resolves findings before finishing.
 - Consider a separate `security_reviewer` pass for changes to sync, authentication,
   untrusted file parsing, dependencies, release artifacts or deployment. Give it a
@@ -107,3 +107,10 @@ Format findings also
 include sample names and byte offsets; UI changes identify inspected screenshots;
 release work identifies host/target and artifacts. Reviewer handoffs lead with
 concrete findings ordered by severity, with file/line, trigger and user impact.
+
+For work spanning a selection, confirmation, sync baseline or shared settings file,
+include the intervening action and expected outcome in the assignment. For example,
+ask the reviewer to trace what happens if a second session replaces a pending
+operation between inspection and Recover. Identify the check that covers that
+sequence and any affected entry point that still lacks coverage. Choose the
+applicable [state-change test cases](development.md#testing-changes-across-operations).

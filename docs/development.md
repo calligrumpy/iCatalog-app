@@ -348,6 +348,23 @@ Before finishing a task (**Decided**):
 - Test images are public-domain, never personal photos.
 - Devlog entry in `log/devlog.md`.
 
+### Testing changes across operations
+
+Use these cases when a change touches the behaviour in the first column. Use a disposable catalogue and synthetic media. For timing-sensitive cases, keep the first view, token or replica open, perform the intervening change with a second connection or controller, then resume the first action. This makes the sequence repeatable without sleeps.
+
+| When changing | Regression to exercise | Observable result |
+|---|---|---|
+| Asset deletion, import or sync identity | Leave an annotation edit on an offline replica. On the server, forget the source, reimport the same bytes and edit the new asset until its revision matches the old baseline. Sync the replica. | The new asset keeps its server annotation. The user can recover the old pending edit. |
+| Actions on a selected asset or source | Keep the selection or Rename dialog open while a second session deletes the row and creates a different one with the same numeric ID. Exercise each affected route, including Open Original, Open With and the application picker callback. | A stale action requests a new selection. The replacement source keeps its name and the launcher receives no path. Exercise the matching-identity success case too. |
+| Reviewed operations and recovery | Inspect pending operation A. From another session finish A and stage B. Submit A's Recover or Cancel, even when B names the same paths. | The engine rejects the stale confirmation while holding the operation lock. B's journal and files survive both actions. |
+| Move, rename, create or relink | Place the catalogue and its external preview store inside an imported root. Try moving the store or a containing folder, creating a folder at a missing asset's path, and relinking to an Unassigned asset through a case or Unicode alias on a filesystem that treats the names as equivalent. | The command refuses collisions before mutating files or catalogue rows. The original path stays available for restoration and the existing preview still opens. Record which filesystem semantics the test exercised. |
+| Deleting catalogue entries with stored previews | Give two assets a shared embedded blob. Remove one owner, then the last. Inspect a newly produced sync snapshot as well as the live catalogue. | The surviving owner can still read the preview after the first removal. After the last removal the JPEG is absent from the embedded blob table and the new snapshot. External cache retention follows its separate storage policy. |
+| Refreshing a view or saving shared settings | Type a keyword without submitting it and exercise both successful and failed Refresh. Separately, load settings in two controllers, enable Protect originals in one, change the theme in the older one, then reopen settings. | The draft survives or Refresh is guarded. The next launch sees both explicit preference changes. |
+
+Two existing tests illustrate the pattern. `confirmed_delete_refuses_reused_collection_id` replaces a selected Collection before confirming deletion. `resolver_list_is_paginated_and_stale_session_ids_are_rejected` submits an obsolete sync session ID. [Collection tests](../crates/icatalog-engine/tests/collections.rs) · [Sync tests](../crates/icatalog-sync/tests/sync.rs)
+
+When reviewing, name the scenario and the assertion that would fail on the faulty implementation. Distinguish an observed result from a code trace or a platform case that still needs a run.
+
 ## 7. Repo caveats
 
 The repo is under git with a root `.gitignore` covering `target/`, `log/`, `*.sqlite` and `*.icatalog` (in addition to `ivc-file-research/samples/.gitignore`). `log/devlog.md` (local, gitignored) records a terse entry per task.

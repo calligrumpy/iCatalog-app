@@ -15,6 +15,11 @@ Preserve pending-write guards, retained drafts on failure, command error reporti
 keyboard access and accessible labels. Check narrow windows, both themes and
 1x/1.5x/2x display scales where relevant. Never panic on hostile stored values.
 Use synthetic/public-domain fixtures, never personal photos or catalogues.
+For delayed actions, trace the selected entity or operation through every menu,
+dialog, worker and picker callback to the engine or launcher. Exercise row or
+journal replacement while the view is open. When refresh or settings change,
+check an unsaved draft on success and failure, and interleave disjoint preference
+edits from two controllers before reopening the settings file.
 For a visual reference, identify the exact application, screen, version or commit,
 theme and relevant font family, weight, width, size and scaling before matching it;
 distinguish sibling products and report deliberate differences. Verify font asset

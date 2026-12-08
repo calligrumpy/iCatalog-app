@@ -21,6 +21,13 @@ evidence, missing regression coverage and docs that overstate implemented behavi
 For UI/packaging changes, inspect the relevant interactions/artifact validation too.
 Avoid style-only findings and speculative warnings without a concrete failure path.
 
+For affected stateful workflows, use the cases in docs/development.md under
+"Testing changes across operations". Follow the stale input from the actual
+caller to the side effect. Check sibling routes and what a second session can
+replace. For filesystem changes include application-owned paths and missing
+originals. Cite the assertion that protects the affected state or identify the
+specific missing test and distinguish a code trace from a run.
+
 Use CARGO_TARGET_DIR=target/agent-reviewer for permitted Cargo/Task verification.
 Return findings ordered by severity, each with file/line, trigger, user impact and
 reproduction or evidence. Separate confirmed defects from questions. If none are

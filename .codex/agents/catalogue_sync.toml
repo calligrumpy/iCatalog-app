@@ -18,6 +18,12 @@ migration reopen/rollback and rejected transfers when the change affects them.
 Use synthetic disposable catalogues for round trips and failure-path regressions;
 never use personal catalogues or connect tests to a real NAS.
 
+For deletion or reimport, replay an older replica edit after the row, content hash
+and revision can recur. Check both the new entity and the old draft. For preview
+ownership changes, inspect shared and last-reference blobs in the live catalogue
+and a fresh snapshot. For journal changes, replace the reviewed operation before
+submitting its confirmation and check the replacement under the writer lock.
+
 Use CARGO_TARGET_DIR=target/agent-catalogue_sync for Cargo/Task commands.
 Run relevant task test:catalog, task test:engine and task test:sync checks for affected crates.
 Report changed files, compatibility/recovery implications, exact checks/results and

@@ -79,6 +79,12 @@ People trust iCatalog with catalogues of their life's photos, and a crash can lo
 7. **Sync safety.** A failed or interrupted sync must never destroy the only copy of a catalogue. SQLite writes are transactional; a rejected local state is kept as a timestamped backup before anything is replaced; downloads land in a temp file and are swapped in atomically after an integrity check; no silent data loss, no silent last-writer-wins.
 8. **Docs track code.** When reality changes, update the matching doc in the same change (see §7); a stale "PLANNED"/"EXISTS" claim is a bug, not a note.
 
+### Actions that span two states
+
+When changing a command that uses an earlier selection, preview, replica baseline or settings read, identify what another client can change before execution. Carry the identity of the selected entity or reviewed operation through every affected caller. Revalidate it where the command acts, under the transaction or lock that protects the effect. A row number, path, content hash or revision can recur after deletion and recreation.
+
+For fixes, add a regression that exercises the intervening change through the affected entry point. Assert what happened to the replacement entity, files and local draft as applicable. Use the [state-change test cases](docs/development.md#testing-changes-across-operations) to select cases relevant to the change.
+
 ## 4. CLI and NAS deployment
 
 Requirements: start and update a catalogue from a CLI, and install that CLI on a NAS (bare metal or Docker). The CLI and the `serve` service EXIST (D18); native static musl build/archive tasks and CI jobs EXIST (D58; native x86-64/ARM64 hosted checks and v0.2.0 release publication passed). Docker/Compose packaging EXISTS (D60); images are built locally, with no registry publication.
@@ -223,7 +229,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## 8. Parallel agents
 
-Six reusable project agents EXIST in `.codex/agents/`: `legacy_format`, `media_formats`, `catalogue_sync`, `native_ui`, `release_deployment` and `reviewer` (D59/D120). Read `docs/agents.md` for their scope, invocation examples and handoff rules. The main conversation coordinates; delegate independent work when it materially helps, usually to one or two specialists. Keep small fixes in the main conversation. Give each worker explicit file ownership; workers do not delegate further. Obtain an independent read-only `reviewer` pass for migrations, imports, catalogue replacement and sync recovery changes. The coordinator owns integration, final `task ci`, shared docs and devlog unless explicitly assigned. Definitions are on-demand roles, not scheduled/background jobs; omitted model settings inherit the session's choices. Reviewer read-only behaviour is an instruction, not a separate sandbox.
+Seven reusable project agents EXIST in `.codex/agents/`: `legacy_format`, `media_formats`, `catalogue_sync`, `native_ui`, `release_deployment`, `reviewer` and `security_reviewer` (D59/D120/D132). Read `docs/agents.md` for their scope, invocation examples and handoff rules. The main conversation coordinates; delegate independent work when it materially helps, usually to one or two specialists. Keep small fixes in the main conversation. Give each worker explicit file ownership; workers do not delegate further. Obtain an independent read-only `reviewer` pass for changes to migrations, imports, catalogue replacement, sync recovery, deletion of synced entities, and commands that move originals or recover interrupted file operations. The coordinator owns integration, final `task ci`, shared docs and devlog unless explicitly assigned. Definitions are on-demand roles, not scheduled/background jobs; omitted model settings inherit the session's choices. Reviewer read-only behaviour is an instruction, not a separate sandbox.
 
 - Use your own target dir (`CARGO_TARGET_DIR=target/agent-<name>`) to avoid the Cargo build lock, and edit only files you own. Shared files (root `Cargo.toml`, engine command registry) get small, surgical edits; re-read before editing.
 - Put new commands in a new module rather than growing a shared file.

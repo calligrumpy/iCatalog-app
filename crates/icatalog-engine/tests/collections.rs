@@ -35,6 +35,47 @@ fn init(ctx: &mut Context) {
 }
 
 #[test]
+fn stale_collection_dialogs_cannot_change_a_replacement() {
+    let mut ctx = Context::open_in_memory().unwrap();
+    init(&mut ctx);
+    run(
+        &mut ctx,
+        &[
+            ("action", "create-smart"),
+            ("name", "Original"),
+            ("min-rating", "1"),
+        ],
+    );
+    let original = ctx.catalog().collection(1).unwrap().unwrap();
+    ctx.catalog().delete_collection(1).unwrap();
+    run(
+        &mut ctx,
+        &[
+            ("action", "create-smart"),
+            ("name", "Replacement"),
+            ("min-rating", "3"),
+        ],
+    );
+    let before = ctx.catalog().collection(1).unwrap().unwrap();
+    assert_ne!(before.uid, original.uid);
+    for action in ["rename", "set-rules"] {
+        let mut request = params(&[
+            ("action", action),
+            ("id", "1"),
+            ("name", "Draft"),
+            ("expected-uid", &original.uid),
+        ]);
+        if action == "set-rules" {
+            request.set("min-rating", "5");
+        }
+        assert!(dispatch(&mut ctx, "collection", &request).is_err());
+        let after = ctx.catalog().collection(1).unwrap().unwrap();
+        assert_eq!(after.name, before.name);
+        assert_eq!(after.rules, before.rules);
+    }
+}
+
+#[test]
 fn stale_asset_and_collection_identities_reject_edits_and_membership() {
     let mut ctx = Context::open_in_memory().unwrap();
     init(&mut ctx);

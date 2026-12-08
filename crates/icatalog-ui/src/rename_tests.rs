@@ -35,6 +35,53 @@ fn open_rename(h: &mut Harness<'_, App>, label: &str) {
 }
 
 #[test]
+fn stale_rename_and_rules_dialogs_refuse_replacement_collection() {
+    for edit_rules in [false, true] {
+        let fixture = setup();
+        let mut h = double_click_harness(&fixture);
+        h.get_by_label("Picks (Smart)").click_secondary();
+        settle(&mut h);
+        h.get_by_label(if edit_rules {
+            "Edit Rules…"
+        } else {
+            "Rename…"
+        })
+        .click();
+        settle(&mut h);
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        let original = ctx.catalog().collection(2).unwrap().unwrap();
+        ctx.catalog().delete_collection(2).unwrap();
+        let id = ctx.catalog().insert_collection("Replacement").unwrap();
+        assert_eq!(id, 2);
+        ctx.catalog()
+            .set_smart_rules(
+                id,
+                &icatalog_catalog::SmartRules {
+                    text: Some("Blue".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let before = ctx.catalog().collection(id).unwrap().unwrap();
+        assert_ne!(before.uid, original.uid);
+        h.get_by_label("Name").type_text("Changed");
+        h.get_by_label(if edit_rules { "Save" } else { "Rename" })
+            .click();
+        settle(&mut h);
+        let after = ctx.catalog().collection(id).unwrap().unwrap();
+        assert_eq!(after.name, before.name);
+        assert_eq!(after.rules, before.rules);
+        assert!(h
+            .state()
+            .create_collection
+            .as_ref()
+            .unwrap()
+            .error
+            .is_some());
+    }
+}
+
+#[test]
 fn delete_from_context_requires_confirmation_and_is_absent_from_editors() {
     let fixture = setup();
     let mut h = double_click_harness(&fixture);

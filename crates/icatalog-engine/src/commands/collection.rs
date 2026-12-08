@@ -37,7 +37,7 @@ impl Command for Collection {
                 name: "expected-uid",
                 required: false,
                 positional: false,
-                doc: "stable Collection UID for a deletion confirmation",
+                doc: "expected stable Collection UID for a selected Collection",
             },
             ParamSpec {
                 name: "asset-uids",
@@ -142,11 +142,11 @@ impl Command for Collection {
         let allowed: &[&str] = match action {
             "list" => &[],
             "create" => &["name"],
-            "rename" => &["id", "name"],
+            "rename" => &["id", "name", "expected-uid"],
             "delete" => &["id", "expected-uid"],
             "create-smart" => &["name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json"],
             "preview-smart" => super::smart_collection::RULE_KEYS,
-            "set-rules" => &["id", "name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json"],
+            "set-rules" => &["id", "name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json", "expected-uid"],
             "rules" => &["id", "output"],
             "show" => &["id"],
             "add" | "remove" => &["id", "asset", "assets", "asset-uids", "expected-uid"],
@@ -172,6 +172,16 @@ impl Command for Collection {
                 return Err(EngineError::BadParam(format!(
                     "--{key} is not used by collection {action}"
                 )));
+            }
+        }
+        if matches!(action, "rename" | "set-rules") {
+            if let Some(uid) = params.get("expected-uid") {
+                let id = require_id(ctx, params, "id")?;
+                if ctx.catalog().collection_uid_by_id(id)?.as_deref() != Some(uid) {
+                    return Err(EngineError::BadParam(
+                        "selected collection changed; select it again".into(),
+                    ));
+                }
             }
         }
         match action {

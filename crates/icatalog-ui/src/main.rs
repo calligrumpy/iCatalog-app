@@ -1039,6 +1039,33 @@ impl App {
                 PAGE_SIZE,
             )?;
         }
+        let selected = self
+            .pending_asset_selection
+            .take()
+            .unwrap_or_else(|| self.selection.capture_uids(&self.assets));
+        let previous_uids: HashMap<i64, &str> = self
+            .assets
+            .iter()
+            .map(|asset| (asset.id, asset.uid.as_str()))
+            .collect();
+        let unchanged: HashSet<i64> = result
+            .assets
+            .iter()
+            .filter(|asset| previous_uids.get(&asset.id) == Some(&asset.uid.as_str()))
+            .map(|asset| asset.id)
+            .collect();
+        if self
+            .assets
+            .iter()
+            .any(|asset| !unchanged.contains(&asset.id))
+        {
+            // Pending decodes are keyed by row ID and may belong to replaced assets.
+            self.thumbnail_loader.invalidate();
+            self.attempted_thumbnails.clear();
+        }
+        if self.detail_for.is_some_and(|id| !unchanged.contains(&id)) {
+            self.detail_for = None;
+        }
         self.folder_generation = folder_generation;
         self.folders = folders;
         self.sources = sources;
@@ -1063,17 +1090,12 @@ impl App {
         self.list_metadata.clear();
         self.multi_detail_for = None;
         self.multi_annotation = None;
-        if let Some(selected) = self.pending_asset_selection.take() {
-            self.selection.restore_uids(selected, &self.assets);
-        } else {
-            self.selection.retain(&self.assets);
-        }
+        self.selection.restore_uids(selected, &self.assets);
         self.selection_membership_for = None;
         self.selection_membership_loaded = false;
         self.marquee = None;
         // keep cached textures only for assets that are still in view
-        let ids: HashSet<i64> = self.assets.iter().map(|a| a.id).collect();
-        self.textures.retain(|k, _| ids.contains(k));
+        self.textures.retain(|k, _| unchanged.contains(k));
         Ok(())
     }
 

@@ -10,7 +10,7 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 ## 2. Done
 
-- **Folder operations and Protect originals (D146)** — CLI and desktop can create and rename subfolders and move originals within a single source. The engine preserves asset identity and records interruptions for explicit recovery. Desktop Settings, a launch flag and the Docker environment can protect originals while catalogue editing stays available.
+- **Folder operations and Protect originals (D146)** — CLI and desktop can create and rename subfolders and move originals within a single source. The engine preserves asset identity and records interruptions for explicit recovery. Recover and Cancel check the ID of the reviewed operation under the file-operation lock (D148). Desktop Settings, a launch flag and the Docker environment can protect originals while catalogue editing stays available.
 
 - **Reveal originals (D145)** — the Grid and List asset menus can show an accessible original in Finder, Explorer or the Linux file manager.
 - **Refresh a single asset (D144)** — Grid and List offer Refresh on the asset context menu. The CLI exposes the same command. Refresh checks the selected original and applies Update's metadata and thumbnail handling without scanning its folder.

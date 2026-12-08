@@ -256,7 +256,9 @@ Notes (**Proposed**, per D8):
 - **On-disk folder changes (D146):** the engine updates existing folder paths
   and asset locations in one SQLite transaction. It keeps the existing asset
   IDs and UIDs. The pending operation and its filesystem identities are
-  stored beside the catalogue in `<catalogue>.media-operation.json`.
+  stored beside the catalogue in `<catalogue>.media-operation.json`. Version 2
+  journals include the operation ID required for recovery (D148). Inspection
+  derives an ID for an existing version 1 journal from the file and its contents.
 - **Device provenance (v5, D21):** `source.device_id`/`source.device_label` record the volume or share root and a human label, derived from `last_mount_path` by `device_of` (`/` → `This Mac`, `/Volumes/NAS` → `NAS`, `/mnt/*` and `/media/*` likewise). Both are refreshed on import and update; pre-v5 rows are derived on read by `Source::device()`. This is a display/provenance key, not yet stable hardware identity.
 
 User-annotation tables (D11) and `find` indexes are done (migration v2). Still **Open**: where unknown chunks go.

@@ -158,3 +158,70 @@ fn folder_cli_moves_and_renames_without_changing_asset_identity_on_update() {
     }
     assert!(!root.join("new").exists());
 }
+
+#[test]
+fn stale_recovery_and_cancellation_preserve_a_repeated_operation() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("originals");
+    std::fs::create_dir(&root).unwrap();
+    let catalogue = scratch.path().join("library.icatalog");
+    let cat = catalogue.to_str().unwrap();
+    success(run(&["init", cat], None));
+    success(run(
+        &["import", cat, "--path", root.to_str().unwrap()],
+        None,
+    ));
+    let ctx = Context::open_existing(&catalogue).unwrap();
+    ctx.catalog().connection().execute_batch(
+        "CREATE TRIGGER interrupt_create BEFORE INSERT ON folder BEGIN SELECT RAISE(ABORT, 'interrupted'); END;"
+    ).unwrap();
+
+    let interrupted_create = || {
+        let result = run(
+            &[
+                "folder", cat, "create", "--parent", "1", "--name", "Repeated",
+            ],
+            None,
+        );
+        assert!(String::from_utf8_lossy(&result.stderr).contains("interrupted"));
+        let output = success(run(&["folder", cat, "pending"], None));
+        output
+            .lines()
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .last()
+            .unwrap()
+            .to_owned()
+    };
+    let first = interrupted_create();
+    success(run(&["folder", cat, "cancel", "--operation", &first], None));
+    let second = interrupted_create();
+    assert_ne!(first, second);
+    ctx.catalog()
+        .connection()
+        .execute_batch("DROP TRIGGER interrupt_create")
+        .unwrap();
+    let journal = catalogue.with_added_extension("media-operation.json");
+    let before = std::fs::read(&journal).unwrap();
+    for action in ["recover", "cancel"] {
+        let missing = run(&["folder", cat, action], None);
+        assert!(!missing.status.success());
+        assert!(String::from_utf8_lossy(&missing.stderr).contains("--operation"));
+        let stale = run(&["folder", cat, action, "--operation", &first], None);
+        assert!(!stale.status.success());
+        assert!(
+            String::from_utf8_lossy(&stale.stderr).contains("reviewed file operation has changed")
+        );
+        assert_eq!(std::fs::read(&journal).unwrap(), before);
+        assert!(!root.join("Repeated").exists());
+        assert_eq!(ctx.catalog().all_folders().unwrap().len(), 1);
+    }
+    success(run(
+        &["folder", cat, "recover", "--operation", &second],
+        None,
+    ));
+    assert!(!journal.exists());
+    assert!(root.join("Repeated").is_dir());
+    assert_eq!(ctx.catalog().all_folders().unwrap().len(), 2);
+}

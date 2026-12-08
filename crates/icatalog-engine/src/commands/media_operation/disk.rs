@@ -291,6 +291,32 @@ pub(super) fn sync_parent(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Version 1 has no stored nonce. Bind its review to the opened journal file
+/// and its exact contents, without changing it during read-only inspection.
+pub(super) fn legacy_operation_id(file: &File, bytes: &[u8]) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let id = identity(file)?;
+    let mut digest = Sha256::new();
+    digest.update(id.device.to_le_bytes());
+    digest.update(id.inode.to_le_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = file.metadata()?;
+        digest.update(metadata.ctime().to_le_bytes());
+        digest.update(metadata.ctime_nsec().to_le_bytes());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        let metadata = file.metadata()?;
+        digest.update(metadata.creation_time().to_le_bytes());
+        digest.update(metadata.last_write_time().to_le_bytes());
+    }
+    digest.update(bytes);
+    Ok(format!("legacy-{:x}", digest.finalize()))
+}
+
 pub(super) fn companion_file(path: &Path, lock: bool) -> io::Result<File> {
     #[cfg(unix)]
     let file = {

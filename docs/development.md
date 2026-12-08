@@ -230,13 +230,17 @@ Ordinary launches allow file operations when filesystem permissions permit.
 Catalogue edits, import, refresh, preview generation and sync remain available
 in protected mode. To use this policy as an OS boundary, mount media read-only.
 
-After an interrupted operation, run `icatalog folder photos.icatalog pending`
-to see the paths and `icatalog folder photos.icatalog recover` to finish it.
-An unexpected file or directory at either location stops recovery. Resolve the
-collision without discarding either file, then retry. If all originals are
-still at their recorded starting paths, `folder photos.icatalog cancel` can
-clear an unapplied operation. For an interrupted folder creation that cannot
-verify the new directory's identity, move the directory aside before retrying.
+After an interruption, run `icatalog folder photos.icatalog pending` and review
+the source and destination paths. Copy the ID from the `operation` column.
+Run `icatalog folder photos.icatalog recover --operation <id>` to finish the
+reviewed operation. If all originals are still at their recorded starting
+paths, `icatalog folder photos.icatalog cancel --operation <id>` clears it.
+The desktop supplies the ID from the open recovery dialog. If the operation
+has changed, inspect the new paths before deciding whether to proceed.
+An unexpected file or directory at either location stops recovery. Resolve
+the collision without discarding either file, then retry. For an interrupted
+folder creation that cannot verify the new directory's identity, move the
+directory aside before retrying.
 Keep the catalogue and its `.media-operation.json` companion together until
 recovery finishes. Update and catalogue replacement wait for recovery.
 

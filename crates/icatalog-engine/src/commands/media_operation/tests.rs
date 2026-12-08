@@ -71,7 +71,12 @@ impl Fixture {
     }
 
     fn pending(&mut self, action: &str) -> Result<Outcome> {
-        dispatch_guarded(&mut self.ctx, "folder", Params::new().set("action", action))
+        let mut params = Params::new();
+        params.set("action", action);
+        if matches!(action, "recover" | "cancel") {
+            params.set("operation", reviewed_operation(&mut self.ctx));
+        }
+        dispatch_guarded(&mut self.ctx, "folder", &params)
     }
 }
 
@@ -348,4 +353,87 @@ fn a_subfolder_cannot_take_the_name_of_its_catalogue_journal() {
     .unwrap_err();
     assert!(error.to_string().contains("catalogue boundary"));
     assert!(!ctx.media_operation_pending().unwrap());
+}
+
+#[allow(clippy::panic)]
+fn reviewed_operation(ctx: &mut Context) -> String {
+    let result = dispatch_guarded(ctx, "folder", Params::new().set("action", "pending")).unwrap();
+    let Outcome::Table { columns, rows } = result else {
+        panic!("expected pending table")
+    };
+    assert_eq!(columns, ["from", "to", "operation"]);
+    rows[0][2].clone()
+}
+
+#[test]
+fn recovery_accepts_a_legacy_journal_after_read_only_inspection() {
+    let mut f = Fixture::new("second.png");
+    let asset = f.asset_id("a/first.png");
+    let request = request("move", &f.params(&asset.to_string())).unwrap();
+    let root = Root::open(&f.ctx, f.source).unwrap();
+    let id = require_catalogue(&f.ctx).unwrap().id;
+    let mut journal = prepare(&f.ctx, id, root, request).unwrap();
+    journal.version = 1;
+    journal.operation = None;
+    write_journal(&f.ctx, &journal, false).unwrap();
+    let path = journal_path(&f.ctx).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let mut inspect = Context::open_read_only(f.ctx.path()).unwrap();
+    let operation = reviewed_operation(&mut inspect);
+    assert!(operation.starts_with("legacy-"));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    // Even an identical journal from another v1 writer is a different file.
+    write_journal(&f.ctx, &journal, true).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    let stale = dispatch_guarded(
+        &mut f.ctx,
+        "folder",
+        Params::new()
+            .set("action", "recover")
+            .set("operation", &operation),
+    );
+    assert!(stale
+        .unwrap_err()
+        .to_string()
+        .contains("reviewed file operation has changed"));
+    assert!(f.root.join("a/first.png").is_file());
+    let replacement = reviewed_operation(&mut inspect);
+    assert_ne!(replacement, operation);
+    dispatch_guarded(
+        &mut f.ctx,
+        "folder",
+        Params::new()
+            .set("action", "recover")
+            .set("operation", replacement),
+    )
+    .unwrap();
+    assert!(f.root.join("target/first.png").is_file());
+    assert!(!f.ctx.media_operation_pending().unwrap());
+}
+
+#[test]
+fn a_v2_journal_without_a_valid_id_cannot_be_reviewed_or_cleared() {
+    let mut f = Fixture::new("second.png");
+    let asset = f.asset_id("a/first.png");
+    let request = request("move", &f.params(&asset.to_string())).unwrap();
+    let root = Root::open(&f.ctx, f.source).unwrap();
+    let id = require_catalogue(&f.ctx).unwrap().id;
+    let mut journal = prepare(&f.ctx, id, root, request).unwrap();
+    for malformed in [None, Some("invalid".into())] {
+        journal.operation = malformed;
+        write_journal(&f.ctx, &journal, true).unwrap();
+        for action in ["pending", "recover", "cancel"] {
+            let mut params = Params::new();
+            params.set("action", action);
+            if action != "pending" {
+                params.set("operation", "invalid");
+            }
+            assert!(dispatch_guarded(&mut f.ctx, "folder", &params)
+                .unwrap_err()
+                .to_string()
+                .contains("version or ID"));
+        }
+        assert!(f.ctx.media_operation_pending().unwrap());
+        assert!(f.root.join("a/first.png").is_file());
+    }
 }

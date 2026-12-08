@@ -43,6 +43,7 @@ enum Operation {
         destination: Option<Target>,
     },
     Recover {
+        operation: Option<String>,
         paths: Vec<(String, String)>,
     },
 }
@@ -237,7 +238,10 @@ impl App {
         if self.workspace_blocked() {
             return;
         }
-        self.open_folder_dialog(Operation::Recover { paths: Vec::new() });
+        self.open_folder_dialog(Operation::Recover {
+            operation: None,
+            paths: Vec::new(),
+        });
         self.start_folder_operation(Job::Inspect, command("pending"));
     }
 
@@ -274,17 +278,18 @@ impl App {
         let job = dialog.job.take();
         match (job, result) {
             (Some(Job::Inspect), Ok(Outcome::Table { columns, rows }))
-                if columns == ["from", "to"] =>
+                if columns == ["from", "to", "operation"] =>
             {
+                let operation = rows.first().and_then(|row| row.get(2)).cloned();
                 let paths = rows
                     .into_iter()
                     .map(|row| {
-                        let [from, to] = <[String; 2]>::try_from(row).ok()?;
-                        Some((from, to))
+                        let [from, to, id] = <[String; 3]>::try_from(row).ok()?;
+                        (!id.is_empty() && Some(&id) == operation.as_ref()).then_some((from, to))
                     })
                     .collect::<Option<_>>();
                 if let Some(paths) = paths {
-                    dialog.operation = Operation::Recover { paths };
+                    dialog.operation = Operation::Recover { operation, paths };
                 } else {
                     dialog.error = Some("Cannot read pending file operation details.".into());
                 }
@@ -448,7 +453,7 @@ impl App {
                         }
                         "Move"
                     }
-                    Operation::Recover { paths } => {
+                    Operation::Recover { operation, paths } => {
                         if paths.is_empty() && !pending && dialog.error.is_none() {
                             ui.label("No file operation is pending.");
                         }
@@ -473,8 +478,10 @@ impl App {
                                     }
                                 }
                             });
-                        if !paths.is_empty() {
-                            params = Some(command("recover"));
+                        if let Some(id) = operation {
+                            let mut draft = command("recover");
+                            draft.set("operation", id.as_str());
+                            params = Some(draft);
                         }
                         "Recover"
                     }
@@ -501,14 +508,17 @@ impl App {
                     if action_button(ui, button, disabled).clicked()
                         || (disabled.is_none() && enter)
                     {
-                        submit = params;
+                        submit = params.take();
                     }
                     if recovery
                         && action_button(ui, "Cancel Pending Operation", disabled)
                             .on_hover_text("Clear the pending operation if all originals are still at their starting paths.")
                             .clicked()
                     {
-                        submit = Some(command("cancel"));
+                        if let Some(mut draft) = params {
+                            draft.set("action", "cancel");
+                            submit = Some(draft);
+                        }
                     }
                     close |= ui
                         .add_enabled(!pending, egui::Button::new(if recovery { "Close" } else { "Cancel" }))

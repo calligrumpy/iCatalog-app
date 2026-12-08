@@ -1993,3 +1993,13 @@ removes an asset, importing the same bytes creates a distinct sync target even
 if SQLite reuses its row number and its annotation revision matches an offline
 replica's baseline. Protocol v2 already carries opaque UIDs. Existing catalogues
 and replicas require no migration.
+
+## D148 — Bind folder recovery to the reviewed operation (2026-12-08)
+
+Record a fresh operation ID when creating a file-operation journal. Pending
+returns that ID alongside the paths. Recover and Cancel require the reviewed
+ID and compare it under the file-operation lock before touching originals,
+catalogue rows or the journal. This also distinguishes two moves with identical
+paths. The desktop passes the ID from inspection through its worker. Existing
+version 1 journals can still be inspected and recovered with the ID supplied
+by the current CLI or desktop.

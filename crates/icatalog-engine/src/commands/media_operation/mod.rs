@@ -65,6 +65,12 @@ impl Command for ManageFolders {
                 doc: "expected UIDs in the same order as asset IDs",
             },
             ParamSpec {
+                name: "operation",
+                required: false,
+                positional: false,
+                doc: "reviewed operation ID from folder pending (required for recover and cancel)",
+            },
+            ParamSpec {
                 name: "expected-path",
                 required: false,
                 positional: false,
@@ -87,7 +93,8 @@ impl Command for ManageFolders {
         let action = params.require("action")?;
         let allowed: &[&str] =
             match action {
-                "list" | "pending" | "recover" | "cancel" => &[],
+                "list" | "pending" => &[],
+                "recover" | "cancel" => &["operation"],
                 "create" => &["parent", "name", "expected-path", "expected-root"],
                 "rename" => &["id", "name", "expected-path", "expected-root"],
                 "move" => &["parent", "assets", "uids", "expected-path", "expected-root"],
@@ -105,7 +112,7 @@ impl Command for ManageFolders {
         }
         if action == "pending" {
             let rows = match read_journal(ctx, &catalogue.id)? {
-                Some(journal) => journal
+                Some((journal, operation)) => journal
                     .changes
                     .entries
                     .iter()
@@ -117,12 +124,13 @@ impl Command for ManageFolders {
                                 .map(|from| journal.root.recorded.join(from).display().to_string())
                                 .unwrap_or_default(),
                             journal.root.recorded.join(&paths.to).display().to_string(),
+                            operation.clone(),
                         ]
                     })
                     .collect(),
                 None => vec![],
             };
-            return Ok(table(["from", "to"], rows));
+            return Ok(table(["from", "to", "operation"], rows));
         }
         if ctx.catalog().schema_version()? < 4 {
             return Err(EngineError::Unsupported(
@@ -162,7 +170,16 @@ impl Command for ManageFolders {
         let current = read_journal(ctx, &catalogue.id)?;
         let recovering = matches!(action, "recover" | "cancel");
         let mut journal = if recovering {
-            current.ok_or_else(|| bad("no pending file operation"))?
+            let expected = params
+                .get("operation")
+                .ok_or_else(|| bad("pass --operation with the ID from folder pending"))?;
+            let (journal, operation) = current.ok_or_else(|| bad("no pending file operation"))?;
+            if expected != operation {
+                return Err(bad(
+                    "the reviewed file operation has changed; inspect folder pending again",
+                ));
+            }
+            journal
         } else {
             if current.is_some() {
                 return Err(recovery_required());
@@ -213,7 +230,7 @@ impl Command for ManageFolders {
         if action == "cancel" {
             if applied {
                 return Err(bad(
-                    "catalogue changes are already committed; run folder recover",
+                    "catalogue changes are already committed; run folder recover --operation with the reviewed ID",
                 ));
             }
             for (paths, record) in journal.changes.entries.iter().zip(&journal.entries) {
@@ -322,7 +339,7 @@ fn bad(message: impl Into<String>) -> EngineError {
 
 pub(crate) fn recovery_required() -> EngineError {
     EngineError::Unsupported(
-        "a file operation is pending; inspect folder pending and run folder recover".into(),
+        "a file operation is pending; inspect folder pending and pass its ID to folder recover --operation".into(),
     )
 }
 
@@ -761,6 +778,8 @@ impl Pair {
 #[derive(Serialize, Deserialize)]
 struct Journal {
     version: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    operation: Option<String>,
     catalogue: String,
     root: Root,
     request: Request,
@@ -781,8 +800,14 @@ fn prepare(ctx: &Context, catalogue: String, root: Root, request: Request) -> Re
             Ok(record)
         })
         .collect::<Result<_>>()?;
+    let operation = ctx
+        .catalog()
+        .connection()
+        .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
+        .map_err(icatalog_catalog::CatalogError::from)?;
     Ok(Journal {
-        version: 1,
+        version: 2,
+        operation: Some(operation),
         catalogue,
         root,
         request,
@@ -816,7 +841,7 @@ pub(crate) fn pending(ctx: &Context) -> Result<bool> {
     }
 }
 
-fn read_journal(ctx: &Context, catalogue: &str) -> Result<Option<Journal>> {
+fn read_journal(ctx: &Context, catalogue: &str) -> Result<Option<(Journal, String)>> {
     let Some(path) = companion(ctx, JOURNAL_SUFFIX)? else {
         return Ok(None);
     };
@@ -826,14 +851,13 @@ fn read_journal(ctx: &Context, catalogue: &str) -> Result<Option<Journal>> {
         Err(error) => return Err(io_at(&path, error)),
     };
     let mut bytes = Vec::new();
-    file.take(JOURNAL_LIMIT + 1).read_to_end(&mut bytes)?;
+    (&file).take(JOURNAL_LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > JOURNAL_LIMIT {
         return Err(bad("pending file operation journal exceeds the size limit"));
     }
     let journal: Journal = serde_json::from_slice(&bytes)
         .map_err(|err| bad(format!("cannot read pending file operation journal: {err}")))?;
-    if journal.version != 1
-        || journal.catalogue != catalogue
+    if journal.catalogue != catalogue
         || journal.entries.is_empty()
         || journal.entries.len() != journal.changes.entries.len()
         || journal.entries.len() > MAX_CHANGES as usize
@@ -848,7 +872,14 @@ fn read_journal(ctx: &Context, catalogue: &str) -> Result<Option<Journal>> {
             "invalid pending file operation journal for this catalogue",
         ));
     }
-    Ok(Some(journal))
+    let operation = match (journal.version, journal.operation.as_deref()) {
+        (1, None) => disk::legacy_operation_id(&file, &bytes)?,
+        (2, Some(id)) if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            id.to_owned()
+        }
+        _ => return Err(bad("invalid pending file operation version or ID")),
+    };
+    Ok(Some((journal, operation)))
 }
 
 fn write_journal(ctx: &Context, journal: &Journal, replace: bool) -> Result<()> {

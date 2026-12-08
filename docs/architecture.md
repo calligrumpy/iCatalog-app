@@ -28,8 +28,9 @@ Source management (D143) uses the L2 `source` command from both shells. L1 owns 
 Folder operations (D146) run through the L2 `folder` command. L1 changes
 folder and asset locations in place. L2 reserves the catalogue writer, validates
 source ownership and records the intent in a bounded sidecar before touching
-media. Native moves refuse to replace existing paths. Recovery checks recorded
-file identities and applies catalogue paths in one transaction. Sync honours
+media. Native moves refuse to replace existing paths. Recover and Cancel check
+the reviewed operation ID while holding the file-operation lock (D148).
+Recovery checks recorded file identities and applies catalogue paths in one transaction. Sync honours
 the pending journal and shares the file operation lock during catalogue
 replacement. The engine enforces the process media policy for both shells.
 

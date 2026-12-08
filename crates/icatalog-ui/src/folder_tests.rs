@@ -248,3 +248,56 @@ fn subfolder_confirmation_refuses_a_relocated_source() {
     assert!(!root.join("Staging").exists());
     assert!(!elsewhere.join("Staging").exists());
 }
+
+#[test]
+fn recovery_dialog_keeps_the_id_of_the_operation_it_displayed() {
+    let fixture = Fixture::new();
+    let (root, asset) = import_original(&fixture);
+    let mut other = open_catalogue(&fixture.path()).unwrap();
+    other.catalog().connection().execute_batch(
+        "CREATE TRIGGER interrupt_create BEFORE INSERT ON folder BEGIN SELECT RAISE(ABORT, 'interrupted'); END;"
+    ).unwrap();
+    let mut create = Params::new();
+    create
+        .set("action", "create")
+        .set("parent", asset.folder_id.unwrap().to_string())
+        .set("name", "Staging");
+    assert!(dispatch_guarded(&mut other, "folder", &create).is_err());
+
+    let mut h = fixture.harness([1100.0, 720.0]);
+    click(&mut h, "Recover File Operation…");
+    // Replace the journal with a second request for exactly the displayed path.
+    let icatalog_engine::Outcome::Table { rows, .. } =
+        dispatch_guarded(&mut other, "folder", Params::new().set("action", "pending")).unwrap()
+    else {
+        panic!("expected pending table")
+    };
+    dispatch_guarded(
+        &mut other,
+        "folder",
+        Params::new()
+            .set("action", "cancel")
+            .set("operation", &rows[0][2]),
+    )
+    .unwrap();
+    assert!(dispatch_guarded(&mut other, "folder", &create).is_err());
+    other
+        .catalog()
+        .connection()
+        .execute_batch("DROP TRIGGER interrupt_create")
+        .unwrap();
+    let journal = fixture.path().with_added_extension("media-operation.json");
+    let before = std::fs::read(&journal).unwrap();
+    for action in ["Recover", "Cancel Pending Operation"] {
+        click(&mut h, action);
+        assert!(h.state().folder_dialog.is_some());
+        assert_eq!(std::fs::read(&journal).unwrap(), before);
+        assert!(!root.join("Staging").exists());
+    }
+    click(&mut h, "Close");
+    click(&mut h, "Recover File Operation…");
+    click(&mut h, "Cancel Pending Operation");
+    assert!(!journal.exists());
+    assert!(!root.join("Staging").exists());
+    assert!(h.state().folder_dialog.is_none());
+}

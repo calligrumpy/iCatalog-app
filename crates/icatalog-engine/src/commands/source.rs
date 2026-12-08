@@ -478,10 +478,13 @@ fn verify_asset(
             }
         }
     }
-    if let Some(resolved) = resolved_asset {
+    if let Some(resolved) = resolved_asset
+        .as_ref()
+        .or_else(|| Some(&canonical_candidate))
+    {
         // A detached asset may have been imported through a third spelling
         // of the directory, so the indexed path checks above can miss it.
-        if another_asset_resolves_to(ctx, asset.id, &resolved)? {
+        if another_asset_resolves_to(ctx, asset.id, resolved)? {
             return Err(bad(format!(
                 "another asset uses the replacement path {destination}"
             )));
@@ -503,11 +506,27 @@ fn another_asset_resolves_to(ctx: &Context, id: i64, resolved: &Path) -> Result<
         for (candidate, path) in candidates {
             ctx.check_cancelled()?;
             after = Some(candidate);
-            if candidate != id
-                && Path::new(&path).is_absolute()
-                && fs::canonicalize(&path).is_ok_and(|path| path == resolved)
-            {
-                return Ok(true);
+            if candidate != id && Path::new(&path).is_absolute() {
+                let candidate_path = Path::new(&path);
+                if fs::canonicalize(candidate_path).is_ok_and(|path| path == resolved) {
+                    return Ok(true);
+                }
+                if let (Some(parent), Some(other_parent), Some(name), Some(other_name)) = (
+                    resolved.parent(),
+                    candidate_path.parent(),
+                    resolved.file_name(),
+                    candidate_path.file_name(),
+                ) {
+                    if fs::canonicalize(parent).ok() == fs::canonicalize(other_parent).ok()
+                        && fs::canonicalize(parent).is_ok()
+                        && name
+                            .to_str()
+                            .zip(other_name.to_str())
+                            .is_some_and(|(a, b)| caseless::canonical_caseless_match_str(a, b))
+                    {
+                        return Ok(true);
+                    }
+                }
             }
         }
     }

@@ -419,6 +419,67 @@ fn relink_allows_distinct_existing_paths_on_case_sensitive_filesystems() {
     assert!(field(&preview, "confirm").is_some());
 }
 
+#[cfg(unix)]
+#[test]
+fn relink_rejects_alias_parent_changed_during_verification() {
+    use std::os::unix::fs::symlink;
+    let mut fixture = Fixture::new();
+    let alias = fixture._dir.path().join("late-alias");
+    let recorded = alias.join("a.png");
+    fixture
+        .ctx
+        .catalog()
+        .connection()
+        .execute(
+            "INSERT INTO asset (uid, path, name) VALUES ('late-alias', ?1, 'a.png')",
+            [recorded.to_str().unwrap()],
+        )
+        .unwrap();
+    let created = Arc::new(AtomicBool::new(false));
+    let flag = created.clone();
+    let target = fixture.new.clone();
+    fixture
+        .ctx
+        .set_scan_progress_sink(Some(Arc::new(move |progress| {
+            if progress.completed == 1 && !flag.swap(true, Ordering::Relaxed) {
+                symlink(&target, &alias).unwrap();
+            }
+        })));
+    let params = fixture.relink();
+    let error = dispatch(&mut fixture.ctx, "source", &params).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("path changed during verification"));
+    fixture.assert_original_paths();
+}
+
+#[cfg(unix)]
+#[test]
+fn relink_refuses_an_unresolvable_alias_without_replacing_source() {
+    use std::os::unix::fs::symlink;
+    let mut fixture = Fixture::new();
+    let loop_path = fixture._dir.path().join("loop");
+    symlink(&loop_path, &loop_path).unwrap();
+    let original = loop_path.join("a.png");
+    fixture
+        .ctx
+        .catalog()
+        .connection()
+        .execute(
+            "INSERT INTO asset (uid, path, name) VALUES ('loop-alias', ?1, 'a.png')",
+            [original.to_str().unwrap()],
+        )
+        .unwrap();
+    let params = fixture.relink();
+    let error = dispatch(&mut fixture.ctx, "source", &params).unwrap_err();
+    assert!(!error.to_string().is_empty());
+    fixture.assert_original_paths();
+    assert!(std::fs::symlink_metadata(loop_path)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
 #[test]
 fn relink_normalizes_a_trailing_separator_so_import_reuses_the_source() {
     let mut fixture = Fixture::new();

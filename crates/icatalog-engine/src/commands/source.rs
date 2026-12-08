@@ -8,12 +8,14 @@ use caseless::Caseless;
 use icatalog_catalog::{Asset, CatalogueRow, Source};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
 pub(crate) struct ManageSource;
+type AliasIndex = HashMap<Vec<OsString>, Vec<(i64, String)>>;
 
 impl Command for ManageSource {
     fn id(&self) -> &'static str {
@@ -385,6 +387,16 @@ fn relink(
         }
     }
     ctx.check_cancelled()?;
+    for (expected, entries) in &aliases {
+        for (_, path) in entries {
+            ctx.check_cancelled()?;
+            if &alias_path_key(Path::new(path))? != expected {
+                return Err(bad(
+                    "an original path changed during verification; select the replacement again",
+                ));
+            }
+        }
+    }
     if !root.still_at(&new_path)? {
         return Err(bad(
             "replacement root changed during verification; select it again",
@@ -442,7 +454,7 @@ fn verify_asset(
     old: &Path,
     target: &Path,
     asset: &Asset,
-    aliases: &HashMap<String, Vec<(i64, String)>>,
+    aliases: &AliasIndex,
 ) -> Result<(String, bool)> {
     let unsafe_path = || bad(format!("asset {} has an unsafe recorded path", asset.id));
     let relative = Path::new(&asset.path)
@@ -518,26 +530,26 @@ fn name_key(name: &str) -> String {
     name.chars().nfd().default_case_fold().nfd().collect()
 }
 
-fn alias_index(ctx: &Context) -> Result<HashMap<String, Vec<(i64, String)>>> {
-    let mut index = HashMap::<String, Vec<(i64, String)>>::new();
+fn alias_index(ctx: &Context) -> Result<AliasIndex> {
+    let mut index = AliasIndex::new();
     let mut stmt = ctx
         .catalog()
         .connection()
-        .prepare("SELECT id, name, path FROM asset")
+        .prepare("SELECT id, path FROM asset")
         .map_err(icatalog_catalog::CatalogError::from)?;
     let rows = stmt
         .query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })
         .map_err(icatalog_catalog::CatalogError::from)?;
     for row in rows {
         ctx.check_cancelled()?;
-        let (id, name, path) = row.map_err(icatalog_catalog::CatalogError::from)?;
-        index.entry(name_key(&name)).or_default().push((id, path));
+        let (id, path) = row.map_err(icatalog_catalog::CatalogError::from)?;
+        let candidate = Path::new(&path);
+        if candidate.is_absolute() {
+            let key = alias_path_key(candidate)?;
+            index.entry(key).or_default().push((id, path));
+        }
     }
     Ok(index)
 }
@@ -546,12 +558,10 @@ fn another_asset_resolves_to(
     ctx: &Context,
     id: i64,
     resolved: &Path,
-    aliases: &HashMap<String, Vec<(i64, String)>>,
+    aliases: &AliasIndex,
 ) -> Result<bool> {
-    let Some(name) = resolved.file_name().and_then(|name| name.to_str()) else {
-        return Ok(false);
-    };
-    if let Some(candidates) = aliases.get(&name_key(name)) {
+    let key = alias_path_key(resolved)?;
+    if let Some(candidates) = aliases.get(&key) {
         for (candidate, path) in candidates {
             ctx.check_cancelled()?;
             if *candidate != id && Path::new(&path).is_absolute() {
@@ -566,16 +576,8 @@ fn another_asset_resolves_to(
                     // when their names differ only by case on this filesystem.
                     continue;
                 }
-                if let (Some(a), Some(b)) = (
-                    canonical_with_missing(resolved),
-                    canonical_with_missing(candidate_path),
-                ) {
-                    if a.to_str()
-                        .zip(b.to_str())
-                        .is_some_and(|(a, b)| caseless::canonical_caseless_match_str(a, b))
-                    {
-                        return Ok(true);
-                    }
+                if alias_path_key(candidate_path)? == key {
+                    return Ok(true);
                 }
             }
         }
@@ -583,13 +585,35 @@ fn another_asset_resolves_to(
     Ok(false)
 }
 
-fn canonical_with_missing(path: &Path) -> Option<PathBuf> {
+fn alias_path_key(path: &Path) -> io::Result<Vec<OsString>> {
+    Ok(canonical_with_missing(path)?
+        .components()
+        .map(|component| {
+            let name = component.as_os_str();
+            name.to_str()
+                .map(|name| OsString::from(name_key(name)))
+                .unwrap_or_else(|| name.to_os_string())
+        })
+        .collect())
+}
+
+fn canonical_with_missing(path: &Path) -> io::Result<PathBuf> {
     let mut ancestor = path;
     loop {
-        if let Ok(real) = fs::canonicalize(ancestor) {
-            return Some(real.join(path.strip_prefix(ancestor).ok()?));
+        match fs::canonicalize(ancestor) {
+            Ok(real) => {
+                let suffix = path.strip_prefix(ancestor).map_err(io::Error::other)?;
+                return Ok(real.join(suffix));
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
-        ancestor = ancestor.parent()?;
+        ancestor = ancestor.parent().ok_or_else(|| {
+            io::Error::new(
+                ErrorKind::NotFound,
+                "no accessible ancestor for original path",
+            )
+        })?;
     }
 }
 
@@ -654,7 +678,8 @@ impl<R: Read> Read for CancellableReader<'_, R> {
 
 #[cfg(test)]
 mod alias_index_tests {
-    use super::name_key;
+    use super::{alias_index, name_key};
+    use crate::{dispatch, Context, Params};
     use std::collections::HashMap;
 
     #[test]
@@ -666,5 +691,58 @@ mod alias_index_tests {
         assert_eq!(buckets.get(&name_key("IMAGE-542.JPG")), Some(&542));
         assert_eq!(name_key("É.png"), name_key("e\u{301}.PNG"));
         assert_eq!(buckets.len(), 1000);
+    }
+
+    #[test]
+    fn repeated_filenames_in_distinct_directories_have_distinct_buckets(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let mut context = Context::open(directory.path().join("catalog.icatalog"))?;
+        dispatch(&mut context, "init", &Params::new())?;
+        for number in 0..256 {
+            let path = directory.path().join(number.to_string()).join("image.jpg");
+            context.catalog().connection().execute(
+                "INSERT INTO asset (uid, path, name) VALUES (?1, ?2, 'image.jpg')",
+                rusqlite::params![
+                    format!("asset-{number}"),
+                    path.to_str().ok_or("non-UTF-8 test path")?
+                ],
+            )?;
+        }
+        let index = alias_index(&context)?;
+        assert_eq!(index.len(), 256);
+        assert!(index.values().all(|entries| entries.len() == 1));
+        Ok(())
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn missing_original_alias_with_non_utf8_canonical_parent_is_indexed(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::ffi::OsStringExt;
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir()?;
+        let real = directory
+            .path()
+            .join(std::ffi::OsString::from_vec(vec![b'd', 0xff]));
+        std::fs::create_dir(&real)?;
+        let alias = directory.path().join("alias");
+        symlink(&real, &alias)?;
+        let mut context = Context::open(directory.path().join("catalog.icatalog"))?;
+        dispatch(&mut context, "init", &Params::new())?;
+        let recorded = alias.join("missing.jpg");
+        context.catalog().connection().execute(
+            "INSERT INTO asset (uid, path, name) VALUES ('first', ?1, 'missing.jpg')",
+            [recorded.to_str().ok_or("non-UTF-8 test alias")?],
+        )?;
+        let aliases = alias_index(&context)?;
+        assert!(super::another_asset_resolves_to(
+            &context,
+            -1,
+            &real.join("missing.jpg"),
+            &aliases,
+        )?);
+        Ok(())
     }
 }

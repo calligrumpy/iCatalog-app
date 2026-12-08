@@ -152,6 +152,7 @@ fn asset_change(
     if asset.path == new
         || ctx.catalog().asset_path_conflicts(&asset.path, asset.id)?
         || ctx.catalog().asset_path_conflicts(&new, asset.id)?
+        || ctx.catalog().child_folder_name_conflicts(new_folder, root.source, &asset.name)?
         || (new_folder != folder.id
             && ctx
                 .catalog()

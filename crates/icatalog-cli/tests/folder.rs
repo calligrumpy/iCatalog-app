@@ -225,3 +225,44 @@ fn stale_recovery_and_cancellation_preserve_a_repeated_operation() {
     assert!(root.join("Repeated").is_dir());
     assert_eq!(ctx.catalog().all_folders().unwrap().len(), 2);
 }
+
+#[test]
+fn moving_original_refuses_missing_catalogued_folder() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("originals");
+    std::fs::create_dir(&root).unwrap();
+    bmp(&root.join("one.bmp"), 70);
+    let catalogue = scratch.path().join("library.icatalog");
+    let cat = catalogue.to_str().unwrap();
+    success(run(&["init", cat], None));
+    success(run(
+        &["import", cat, "--path", root.to_str().unwrap()],
+        None,
+    ));
+    success(run(
+        &[
+            "folder",
+            cat,
+            "create",
+            "--parent",
+            "1",
+            "--name",
+            "destination",
+        ],
+        None,
+    ));
+    success(run(
+        &[
+            "folder", cat, "create", "--parent", "2", "--name", "one.bmp",
+        ],
+        None,
+    ));
+    std::fs::remove_dir(root.join("destination/one.bmp")).unwrap();
+    let result = run(
+        &["folder", cat, "move", "--parent", "2", "--assets", "1"],
+        None,
+    );
+    assert!(!result.status.success());
+    assert!(root.join("one.bmp").is_file());
+    assert!(!root.join("destination/one.bmp").exists());
+}

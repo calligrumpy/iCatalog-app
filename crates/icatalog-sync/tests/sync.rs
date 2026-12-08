@@ -2075,26 +2075,26 @@ fn bmp() -> Vec<u8> {
     b
 }
 
+fn apply_source(context: &mut Context, args: &[(&str, &str)]) {
+    let mut params = Params::new();
+    for (name, value) in args {
+        params.set(*name, *value);
+    }
+    let preview = icatalog_engine::dispatch(context, "source", &params).unwrap();
+    let icatalog_engine::Outcome::Table { rows, .. } = preview else {
+        panic!("expected source change preview");
+    };
+    let token = rows
+        .iter()
+        .find(|row| row.first().is_some_and(|key| key == "confirm"))
+        .and_then(|row| row.get(1))
+        .unwrap();
+    params.set("confirm", token);
+    icatalog_engine::dispatch(context, "source", &params).unwrap();
+}
+
 #[test]
 fn canonical_source_changes_replicate_and_removal_preserves_a_conflicting_edit() {
-    fn apply_source(context: &mut Context, args: &[(&str, &str)]) {
-        let mut params = Params::new();
-        for (name, value) in args {
-            params.set(*name, *value);
-        }
-        let preview = icatalog_engine::dispatch(context, "source", &params).unwrap();
-        let icatalog_engine::Outcome::Table { rows, .. } = preview else {
-            panic!("expected source change preview");
-        };
-        let token = rows
-            .iter()
-            .find(|row| row.first().is_some_and(|key| key == "confirm"))
-            .and_then(|row| row.get(1))
-            .unwrap();
-        params.set("confirm", token);
-        icatalog_engine::dispatch(context, "source", &params).unwrap();
-    }
-
     let dir = temp_dir("canonical-source-management");
     let path = make_catalogue(&dir, "server.sqlite", "test", 0);
     let old = dir.join("old");
@@ -2180,6 +2180,49 @@ fn canonical_source_changes_replicate_and_removal_preserves_a_conflicting_edit()
     assert!(server.catalog().asset(asset.id).unwrap().is_none());
     assert!(server.catalog().all_sources().unwrap().is_empty());
     assert!(new.join("generated.bmp").is_file());
+}
+
+#[test]
+fn offline_edit_cannot_overwrite_a_reimported_asset_at_the_same_revision() {
+    let dir = temp_dir("reimported-asset-identity");
+    let path = make_catalogue(&dir, "server.sqlite", "test", 0);
+    let media = dir.join("media");
+    std::fs::create_dir(&media).unwrap();
+    std::fs::write(media.join("generated.bmp"), bmp()).unwrap();
+    let mut server = Context::open_existing(&path).unwrap();
+    let import = [("path", media.to_str().unwrap())];
+    command(&mut server, "import", &import);
+    command(&mut server, "edit", &[("id", "1"), ("rating", "2")]);
+    let original = server.catalog().annotation_states().unwrap().remove(0);
+    let url = format!("http://127.0.0.1:{}", start_server(path.clone()));
+    let mut local = Context::for_destination(dir.join("replica.sqlite")).unwrap();
+    icatalog_sync::clone_catalogue(&mut local, &UreqTransport::new(), &url).unwrap();
+    command(&mut local, "edit", &[("id", "1"), ("rating", "5")]);
+    let draft = std::fs::read(local.path()).unwrap();
+
+    apply_source(
+        &mut server,
+        &[("action", "forget"), ("id", "1"), ("assets", "remove")],
+    );
+    command(&mut server, "import", &import);
+    command(&mut server, "edit", &[("id", "1"), ("rating", "3")]);
+    let replacement = server.catalog().annotation_states().unwrap().remove(0);
+    assert_eq!(replacement.revision, original.revision);
+
+    let result = client::sync_once(&mut local, &UreqTransport::new(), &url);
+    assert_eq!(server.catalog().annotation(1).unwrap().unwrap().rating, 3);
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains(&original.uid), "{error}");
+    assert!(
+        error.contains("absent from the server catalogue"),
+        "{error}"
+    );
+    assert_ne!(original.uid, replacement.uid);
+    // A replica from before the upgrade may still refer to the content hash,
+    // or to a hash with a numeric suffix, after its row has been forgotten.
+    assert!(!replacement.uid.starts_with("sha256:"));
+    assert_eq!(std::fs::read(local.path()).unwrap(), draft);
+    assert_eq!(local.catalog().annotation(1).unwrap().unwrap().rating, 5);
 }
 
 struct GetOnly {

@@ -1983,3 +1983,13 @@ preference can protect originals while allowing catalogue edits and sync.
 The supplied Compose service enables protection and mounts the originals
 read-only. Native filesystem permissions provide the OS boundary. File move
 behaviour follows the interaction documented in the [iView MediaPro 3 manual](https://manualzz.com/doc/31481202/iview-3-mediapro-user-manual).
+
+## D147 — Give each newly imported asset a fresh identity (2026-12-08)
+
+Import and Update assign a random 128-bit UID when inserting an asset. The
+content hash continues to identify duplicate bytes. Updating an existing row
+preserves its UID, including UIDs allocated under D13 and D66. After Forget
+removes an asset, importing the same bytes creates a distinct sync target even
+if SQLite reuses its row number and its annotation revision matches an offline
+replica's baseline. Protocol v2 already carries opaque UIDs. Existing catalogues
+and replicas require no migration.

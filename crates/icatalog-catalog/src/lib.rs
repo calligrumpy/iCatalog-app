@@ -472,6 +472,15 @@ impl Catalog {
         }
     }
 
+    /// Allocate a fresh identity for a new import, independently of its media bytes.
+    pub fn new_asset_uid(&self) -> Result<String> {
+        Ok(self
+            .conn
+            .query_row("SELECT 'asset:' || lower(hex(randomblob(16)))", [], |r| {
+                r.get(0)
+            })?)
+    }
+
     /// Insert an asset (its `id` field is ignored) and return the new row id.
     pub fn insert_asset(&self, a: &Asset) -> Result<i64> {
         self.conn.execute(

@@ -569,20 +569,9 @@ fn ingest_opened(
     if ctx.catalog().has_content_hash(&hash)? {
         return Ok(Ingested::Duplicate);
     }
-    // The first import uses its content hash as UID. After that asset changes,
-    // its UID remains stable; if the original bytes are imported again, choose
-    // another stable UID without mistaking the historical UID for a duplicate.
-    let mut uid = hash.clone();
-    let mut suffix = 1u64;
-    while ctx.catalog().asset_by_uid(&uid)?.is_some() {
-        uid = format!("{hash}:{suffix}");
-        suffix = suffix
-            .checked_add(1)
-            .ok_or_else(|| crate::EngineError::Internal("too many historical asset UIDs".into()))?;
-    }
     let a = Asset {
         id: 0,
-        uid,
+        uid: ctx.catalog().new_asset_uid()?,
         folder_id,
         path: path_str.to_owned(),
         path_raw: None,

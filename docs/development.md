@@ -205,6 +205,10 @@ and repeat it with `--confirm <token>`. Both modes leave the original files on
 disk. A stale token requires a new preview. The same examples work with
 `task cli:run -- source photos.icatalog …`.
 
+The desktop binds Rename to the source details it displayed. Relink checks
+case-equivalent aliases when looking for another catalogue owner. Forgetting
+assets removes embedded preview blobs after their last reference is removed.
+
 ### Organise originals on disk (D146)
 
 Find folder IDs with `icatalog folder photos.icatalog list`. An imported root
@@ -223,6 +227,8 @@ be vacant and moves check the original against its stored content hash. Run
 Refresh if an original has been edited outside iCatalog. Moves and renames
 preserve catalogue IDs, annotations, Collections and stored previews.
 Operations handle up to 4,096 selected files or affected catalogue records.
+The catalogue's external preview store and recorded original paths are protected
+from folder operations, including when an original is currently missing.
 
 Start the CLI or desktop with `--read-only-media` to protect originals for that
 process. Set `ICATALOG_READ_ONLY_MEDIA=true` for all invocations in an environment.

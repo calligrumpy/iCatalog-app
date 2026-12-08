@@ -83,26 +83,66 @@ impl Controller {
     /// Only an explicit user selection writes, including replacing invalid settings.
     /// On failure both the previous file and the active preference are retained.
     pub fn set(&mut self, preference: Preference) -> Result<(), String> {
-        self.save(preference, self.protect_originals)
+        self.save(Some(preference), None)
     }
 
     pub fn set_protect_originals(&mut self, protect_originals: bool) -> Result<(), String> {
-        self.save(self.preference, protect_originals)
+        self.save(None, Some(protect_originals))
     }
 
-    fn save(&mut self, preference: Preference, protect_originals: bool) -> Result<(), String> {
+    fn save(
+        &mut self,
+        preference: Option<Preference>,
+        protect_originals: Option<bool>,
+    ) -> Result<(), String> {
+        let mut settings = Saved {
+            version: 1,
+            appearance: self.preference,
+            protect_originals: self.protect_originals,
+        };
         let saved = if self.unavailable {
             Err("Cannot locate an absolute desktop settings directory.".into())
         } else if let Some(path) = &self.path {
-            save_settings(
-                path,
-                Saved {
-                    version: 1,
-                    appearance: preference,
-                    protect_originals,
-                },
-            )
+            (|| {
+                let parent = path.parent().ok_or("desktop settings path has no parent")?;
+                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                let lock_path = path.with_extension("lock");
+                let lock = open_settings_lock(&lock_path)?;
+                lock.lock().map_err(|error| error.to_string())?;
+                match read_settings(path) {
+                    Ok(Some(current)) => settings = current,
+                    Ok(None) => {}
+                    Err(error)
+                        if !self.warning.as_deref().is_some_and(|warning| {
+                            warning.starts_with("Cannot load desktop settings:")
+                        }) =>
+                    {
+                        return Err(error)
+                    }
+                    Err(_) => {}
+                }
+                if let Some(value) = preference {
+                    settings.appearance = value;
+                }
+                if let Some(value) = protect_originals {
+                    settings.protect_originals = value;
+                }
+                save_settings(
+                    path,
+                    Saved {
+                        version: 1,
+                        appearance: settings.appearance,
+                        protect_originals: settings.protect_originals,
+                    },
+                )
+            })()
         } else {
+            if let Some(value) = preference {
+                settings.appearance = value;
+            }
+            if let Some(value) = protect_originals {
+                settings.protect_originals = value;
+            }
             Ok(())
         };
         if let Err(error) = saved {
@@ -110,8 +150,8 @@ impl Controller {
             self.warning = Some(message.clone());
             return Err(message);
         }
-        self.preference = preference;
-        self.protect_originals = protect_originals;
+        self.preference = settings.appearance;
+        self.protect_originals = settings.protect_originals;
         self.warning = None;
         Ok(())
     }
@@ -123,6 +163,54 @@ impl Controller {
             Preference::Dark => egui::ThemePreference::Dark,
         });
     }
+}
+
+fn open_settings_lock(path: &Path) -> Result<std::fs::File, String> {
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{open, Mode, OFlags};
+        std::fs::File::from(
+            open(
+                path,
+                OFlags::WRONLY
+                    | OFlags::CREATE
+                    | OFlags::NOFOLLOW
+                    | OFlags::NONBLOCK
+                    | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )
+            .map_err(|error| error.to_string())?,
+        )
+    };
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags(0x0020_0000)
+            .open(path)
+            .map_err(|error| error.to_string())?;
+        if file
+            .metadata()
+            .map_err(|error| error.to_string())?
+            .file_attributes()
+            & 0x400
+            != 0
+        {
+            return Err("desktop settings lock is a reparse point".into());
+        }
+        file
+    };
+    if !file
+        .metadata()
+        .map_err(|error| error.to_string())?
+        .is_file()
+    {
+        return Err("desktop settings lock must be a regular file".into());
+    }
+    Ok(file)
 }
 
 pub(super) fn default_path() -> Option<PathBuf> {
@@ -212,7 +300,7 @@ mod tests {
         }
         assert_eq!(
             std::fs::read_dir(path.parent().ok_or("no parent")?)?.count(),
-            1
+            2
         );
         Ok(())
     }
@@ -257,7 +345,7 @@ mod tests {
             .warning()
             .is_some_and(|text| text.contains("Cannot save")));
         assert_eq!(std::fs::read_to_string(path.join("keep"))?, "untouched");
-        assert_eq!(std::fs::read_dir(directory.path())?.count(), 1);
+        assert_eq!(std::fs::read_dir(directory.path())?.count(), 2);
         Ok(())
     }
 
@@ -286,6 +374,48 @@ mod tests {
         controller.set(Preference::Dark)?;
         assert_eq!(Controller::load(link).preference(), Preference::Dark);
         assert!(std::fs::symlink_metadata(&fifo)?.file_type().is_fifo());
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_controllers_preserve_independent_preferences(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("settings.json");
+        let mut first = Controller::load(path.clone());
+        let mut second = Controller::load(path.clone());
+        first.set_protect_originals(true)?;
+        second.set(Preference::Dark)?;
+        let restored = Controller::load(path);
+        assert!(restored.protect_originals());
+        assert_eq!(restored.preference(), Preference::Dark);
+        Ok(())
+    }
+
+    #[test]
+    fn changed_invalid_settings_are_not_overwritten() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("settings.json");
+        let mut first = Controller::load(path.clone());
+        let mut second = Controller::load(path.clone());
+        first.set_protect_originals(true)?;
+        std::fs::write(&path, "invalid")?;
+        assert!(second.set(Preference::Dark).is_err());
+        assert_eq!(std::fs::read_to_string(path)?, "invalid");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_settings_lock_fails_without_blocking() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("settings.json");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(path.with_extension("lock"))
+            .status()?
+            .success());
+        let mut controller = Controller::load(path);
+        assert!(controller.set(Preference::Dark).is_err());
         Ok(())
     }
 

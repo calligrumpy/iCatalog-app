@@ -197,8 +197,8 @@ impl App {
                             }
                         }
                         Intent::OtherApplication => {
-                            if let Some(id) = self.original_picker_asset.take() {
-                                self.pending_original_app = Some((id, path));
+                            if let Some((id, uid)) = self.original_picker_asset.take() {
+                                self.pending_original_app = Some((id, uid, path));
                             }
                         }
                         Intent::Import => {}
@@ -283,7 +283,7 @@ mod tests {
             Some(std::path::Path::new("/synthetic/Editor.app"))
         );
         app.settings_dialog = None;
-        app.original_picker_asset = Some(42);
+        app.original_picker_asset = Some((42, "uid".into()));
         answer(&mut app, Intent::OtherApplication, Answer::Cancelled);
         app.poll_pickers();
         assert!(app.original_picker_asset.is_none());

@@ -3655,3 +3655,65 @@ fn interaction_scroll_keeps_thumbnail_cache_bounded() {
         "offscreen range selection must not decode all selected thumbnails"
     );
 }
+
+#[test]
+fn original_actions_refuse_a_reused_asset_id() {
+    for item in ["Open original", applications::REVEAL_LABEL] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        open_asset_menu(&mut h, "Red.bmp");
+        let context = open_catalogue(&fixture.path()).unwrap();
+        context
+            .catalog()
+            .connection()
+            .execute("UPDATE asset SET uid='replacement' WHERE id=1", [])
+            .unwrap();
+        h.get_by_label(item).click();
+        settle(&mut h);
+        assert!(
+            h.state().status.contains("different asset"),
+            "{}",
+            h.state().status
+        );
+    }
+}
+
+#[test]
+fn open_with_and_picker_result_keep_the_original_asset_uid() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let uid = h
+        .state()
+        .assets
+        .iter()
+        .find(|asset| asset.id == 1)
+        .unwrap()
+        .uid
+        .clone();
+    let context = open_catalogue(&fixture.path()).unwrap();
+    context
+        .catalog()
+        .connection()
+        .execute("UPDATE asset SET uid='replacement' WHERE id=1", [])
+        .unwrap();
+    for target in [
+        OriginalTarget::Other,
+        OriginalTarget::Application("/nonexistent/editor".into()),
+    ] {
+        let ctx = h.ctx.clone();
+        h.state_mut().open_original(1, uid.clone(), target, ctx);
+        settle(&mut h);
+        assert!(
+            h.state().status.contains("different asset"),
+            "{}",
+            h.state().status
+        );
+    }
+    h.state_mut().pending_original_app = Some((1, uid, "/nonexistent/editor".into()));
+    settle(&mut h);
+    assert!(
+        h.state().status.contains("different asset"),
+        "{}",
+        h.state().status
+    );
+}

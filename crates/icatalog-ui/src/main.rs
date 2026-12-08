@@ -368,13 +368,13 @@ type NativeMenu = ();
 
 enum OriginalResult {
     Status(String),
-    ChooseApplication(i64, PathBuf),
+    ChooseApplication(i64, String, PathBuf),
 }
 
 #[derive(Clone)]
 enum OriginalTarget {
     Default,
-    Reveal(String),
+    Reveal,
     Application(PathBuf),
     Other,
 }
@@ -413,7 +413,7 @@ struct App {
     appearance: appearance::Controller,
     applications: applications::Controller,
     recent: recent::Controller,
-    original_picker_asset: Option<i64>,
+    original_picker_asset: Option<(i64, String)>,
     settings_dialog: Option<settings::Dialog>,
     list_metadata: HashMap<i64, Option<list_row::Metadata>>,
     selection: selection::AssetSelection,
@@ -423,7 +423,7 @@ struct App {
     thumbnail_loader: thumbnail_loader::Loader,
     preview: preview::Viewer,
     original_open: Option<std::sync::mpsc::Receiver<OriginalResult>>,
-    pending_original_app: Option<(i64, PathBuf)>,
+    pending_original_app: Option<(i64, String, PathBuf)>,
     annotation: Option<Annotation>,
     keywords: Vec<String>,
     keyword_input: String,
@@ -1218,14 +1218,20 @@ impl App {
         }
     }
 
-    fn open_original(&mut self, id: i64, target: OriginalTarget, egui_ctx: egui::Context) {
+    fn open_original(
+        &mut self,
+        id: i64,
+        uid: String,
+        target: OriginalTarget,
+        egui_ctx: egui::Context,
+    ) {
         if !self.can_open_preview() || self.original_open.is_some() {
             return;
         }
         let catalogue = self.path.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         self.original_open = Some(rx);
-        self.status = if matches!(target, OriginalTarget::Reveal(_)) {
+        self.status = if matches!(target, OriginalTarget::Reveal) {
             "Locating original…".into()
         } else {
             "Opening original…".into()
@@ -1236,10 +1242,7 @@ impl App {
                 let result = (|| -> Result<OriginalResult, String> {
                     let mut ctx = Context::open_read_only(&catalogue).map_err(|e| e.to_string())?;
                     let mut params = Params::new();
-                    params.set("id", id.to_string());
-                    if let OriginalTarget::Reveal(uid) = &target {
-                        params.set("uid", uid);
-                    }
+                    params.set("id", id.to_string()).set("uid", &uid);
                     let outcome = dispatch_guarded(&mut ctx, "original", &params)
                         .map_err(|e| e.to_string())?;
                     let icatalog_engine::Outcome::Text(path) = outcome else {
@@ -1247,7 +1250,7 @@ impl App {
                     };
                     let path = std::path::Path::new(&path);
                     match target {
-                        OriginalTarget::Reveal(_) => {
+                        OriginalTarget::Reveal => {
                             return applications::reveal(path)
                                 .map(|message| OriginalResult::Status(message.into()));
                         }
@@ -1259,6 +1262,7 @@ impl App {
                             if !applications::system_chooser(path) {
                                 return Ok(OriginalResult::ChooseApplication(
                                     id,
+                                    uid,
                                     catalogue.clone(),
                                 ));
                             }
@@ -2604,7 +2608,9 @@ impl App {
                 .on_hover_text("Open the original file in its default application, if accessible on this computer")
                 .clicked()
             {
-                self.open_original(id, OriginalTarget::Default, ui.ctx().clone());
+                if let Some(asset) = self.assets.iter().find(|asset| asset.id == id) {
+                    self.open_original(id, asset.uid.clone(), OriginalTarget::Default, ui.ctx().clone());
+                }
                 ui.close();
             }
             ui.add_enabled_ui(self.can_open_preview() && self.original_open.is_none(), |ui| {
@@ -2612,12 +2618,16 @@ impl App {
                     let apps = self.applications.apps().to_vec();
                     for app in apps {
                         if ui.button(&app.name).on_hover_text(app.path.display().to_string()).clicked() {
-                            self.open_original(id, OriginalTarget::Application(app.path), ui.ctx().clone());
+                            if let Some(asset) = self.assets.iter().find(|asset| asset.id == id) {
+                                self.open_original(id, asset.uid.clone(), OriginalTarget::Application(app.path), ui.ctx().clone());
+                            }
                             ui.close();
                         }
                     }
                     if ui.button("Other…").clicked() {
-                        self.open_original(id, OriginalTarget::Other, ui.ctx().clone());
+                        if let Some(asset) = self.assets.iter().find(|asset| asset.id == id) {
+                            self.open_original(id, asset.uid.clone(), OriginalTarget::Other, ui.ctx().clone());
+                        }
                         ui.close();
                     }
                 });
@@ -2637,7 +2647,7 @@ impl App {
                 .clicked()
             {
                 if let Some(asset) = self.assets.iter().find(|asset| asset.id == id) {
-                    self.open_original(id, OriginalTarget::Reveal(asset.uid.clone()), ui.ctx().clone());
+                    self.open_original(id, asset.uid.clone(), OriginalTarget::Reveal, ui.ctx().clone());
                 }
                 ui.close();
             }
@@ -3511,10 +3521,10 @@ impl eframe::App for App {
                     self.original_open = None;
                     match result {
                         OriginalResult::Status(message) => self.status = message,
-                        OriginalResult::ChooseApplication(id, catalogue) => {
+                        OriginalResult::ChooseApplication(id, uid, catalogue) => {
                             if self.path == catalogue && self.can_open_preview() {
                                 self.status.clear();
-                                self.original_picker_asset = Some(id);
+                                self.original_picker_asset = Some((id, uid));
                                 self.pickers
                                     .ask(ui.ctx(), pickers::Intent::OtherApplication);
                             } else {
@@ -3530,9 +3540,10 @@ impl eframe::App for App {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        if let Some((id, application)) = self.pending_original_app.take() {
+        if let Some((id, uid, application)) = self.pending_original_app.take() {
             self.open_original(
                 id,
+                uid,
                 OriginalTarget::Application(application),
                 ui.ctx().clone(),
             );

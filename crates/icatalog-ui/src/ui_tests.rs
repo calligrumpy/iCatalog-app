@@ -2380,6 +2380,32 @@ fn refresh_does_not_reselect_a_replacement_asset() {
 }
 
 #[test]
+fn rejected_keyword_edit_preserves_the_draft() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get(
+        By::new()
+            .label("Red.bmp")
+            .role(egui::accesskit::Role::Button),
+    )
+    .click();
+    settle(&mut h);
+    h.get_by_label("Keyword").click();
+    h.get_by_label("Keyword").type_text("unfinished keyword");
+    let context = open_catalogue(&fixture.path()).unwrap();
+    context
+        .catalog()
+        .connection()
+        .execute("UPDATE asset SET uid='replacement' WHERE id=1", [])
+        .unwrap();
+    h.get_by_label("Add").click();
+    settle(&mut h);
+    assert_eq!(h.state().keyword_input, "unfinished keyword");
+    assert!(context.catalog().asset_keywords(1).unwrap().is_empty());
+    assert!(h.state().status.contains("selected asset changed"));
+}
+
+#[test]
 fn rating_edit_refuses_a_reused_asset_id() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([1100.0, 720.0]);

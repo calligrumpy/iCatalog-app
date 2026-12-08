@@ -428,6 +428,8 @@ struct App {
     annotation: Option<Annotation>,
     keywords: Vec<String>,
     keyword_input: String,
+    pending_keyword: Option<String>,
+    preserve_keyword_on_reload: bool,
     meta: Option<AssetMeta>,
     detail_for: Option<i64>,
     multi_detail_for: Option<HashSet<i64>>,
@@ -863,6 +865,8 @@ impl App {
             annotation: None,
             keywords: Vec::new(),
             keyword_input: String::new(),
+            pending_keyword: None,
+            preserve_keyword_on_reload: false,
             meta: None,
             detail_for: None,
             multi_detail_for: None,
@@ -1193,9 +1197,14 @@ impl App {
                 params.set("expected-uid", collection.uid.clone());
             }
         }
+        let keyword = (id == "edit"
+            && params.get("keyword-exact") == Some(self.keyword_input.trim())
+            && !self.keyword_input.is_empty())
+        .then(|| self.keyword_input.clone());
         match self.start_worker(self.path.clone(), id, params) {
             Ok(worker) => {
                 self.worker = Some(worker);
+                self.pending_keyword = keyword;
                 if matches!(id, "import" | "update") {
                     self.scan_command = Some(if id == "import" { "import" } else { "update" });
                     self.scan_result_visible = false;
@@ -1761,6 +1770,13 @@ impl App {
             return;
         };
         self.worker = None;
+        if let Some(draft) = self.pending_keyword.take() {
+            if result.is_ok() && self.keyword_input == draft {
+                self.keyword_input.clear();
+            } else {
+                self.preserve_keyword_on_reload = true;
+            }
+        }
         self.scan_progress = None;
         self.scan_cancel_requested = false;
         if self
@@ -2082,7 +2098,9 @@ impl App {
                     Ok(summary) => {
                         self.multi_annotation = Some(summary);
                         self.multi_detail_for = Some(self.selection.ids.clone());
-                        self.keyword_input.clear();
+                        if !std::mem::take(&mut self.preserve_keyword_on_reload) {
+                            self.keyword_input.clear();
+                        }
                     }
                     Err(error) => {
                         self.multi_annotation = None;
@@ -2131,7 +2149,9 @@ impl App {
                 self.status = format!("Cannot load asset details: {error}");
             }
         }
-        self.keyword_input.clear();
+        if !std::mem::take(&mut self.preserve_keyword_on_reload) {
+            self.keyword_input.clear();
+        }
     }
 
     fn ensure_selection_collection_membership(&mut self, retry_failed: bool) {
@@ -3216,7 +3236,6 @@ impl App {
                             "keyword-exact",
                             &name,
                         ));
-                        self.keyword_input.clear();
                     }
                 }
             });
@@ -3373,7 +3392,6 @@ impl App {
                 let name = self.keyword_input.trim().to_owned();
                 if !name.is_empty() {
                     edit = Some(edit_params(id, "keyword-exact", &name));
-                    self.keyword_input.clear();
                 }
             }
             if !self.keywords.is_empty() && ui.button("Clear all").clicked() {

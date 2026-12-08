@@ -159,3 +159,34 @@ pub(super) fn visual_snapshots(results: &mut egui_kittest::SnapshotResults) {
         results.extend(h.take_snapshot_results());
     }
 }
+
+#[test]
+fn rename_dialog_rejects_a_replaced_source() {
+    let fixture = Fixture::new();
+    import_source(&fixture);
+    let mut h = fixture.harness([800.0, 600.0]);
+    click(&mut h, source_ui::MANAGE);
+    click(&mut h, "Rename…");
+    h.get_by_label("Source name").type_text("Wrong name");
+
+    let mut other = open_catalogue(&fixture.path()).unwrap();
+    other.catalog().forget_source(1, true).unwrap();
+    let root = fixture.dir.path().join("Replacement");
+    std::fs::create_dir(&root).unwrap();
+    dispatch_guarded(
+        &mut other,
+        "import",
+        Params::new().set("path", root.to_str().unwrap()),
+    )
+    .unwrap();
+    assert_eq!(
+        other.catalog().source(1).unwrap().unwrap().label,
+        "Replacement"
+    );
+    click(&mut h, "Rename");
+    assert_eq!(
+        other.catalog().source(1).unwrap().unwrap().label,
+        "Replacement"
+    );
+    assert!(h.query_by_label("Source name").is_some());
+}

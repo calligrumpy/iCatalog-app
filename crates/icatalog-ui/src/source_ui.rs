@@ -509,7 +509,16 @@ impl Dialog {
                     {
                         let mut params = command("rename", self.selected);
                         params.set("name", name.as_str());
-                        action = Some(Action::Run(Job::Rename, params));
+                        if let Some(token) = self
+                            .details
+                            .as_ref()
+                            .and_then(|details| details.get("rename_token"))
+                        {
+                            params.set("expected-token", token);
+                            action = Some(Action::Run(Job::Rename, params));
+                        } else {
+                            self.error = Some("Reload source details before renaming.".into());
+                        }
                     }
                 });
             }

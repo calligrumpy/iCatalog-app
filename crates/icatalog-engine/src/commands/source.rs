@@ -40,6 +40,12 @@ impl Command for ManageSource {
                 doc: "new source name for rename",
             },
             ParamSpec {
+                name: "expected-token",
+                required: false,
+                positional: false,
+                doc: "source identity token from show for rename",
+            },
+            ParamSpec {
                 name: "path",
                 required: false,
                 positional: false,
@@ -74,7 +80,7 @@ impl Command for ManageSource {
         let allowed: &[&str] = match action {
             "list" => &[],
             "show" => &["id"],
-            "rename" => &["id", "name"],
+            "rename" => &["id", "name", "expected-token"],
             "relink" => &["id", "path", "confirm"],
             "forget" => &["id", "assets", "confirm"],
             _ => {
@@ -137,10 +143,24 @@ impl Command for ManageSource {
                 rows.extend([
                     ("folders", folders.to_string()),
                     ("assets", assets.to_string()),
+                    (
+                        "rename_token",
+                        format!(
+                            "{:x}",
+                            confirmation(ctx, &catalogue, id, "rename").finalize()
+                        ),
+                    ),
                 ]);
                 Ok(fields(rows))
             }
             "rename" => {
+                if let Some(token) = params.get("expected-token") {
+                    let expected = format!(
+                        "{:x}",
+                        confirmation(ctx, &catalogue, id, "rename").finalize()
+                    );
+                    check_token(token, &expected)?;
+                }
                 let name = params.require("name")?.trim();
                 if name.is_empty() || name.len() > 1024 || name.chars().any(char::is_control) {
                     return Err(bad(

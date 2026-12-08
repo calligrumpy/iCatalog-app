@@ -519,6 +519,52 @@ fn forgetting_a_source_preserves_unrelated_rows_and_can_keep_its_assets() {
 }
 
 #[test]
+fn forgetting_sources_prunes_only_unreferenced_preview_blobs() {
+    let path = tmp("forget-preview");
+    let c = Catalog::open(&path).unwrap();
+    c.insert_catalogue("preview-forget", "now").unwrap();
+    let hash = "a".repeat(64);
+    let bytes = b"synthetic preview bytes";
+    c.store_preview_blob(&hash, Some(bytes)).unwrap();
+    let mut sources = Vec::new();
+    for name in ["one", "two"] {
+        let root = format!("/{name}");
+        let source = c.ensure_source("local", name, &root, &root, "now").unwrap();
+        let folder = c
+            .insert_folder_at(None, Some(source), name, Some(""))
+            .unwrap();
+        let mut item = asset(name, &format!("{root}/image.jpg"));
+        item.folder_id = Some(folder);
+        let id = c.insert_asset(&item).unwrap();
+        c.store_preview(&Preview {
+            asset_id: id,
+            hash: hash.clone(),
+            width: 1,
+            height: 1,
+            source_hash: "synthetic".into(),
+        })
+        .unwrap();
+        sources.push(source);
+    }
+    c.forget_source(sources[0], true).unwrap();
+    assert_eq!(
+        c.preview_bytes(&hash).unwrap().as_deref(),
+        Some(bytes.as_slice())
+    );
+    c.forget_source(sources[1], true).unwrap();
+    assert_eq!(c.preview_bytes(&hash).unwrap(), None);
+    let snapshot = tmp("forget-preview-snapshot");
+    c.connection()
+        .execute("VACUUM INTO ?1", [snapshot.to_str().unwrap()])
+        .unwrap();
+    let copy = rusqlite::Connection::open(snapshot).unwrap();
+    let count: i64 = copy
+        .query_row("SELECT count(*) FROM preview_blob", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
 fn relinking_and_renaming_keep_asset_and_folder_identity() {
     let c = Catalog::open_in_memory().unwrap();
     let id = c

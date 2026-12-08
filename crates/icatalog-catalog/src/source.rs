@@ -254,6 +254,9 @@ impl Catalog {
                  WHERE folder_id IN (SELECT id FROM folder WHERE source_id = ?1)"
             };
             self.conn.execute(sql, [id])?;
+            if remove_assets && self.schema_version()? >= 7 {
+                self.prune_unreferenced_preview_blobs()?;
+            }
             self.conn.execute("DELETE FROM source WHERE id = ?1", [id])?;
             Ok(())
         })

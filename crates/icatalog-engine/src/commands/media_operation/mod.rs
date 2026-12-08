@@ -522,6 +522,10 @@ impl Root {
                 || boundaries.catalogue_paths.iter().any(|path| {
                     protected_prefix(path, &canonical) || protected_prefix(path, &actual)
                 })
+                || [&canonical, &actual].iter().any(|entry| {
+                    protected_prefix(&boundaries.preview_dir, entry)
+                        || protected_prefix(entry, &boundaries.preview_dir)
+                })
                 || boundaries.roots.iter().any(|(id, raw, real)| {
                     *id != self.source
                         && (overlap(raw, &self.recorded, &stored)
@@ -556,12 +560,17 @@ impl Root {
 
 struct Boundaries {
     catalogue_paths: Vec<PathBuf>,
+    preview_dir: PathBuf,
     roots: Vec<(i64, PathBuf, Option<PathBuf>)>,
 }
 
 impl Boundaries {
     fn read(ctx: &Context) -> Result<Self> {
         let catalogue = fs::canonicalize(ctx.path())?;
+        let preview_dir = catalogue
+            .parent()
+            .ok_or_else(|| bad("catalogue has no parent directory"))?
+            .join("previews");
         let mut catalogue_paths = vec![catalogue.clone()];
         for suffix in [
             JOURNAL_SUFFIX,
@@ -590,6 +599,7 @@ impl Boundaries {
             .collect();
         Ok(Self {
             catalogue_paths,
+            preview_dir,
             roots,
         })
     }

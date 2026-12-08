@@ -437,3 +437,50 @@ fn a_v2_journal_without_a_valid_id_cannot_be_reviewed_or_cleared() {
         assert!(f.root.join("a/first.png").is_file());
     }
 }
+
+#[test]
+fn folder_operations_protect_the_external_preview_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir(root.join("previews")).unwrap();
+    image::RgbImage::from_pixel(8, 8, image::Rgb([11, 20, 10]))
+        .save(root.join("previews/preview.png"))
+        .unwrap();
+    let mut ctx = Context::open(root.join("library.icatalog")).unwrap();
+    dispatch_guarded(&mut ctx, "init", &Params::new()).unwrap();
+    dispatch_guarded(
+        &mut ctx,
+        "import",
+        Params::new().set("path", root.to_str().unwrap()),
+    )
+    .unwrap();
+    let source = ctx.catalog().all_sources().unwrap()[0].id;
+    let preview = ctx
+        .catalog()
+        .folder_by_source_path(source, "previews")
+        .unwrap()
+        .unwrap();
+    let error = dispatch_guarded(
+        &mut ctx,
+        "folder",
+        Params::new()
+            .set("action", "rename")
+            .set("id", preview.id.to_string())
+            .set("name", "renamed"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("catalogue boundary"));
+    assert!(root.join("previews/preview.png").is_file());
+    assert!(!ctx.media_operation_pending().unwrap());
+    let error = dispatch_guarded(
+        &mut ctx,
+        "folder",
+        Params::new()
+            .set("action", "create")
+            .set("parent", preview.id.to_string())
+            .set("name", "new"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("catalogue boundary"));
+    assert!(!root.join("previews/new").exists());
+}

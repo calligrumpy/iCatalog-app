@@ -7,7 +7,7 @@ use crate::{
 use caseless::Caseless;
 use icatalog_catalog::{Asset, CatalogueRow, Source};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
@@ -318,7 +318,7 @@ fn relink(
     add_field(&mut digest, target.as_bytes());
     add_field(&mut digest, root.path.as_os_str().as_encoded_bytes());
     let mut last = None;
-    let mut destinations = HashSet::new();
+    let mut destinations: HashMap<String, Vec<(String, bool)>> = HashMap::new();
     let (mut verified, mut absent, mut problems) = (0u64, 0u64, 0u64);
     let mut first_problem = None;
     loop {
@@ -332,7 +332,15 @@ fn relink(
             last = Some(asset.id);
             match verify_asset(ctx, &root, old_path, &new_path, &asset, &aliases) {
                 Ok((destination, present)) => {
-                    if !destinations.insert(name_key(&destination)) {
+                    let group = destinations.entry(name_key(&destination)).or_default();
+                    let conflicts = group.iter().any(|(previous, previous_present)| {
+                        if *previous_present && present {
+                            return fs::canonicalize(previous).ok()
+                                == fs::canonicalize(&destination).ok();
+                        }
+                        true
+                    });
+                    if conflicts {
                         if confirm.is_some() {
                             return Err(bad("multiple assets use the replacement path"));
                         }
@@ -342,6 +350,7 @@ fn relink(
                         });
                         continue;
                     }
+                    group.push((destination.clone(), present));
                     if present {
                         verified += 1;
                     } else {
@@ -547,8 +556,15 @@ fn another_asset_resolves_to(
             ctx.check_cancelled()?;
             if *candidate != id && Path::new(&path).is_absolute() {
                 let candidate_path = Path::new(&path);
-                if fs::canonicalize(candidate_path).is_ok_and(|path| path == resolved) {
-                    return Ok(true);
+                if let (Ok(candidate_real), Ok(destination_real)) =
+                    (fs::canonicalize(candidate_path), fs::canonicalize(resolved))
+                {
+                    if candidate_real == destination_real {
+                        return Ok(true);
+                    }
+                    // Two existing, distinct paths are distinct originals even
+                    // when their names differ only by case on this filesystem.
+                    continue;
                 }
                 if let (Some(a), Some(b)) = (
                     canonical_with_missing(resolved),

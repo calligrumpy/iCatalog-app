@@ -386,6 +386,40 @@ fn relink_rejects_case_equivalent_missing_destinations_in_one_source() {
 }
 
 #[test]
+fn relink_allows_distinct_existing_paths_on_case_sensitive_filesystems() {
+    let mut fixture = Fixture::new();
+    let other = fixture._dir.path().join("New");
+    if other.exists() {
+        return;
+    }
+    std::fs::create_dir(&other).unwrap();
+    image::RgbImage::from_pixel(8, 8, image::Rgb([222, 3, 9]))
+        .save(other.join("a.png"))
+        .unwrap();
+    dispatch(
+        &mut fixture.ctx,
+        "import",
+        Params::new().set("path", other.to_str().unwrap()),
+    )
+    .unwrap();
+    let other_source = fixture
+        .ctx
+        .catalog()
+        .source_by_identity(other.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    fixture
+        .ctx
+        .catalog()
+        .forget_source(other_source.id, false)
+        .unwrap();
+    let params = fixture.relink();
+    let preview = dispatch(&mut fixture.ctx, "source", &params).unwrap();
+    assert!(field(&preview, "problem").is_none());
+    assert!(field(&preview, "confirm").is_some());
+}
+
+#[test]
 fn relink_normalizes_a_trailing_separator_so_import_reuses_the_source() {
     let mut fixture = Fixture::new();
     let mut params = fixture.relink();

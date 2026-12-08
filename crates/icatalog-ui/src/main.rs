@@ -390,6 +390,7 @@ struct App {
     reset_asset_scroll: bool,
     asset_filter: Option<AssetQuery>,
     folders: Vec<Folder>,
+    folder_generation: Option<i64>,
     sources: Vec<Source>,
     source_dialog: Option<source_ui::Dialog>,
     folder_dialog: Option<folder_ui::Dialog>,
@@ -823,6 +824,7 @@ impl App {
             reset_asset_scroll: false,
             asset_filter: None,
             folders: Vec::new(),
+            folder_generation: None,
             sources: Vec::new(),
             collections: Vec::new(),
             collection_counts: HashMap::new(),
@@ -978,6 +980,7 @@ impl App {
                 self.status = format!("Cannot inspect pending file operation: {error}");
             }
         }
+        let folder_generation = self.ctx.catalog().catalogue()?.map(|row| row.generation);
         let folders = self.ctx.catalog().all_folders()?;
         let sources = self.ctx.catalog().all_sources()?;
         let collections = self.ctx.catalog().all_collections()?;
@@ -1035,6 +1038,7 @@ impl App {
                 PAGE_SIZE,
             )?;
         }
+        self.folder_generation = folder_generation;
         self.folders = folders;
         self.sources = sources;
         self.collections = collections;

@@ -71,6 +71,12 @@ impl Command for ManageFolders {
                 doc: "reviewed operation ID from folder pending (required for recover and cancel)",
             },
             ParamSpec {
+                name: "expected-generation",
+                required: false,
+                positional: false,
+                doc: "catalogue generation when the folder was selected",
+            },
+            ParamSpec {
                 name: "expected-path",
                 required: false,
                 positional: false,
@@ -95,9 +101,28 @@ impl Command for ManageFolders {
             match action {
                 "list" | "pending" => &[],
                 "recover" | "cancel" => &["operation"],
-                "create" => &["parent", "name", "expected-path", "expected-root"],
-                "rename" => &["id", "name", "expected-path", "expected-root"],
-                "move" => &["parent", "assets", "uids", "expected-path", "expected-root"],
+                "create" => &[
+                    "parent",
+                    "name",
+                    "expected-path",
+                    "expected-root",
+                    "expected-generation",
+                ],
+                "rename" => &[
+                    "id",
+                    "name",
+                    "expected-path",
+                    "expected-root",
+                    "expected-generation",
+                ],
+                "move" => &[
+                    "parent",
+                    "assets",
+                    "uids",
+                    "expected-path",
+                    "expected-root",
+                    "expected-generation",
+                ],
                 _ => return Err(bad(
                     "folder action must be list, create, rename, move, pending, recover or cancel",
                 )),
@@ -183,6 +208,12 @@ impl Command for ManageFolders {
         } else {
             if current.is_some() {
                 return Err(recovery_required());
+            }
+            if params
+                .get("expected-generation")
+                .is_some_and(|value| value != catalogue.generation.to_string())
+            {
+                return Err(bad("selected folder changed; select it again"));
             }
             let request = request(action, params)?;
             let folder = ctx

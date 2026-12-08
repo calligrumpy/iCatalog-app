@@ -29,6 +29,7 @@ struct Target {
     relative: String,
     root: String,
     display: String,
+    generation: i64,
 }
 
 enum Operation {
@@ -85,7 +86,7 @@ pub(super) fn action_button(
     }
 }
 
-fn folder_target(sources: &[Source], folder: &Folder) -> Option<Target> {
+fn folder_target(sources: &[Source], folder: &Folder, generation: i64) -> Option<Target> {
     let source = sources
         .iter()
         .find(|source| Some(source.id) == folder.source_id)?;
@@ -104,6 +105,7 @@ fn folder_target(sources: &[Source], folder: &Folder) -> Option<Target> {
         relative,
         root,
         display,
+        generation,
     })
 }
 
@@ -165,6 +167,7 @@ impl App {
         folder_target(
             &self.sources,
             self.folders.iter().find(|folder| folder.id == id)?,
+            self.folder_generation?,
         )
     }
 
@@ -221,7 +224,10 @@ impl App {
                 if !selection.can_target(folder) {
                     return;
                 }
-                let Some(target) = folder_target(&self.sources, folder) else {
+                let Some(target) = self
+                    .folder_generation
+                    .and_then(|generation| folder_target(&self.sources, folder, generation))
+                else {
                     return;
                 };
                 Some(target)
@@ -383,7 +389,8 @@ impl App {
                                 .set(if *rename { "id" } else { "parent" }, target.id.to_string())
                                 .set("name", name.as_str())
                                 .set("expected-path", &target.relative)
-                                .set("expected-root", &target.root);
+                                .set("expected-root", &target.root)
+                                .set("expected-generation", target.generation.to_string());
                             params = Some(draft);
                         }
                         if *rename {
@@ -418,7 +425,7 @@ impl App {
                                         if !selection.can_target(folder) {
                                             continue;
                                         }
-                                        if let Some(target) = folder_target(&self.sources, folder) {
+                                        if let Some(target) = self.folder_generation.and_then(|generation| folder_target(&self.sources, folder, generation)) {
                                             let selected = destination
                                                 .as_ref()
                                                 .is_some_and(|old| old.id == target.id);
@@ -447,6 +454,7 @@ impl App {
                                 .set("parent", target.id.to_string())
                                 .set("expected-path", &target.relative)
                                 .set("expected-root", &target.root)
+                                .set("expected-generation", target.generation.to_string())
                                 .set("assets", ids.join(","))
                                 .set("uids", uids.join(","));
                             params = Some(draft);

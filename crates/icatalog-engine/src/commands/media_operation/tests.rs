@@ -581,3 +581,30 @@ fn folder_creation_rejects_missing_original_through_parent_alias() {
     assert!(result.is_err());
     assert!(!f.root.join("a/first.png").exists());
 }
+
+#[test]
+fn folder_selection_generation_rejects_replacement() {
+    let mut f = Fixture::new("second.png");
+    let folder = f
+        .ctx
+        .catalog()
+        .folder_by_source_path(f.source, "a")
+        .unwrap()
+        .unwrap()
+        .id;
+    let generation = f.ctx.catalog().catalogue().unwrap().unwrap().generation;
+    f.ctx.catalog().set_generation(generation + 1).unwrap();
+    let error = dispatch_guarded(
+        &mut f.ctx,
+        "folder",
+        Params::new()
+            .set("action", "rename")
+            .set("id", folder.to_string())
+            .set("name", "renamed")
+            .set("expected-generation", generation.to_string()),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("selected folder changed"));
+    assert!(f.root.join("a/first.png").is_file());
+    assert!(!f.root.join("renamed").exists());
+}

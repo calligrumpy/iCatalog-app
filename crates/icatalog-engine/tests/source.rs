@@ -350,6 +350,42 @@ fn relink_rejects_alias_under_missing_parent() {
 }
 
 #[test]
+fn relink_rejects_case_equivalent_missing_destinations_in_one_source() {
+    let mut fixture = Fixture::new();
+    let duplicate = fixture.old.join("A.png");
+    fixture
+        .ctx
+        .catalog()
+        .connection()
+        .execute(
+            "INSERT INTO asset (uid, folder_id, path, name)
+         SELECT 'synthetic-duplicate', folder_id, ?1, 'A.png'
+         FROM asset WHERE path = ?2",
+            rusqlite::params![
+                duplicate.to_str().unwrap(),
+                fixture.old.join("a.png").to_str().unwrap()
+            ],
+        )
+        .unwrap();
+    std::fs::remove_file(fixture.new.join("a.png")).unwrap();
+    let params = fixture.relink();
+    let preview = dispatch(&mut fixture.ctx, "source", &params).unwrap();
+    assert!(field(&preview, "problem")
+        .unwrap()
+        .contains("multiple assets"));
+    assert!(field(&preview, "confirm").is_none());
+    let assets = fixture
+        .ctx
+        .catalog()
+        .source_assets_after(fixture.id, None)
+        .unwrap();
+    assert_eq!(assets.len(), 3);
+    assert!(assets
+        .iter()
+        .all(|asset| Path::new(&asset.path).starts_with(&fixture.old)));
+}
+
+#[test]
 fn relink_normalizes_a_trailing_separator_so_import_reuses_the_source() {
     let mut fixture = Fixture::new();
     let mut params = fixture.relink();

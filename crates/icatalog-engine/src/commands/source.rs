@@ -7,7 +7,7 @@ use crate::{
 use caseless::Caseless;
 use icatalog_catalog::{Asset, CatalogueRow, Source};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
@@ -318,6 +318,7 @@ fn relink(
     add_field(&mut digest, target.as_bytes());
     add_field(&mut digest, root.path.as_os_str().as_encoded_bytes());
     let mut last = None;
+    let mut destinations = HashSet::new();
     let (mut verified, mut absent, mut problems) = (0u64, 0u64, 0u64);
     let mut first_problem = None;
     loop {
@@ -331,6 +332,16 @@ fn relink(
             last = Some(asset.id);
             match verify_asset(ctx, &root, old_path, &new_path, &asset, &aliases) {
                 Ok((destination, present)) => {
+                    if !destinations.insert(name_key(&destination)) {
+                        if confirm.is_some() {
+                            return Err(bad("multiple assets use the replacement path"));
+                        }
+                        problems += 1;
+                        first_problem.get_or_insert_with(|| {
+                            format!("multiple assets use the replacement path {destination}")
+                        });
+                        continue;
+                    }
                     if present {
                         verified += 1;
                     } else {

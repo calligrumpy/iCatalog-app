@@ -314,6 +314,42 @@ fn relink_rejects_missing_case_alias_of_an_unassigned_original() {
 }
 
 #[test]
+fn relink_rejects_alias_under_missing_parent() {
+    let mut fixture = Fixture::new();
+    let target = fixture._dir.path().join("missing-parent");
+    std::fs::create_dir_all(target.join("nested")).unwrap();
+    image::RgbImage::from_pixel(8, 8, image::Rgb([220, 3, 9]))
+        .save(target.join("nested/B.png"))
+        .unwrap();
+    dispatch(
+        &mut fixture.ctx,
+        "import",
+        Params::new().set("path", target.to_str().unwrap()),
+    )
+    .unwrap();
+    let source = fixture
+        .ctx
+        .catalog()
+        .source_by_identity(target.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    fixture
+        .ctx
+        .catalog()
+        .forget_source(source.id, false)
+        .unwrap();
+    std::fs::remove_dir_all(target.join("nested")).unwrap();
+    std::fs::copy(fixture.new.join("a.png"), target.join("a.png")).unwrap();
+    let mut params = fixture.relink();
+    params.set("path", target.to_str().unwrap());
+    let preview = dispatch(&mut fixture.ctx, "source", &params).unwrap();
+    assert!(field(&preview, "problem")
+        .unwrap()
+        .contains("another asset uses"));
+    assert!(field(&preview, "confirm").is_none());
+}
+
+#[test]
 fn relink_normalizes_a_trailing_separator_so_import_reuses_the_source() {
     let mut fixture = Fixture::new();
     let mut params = fixture.relink();

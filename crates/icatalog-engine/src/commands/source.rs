@@ -4,11 +4,14 @@ use super::{is_initialised, require_catalogue};
 use crate::{
     Command, Context, EngineError, Outcome, ParamSpec, Params, Result, ScanPhase, ScanProgress,
 };
+use caseless::Caseless;
 use icatalog_catalog::{Asset, CatalogueRow, Source};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
+use unicode_normalization::UnicodeNormalization;
 
 pub(crate) struct ManageSource;
 
@@ -310,6 +313,7 @@ fn relink(
         }
     }
     let root = MediaRoot::open(resolved)?;
+    let aliases = alias_index(ctx)?;
     let mut digest = confirmation(ctx, catalogue, source.id, "relink");
     add_field(&mut digest, target.as_bytes());
     add_field(&mut digest, root.path.as_os_str().as_encoded_bytes());
@@ -325,7 +329,7 @@ fn relink(
         for asset in batch {
             ctx.check_cancelled()?;
             last = Some(asset.id);
-            match verify_asset(ctx, &root, old_path, &new_path, &asset) {
+            match verify_asset(ctx, &root, old_path, &new_path, &asset, &aliases) {
                 Ok((destination, present)) => {
                     if present {
                         verified += 1;
@@ -418,6 +422,7 @@ fn verify_asset(
     old: &Path,
     target: &Path,
     asset: &Asset,
+    aliases: &HashMap<String, Vec<(i64, String)>>,
 ) -> Result<(String, bool)> {
     let unsafe_path = || bad(format!("asset {} has an unsafe recorded path", asset.id));
     let relative = Path::new(&asset.path)
@@ -462,14 +467,14 @@ fn verify_asset(
         .as_ref()
         .and_then(|p| p.strip_prefix(&root.path).ok());
     let resolved_under_target = resolved_relative.map(|p| target.join(p));
-    let aliases = [
+    let path_aliases = [
         Some(Path::new(&asset.path)),
         Some(Path::new(&destination)),
         Some(canonical_candidate.as_path()),
         resolved_asset.as_deref(),
         resolved_under_target.as_deref(),
     ];
-    for path in aliases.into_iter().flatten() {
+    for path in path_aliases.into_iter().flatten() {
         if let Some(path) = path.to_str() {
             if path_conflicts(ctx, path, asset.id)? {
                 return Err(bad(format!(
@@ -478,57 +483,86 @@ fn verify_asset(
             }
         }
     }
-    if let Some(resolved) = resolved_asset
-        .as_ref()
-        .or_else(|| Some(&canonical_candidate))
-    {
-        // A detached asset may have been imported through a third spelling
-        // of the directory, so the indexed path checks above can miss it.
-        if another_asset_resolves_to(ctx, asset.id, resolved)? {
-            return Err(bad(format!(
-                "another asset uses the replacement path {destination}"
-            )));
-        }
+    // A detached asset may have been imported through a third spelling
+    // of the directory, so the indexed path checks above can miss it.
+    let resolved = resolved_asset.as_ref().unwrap_or(&canonical_candidate);
+    if another_asset_resolves_to(ctx, asset.id, resolved, aliases)? {
+        return Err(bad(format!(
+            "another asset uses the replacement path {destination}"
+        )));
     }
     Ok((destination, present))
 }
 
-fn another_asset_resolves_to(ctx: &Context, id: i64, resolved: &Path) -> Result<bool> {
+fn name_key(name: &str) -> String {
+    name.chars().nfd().default_case_fold().nfd().collect()
+}
+
+fn alias_index(ctx: &Context) -> Result<HashMap<String, Vec<(i64, String)>>> {
+    let mut index = HashMap::<String, Vec<(i64, String)>>::new();
+    let mut stmt = ctx
+        .catalog()
+        .connection()
+        .prepare("SELECT id, name, path FROM asset")
+        .map_err(icatalog_catalog::CatalogError::from)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(icatalog_catalog::CatalogError::from)?;
+    for row in rows {
+        ctx.check_cancelled()?;
+        let (id, name, path) = row.map_err(icatalog_catalog::CatalogError::from)?;
+        index.entry(name_key(&name)).or_default().push((id, path));
+    }
+    Ok(index)
+}
+
+fn another_asset_resolves_to(
+    ctx: &Context,
+    id: i64,
+    resolved: &Path,
+    aliases: &HashMap<String, Vec<(i64, String)>>,
+) -> Result<bool> {
     let Some(name) = resolved.file_name().and_then(|name| name.to_str()) else {
         return Ok(false);
     };
-    let mut after = None;
-    loop {
-        let candidates = ctx.catalog().asset_paths_named_after(name, after)?;
-        if candidates.is_empty() {
-            return Ok(false);
-        }
+    if let Some(candidates) = aliases.get(&name_key(name)) {
         for (candidate, path) in candidates {
             ctx.check_cancelled()?;
-            after = Some(candidate);
-            if candidate != id && Path::new(&path).is_absolute() {
+            if *candidate != id && Path::new(&path).is_absolute() {
                 let candidate_path = Path::new(&path);
                 if fs::canonicalize(candidate_path).is_ok_and(|path| path == resolved) {
                     return Ok(true);
                 }
-                if let (Some(parent), Some(other_parent), Some(name), Some(other_name)) = (
-                    resolved.parent(),
-                    candidate_path.parent(),
-                    resolved.file_name(),
-                    candidate_path.file_name(),
+                if let (Some(a), Some(b)) = (
+                    canonical_with_missing(resolved),
+                    canonical_with_missing(candidate_path),
                 ) {
-                    if fs::canonicalize(parent).ok() == fs::canonicalize(other_parent).ok()
-                        && fs::canonicalize(parent).is_ok()
-                        && name
-                            .to_str()
-                            .zip(other_name.to_str())
-                            .is_some_and(|(a, b)| caseless::canonical_caseless_match_str(a, b))
+                    if a.to_str()
+                        .zip(b.to_str())
+                        .is_some_and(|(a, b)| caseless::canonical_caseless_match_str(a, b))
                     {
                         return Ok(true);
                     }
                 }
             }
         }
+    }
+    Ok(false)
+}
+
+fn canonical_with_missing(path: &Path) -> Option<PathBuf> {
+    let mut ancestor = path;
+    loop {
+        if let Ok(real) = fs::canonicalize(ancestor) {
+            return Some(real.join(path.strip_prefix(ancestor).ok()?));
+        }
+        ancestor = ancestor.parent()?;
     }
 }
 
@@ -588,5 +622,22 @@ impl<R: Read> Read for CancellableReader<'_, R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.0.check_cancelled().map_err(io::Error::other)?;
         self.1.read(buffer)
+    }
+}
+
+#[cfg(test)]
+mod alias_index_tests {
+    use super::name_key;
+    use std::collections::HashMap;
+
+    #[test]
+    fn canonical_names_share_a_bucket_and_unrelated_names_do_not() {
+        let mut buckets = HashMap::new();
+        for number in 0..1000 {
+            buckets.insert(name_key(&format!("image-{number}.jpg")), number);
+        }
+        assert_eq!(buckets.get(&name_key("IMAGE-542.JPG")), Some(&542));
+        assert_eq!(name_key("É.png"), name_key("e\u{301}.PNG"));
+        assert_eq!(buckets.len(), 1000);
     }
 }

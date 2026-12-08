@@ -299,6 +299,41 @@ fn rename_changes(ctx: &Context, root: &Root, folder: &Folder, name: &str) -> Re
     {
         return Err(bad("the destination already contains catalogue entries"));
     }
+    // Detached assets can have been recorded through another spelling of a
+    // parent directory, even when part of their original path is now missing.
+    let destination = root.real.join(&to);
+    let mut statement = ctx
+        .catalog()
+        .connection()
+        .prepare("SELECT path FROM asset")
+        .map_err(icatalog_catalog::CatalogError::from)?;
+    let paths = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(icatalog_catalog::CatalogError::from)?;
+    for path in paths {
+        ctx.check_cancelled()?;
+        let path = path.map_err(icatalog_catalog::CatalogError::from)?;
+        let path = Path::new(&path);
+        if !path.is_absolute() {
+            continue;
+        }
+        let mut ancestor = path;
+        while let Some(parent) = ancestor.parent() {
+            match std::fs::canonicalize(ancestor) {
+                Ok(real) => {
+                    if let Ok(suffix) = path.strip_prefix(ancestor) {
+                        if super::protected_prefix(&real.join(suffix), &destination) {
+                            return Err(bad("the destination already contains catalogue entries"));
+                        }
+                    }
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+            ancestor = parent;
+        }
+    }
     if folders.len().saturating_add(assets.len()) > MAX_CHANGES as usize {
         return Err(bad("subtree exceeds the file operation limit"));
     }

@@ -643,6 +643,78 @@ fn folder_creation_rejects_missing_original_through_parent_alias() {
     assert!(!f.root.join("a/first.png").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn folder_rename_rejects_missing_descendant_through_parent_alias() {
+    let mut f = Fixture::new("second.png");
+    let alias = f._dir.path().join("alias");
+    std::os::unix::fs::symlink(&f.root, &alias).unwrap();
+    let asset = f.asset_id("b/second.png");
+    f.ctx
+        .catalog()
+        .connection()
+        .execute(
+            "UPDATE asset SET path = ?1, folder_id = NULL WHERE id = ?2",
+            rusqlite::params![alias.join("missing/first.png").to_str().unwrap(), asset],
+        )
+        .unwrap();
+    let folder = f
+        .ctx
+        .catalog()
+        .folder_by_source_path(f.source, "a")
+        .unwrap()
+        .unwrap()
+        .id;
+    let error = dispatch_guarded(
+        &mut f.ctx,
+        "folder",
+        Params::new()
+            .set("action", "rename")
+            .set("id", folder.to_string())
+            .set("name", "missing"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("destination already contains"));
+    assert!(f.root.join("a/first.png").is_file());
+    assert!(!f.root.join("missing").exists());
+    assert!(!f.ctx.media_operation_pending().unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn folder_rename_refuses_unresolvable_catalogued_paths() {
+    let mut f = Fixture::new("second.png");
+    let loop_path = f._dir.path().join("loop");
+    std::os::unix::fs::symlink(&loop_path, &loop_path).unwrap();
+    let asset = f.asset_id("b/second.png");
+    f.ctx
+        .catalog()
+        .connection()
+        .execute(
+            "UPDATE asset SET path = ?1, folder_id = NULL WHERE id = ?2",
+            rusqlite::params![loop_path.join("first.png").to_str().unwrap(), asset],
+        )
+        .unwrap();
+    let folder = f
+        .ctx
+        .catalog()
+        .folder_by_source_path(f.source, "a")
+        .unwrap()
+        .unwrap()
+        .id;
+    assert!(dispatch_guarded(
+        &mut f.ctx,
+        "folder",
+        Params::new()
+            .set("action", "rename")
+            .set("id", folder.to_string())
+            .set("name", "missing"),
+    )
+    .is_err());
+    assert!(f.root.join("a/first.png").is_file());
+    assert!(!f.root.join("missing").exists());
+}
+
 #[test]
 fn folder_selection_generation_rejects_replacement() {
     let mut f = Fixture::new("second.png");

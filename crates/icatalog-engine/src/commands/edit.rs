@@ -28,6 +28,12 @@ impl Command for Edit {
                 doc: "comma-separated asset row ids to edit together (maximum 32000)",
             },
             ParamSpec {
+                name: "asset-uids",
+                required: false,
+                positional: false,
+                doc: "JSON array of expected asset UIDs in selection order",
+            },
+            ParamSpec {
                 name: "rating",
                 required: false,
                 positional: false,
@@ -77,6 +83,7 @@ impl Command for Edit {
     fn run(&self, ctx: &mut Context, params: &Params) -> Result<Outcome> {
         require_catalogue(ctx)?;
         let ids = asset_ids(params)?;
+        verify_asset_uids(ctx, params, &ids)?;
 
         let rating = params
             .get("rating")
@@ -146,6 +153,36 @@ impl Command for Edit {
             ids.len()
         )))
     }
+}
+
+pub(super) fn verify_asset_uids(ctx: &Context, params: &Params, ids: &[i64]) -> Result<()> {
+    let Some(raw) = params.get("asset-uids") else {
+        return Ok(());
+    };
+    if raw.len() > 4_096_000 {
+        return Err(EngineError::BadParam(
+            "asset identities are too long".into(),
+        ));
+    }
+    let uids: Vec<String> = serde_json::from_str(raw)
+        .map_err(|_| EngineError::BadParam("invalid asset identities".into()))?;
+    if uids.len() != ids.len() {
+        return Err(EngineError::BadParam(
+            "asset identities do not match selection".into(),
+        ));
+    }
+    for (id, uid) in ids.iter().zip(uids) {
+        if ctx
+            .catalog()
+            .asset(*id)?
+            .is_none_or(|asset| asset.uid != uid)
+        {
+            return Err(EngineError::BadParam(
+                "selected asset changed; select it again".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn apply_edit(

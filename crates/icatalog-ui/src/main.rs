@@ -529,6 +529,7 @@ struct DeleteCollectionDialog {
 
 struct DraggedAsset {
     ids: Vec<i64>,
+    uids: Vec<String>,
     move_selection: Option<folder_ui::MoveSelection>,
     name: String,
 }
@@ -1126,7 +1127,46 @@ impl App {
             };
             return;
         }
-        match self.start_worker(self.path.clone(), id, params.clone()) {
+        let mut params = params.clone();
+        let membership =
+            id == "collection" && matches!(params.get("action"), Some("add" | "remove"));
+        if id == "edit" || membership {
+            let raw = if membership {
+                params.get("assets").or_else(|| params.get("asset"))
+            } else {
+                params.get("assets").or_else(|| params.get("id"))
+            };
+            let ids = raw.and_then(|raw| {
+                raw.split(',')
+                    .map(|value| value.trim().parse::<i64>().ok())
+                    .collect::<Option<Vec<_>>>()
+            });
+            let selected = ids.and_then(|ids| selected_asset_uids(&self.assets, &ids));
+            let Some(selected) = selected else {
+                self.status = "Selected assets changed; select them again.".into();
+                return;
+            };
+            let Ok(uids) = serde_json::to_string(&selected) else {
+                self.status = "Cannot encode selected assets.".into();
+                return;
+            };
+            if params.get("asset-uids").is_none() {
+                params.set("asset-uids", uids);
+            }
+            if membership {
+                let collection = params.get_i64("id").ok().flatten().and_then(|id| {
+                    self.collections
+                        .iter()
+                        .find(|collection| collection.id == id)
+                });
+                let Some(collection) = collection else {
+                    self.status = "Selected collection changed; select it again.".into();
+                    return;
+                };
+                params.set("expected-uid", collection.uid.clone());
+            }
+        }
+        match self.start_worker(self.path.clone(), id, params) {
             Ok(worker) => {
                 self.worker = Some(worker);
                 if matches!(id, "import" | "update") {
@@ -2266,7 +2306,12 @@ impl App {
                                 );
                             }
                             if let Some(asset) = row.dnd_release_payload::<DraggedAsset>() {
-                                command = Some(collection_params("add", collection.id, &asset.ids));
+                                let mut params =
+                                    collection_params("add", collection.id, &asset.ids);
+                                if let Ok(uids) = serde_json::to_string(&asset.uids) {
+                                    params.set("asset-uids", uids);
+                                    command = Some(params);
+                                }
                             }
                         }
                     });
@@ -2587,9 +2632,14 @@ impl App {
         }
         if can_edit && asset_drag {
             let ids = self.selection.ordered(&self.assets);
+            let Some(uids) = selected_asset_uids(&self.assets, &ids) else {
+                self.status = "Selected assets changed; select them again.".into();
+                return None;
+            };
             response.dnd_set_drag_payload(DraggedAsset {
                 move_selection: self.move_selection(&ids),
                 ids,
+                uids,
                 name: if self.selection.ids.len() == 1 {
                     name.into()
                 } else {
@@ -3440,6 +3490,13 @@ fn draw_tile(
             egui::StrokeKind::Inside,
         );
     }
+}
+
+fn selected_asset_uids(assets: &[icatalog_catalog::Asset], ids: &[i64]) -> Option<Vec<String>> {
+    let by_id: HashMap<_, _> = assets.iter().map(|asset| (asset.id, &asset.uid)).collect();
+    ids.iter()
+        .map(|id| by_id.get(id).map(|uid| (*uid).clone()))
+        .collect()
 }
 
 /// Build `edit` params for a single change to one asset.

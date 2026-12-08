@@ -2353,6 +2353,33 @@ fn refresh_is_disabled_while_a_keyword_draft_exists() {
 }
 
 #[test]
+fn rating_edit_refuses_a_reused_asset_id() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get(
+        By::new()
+            .label("Red.bmp")
+            .role(egui::accesskit::Role::Button),
+    )
+    .click();
+    settle(&mut h);
+    let context = open_catalogue(&fixture.path()).unwrap();
+    context
+        .catalog()
+        .connection()
+        .execute("UPDATE asset SET uid='replacement' WHERE id=1", [])
+        .unwrap();
+    h.get_by_label("Rating 5").click();
+    settle(&mut h);
+    assert!(context.catalog().annotation(1).unwrap().is_none());
+    assert!(
+        h.state().status.contains("selected asset changed"),
+        "{}",
+        h.state().status
+    );
+}
+
+#[test]
 fn refresh_menu_refuses_a_reused_asset_id() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([1100.0, 720.0]);

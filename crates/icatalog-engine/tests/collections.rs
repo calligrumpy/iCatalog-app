@@ -35,6 +35,48 @@ fn init(ctx: &mut Context) {
 }
 
 #[test]
+fn stale_asset_and_collection_identities_reject_edits_and_membership() {
+    let mut ctx = Context::open_in_memory().unwrap();
+    init(&mut ctx);
+    run(&mut ctx, &[("action", "create"), ("name", "Original")]);
+    let collection_uid = ctx.catalog().collection(1).unwrap().unwrap().uid;
+    ctx.catalog()
+        .connection()
+        .execute("DELETE FROM asset WHERE id = 1", [])
+        .unwrap();
+    ctx.catalog().connection().execute(
+        "INSERT INTO asset(id, uid, name, path) VALUES (1, 'replacement', 'New.jpg', '/synthetic/New.jpg')",
+        [],
+    ).unwrap();
+    let edit = params(&[
+        ("assets", "2,1"),
+        ("asset-uids", r#"["two","one"]"#),
+        ("rating", "5"),
+    ]);
+    assert!(dispatch(&mut ctx, "edit", &edit).is_err());
+    assert!(ctx.catalog().annotation(2).unwrap().is_none());
+    let membership = params(&[
+        ("action", "add"),
+        ("id", "1"),
+        ("asset", "1"),
+        ("asset-uids", r#"["one"]"#),
+        ("expected-uid", &collection_uid),
+    ]);
+    assert!(dispatch(&mut ctx, "collection", &membership).is_err());
+    ctx.catalog().delete_collection(1).unwrap();
+    run(&mut ctx, &[("action", "create"), ("name", "Replacement")]);
+    let membership = params(&[
+        ("action", "add"),
+        ("id", "1"),
+        ("asset", "2"),
+        ("asset-uids", r#"["two"]"#),
+        ("expected-uid", &collection_uid),
+    ]);
+    assert!(dispatch(&mut ctx, "collection", &membership).is_err());
+    assert!(rows(run(&mut ctx, &[("action", "show"), ("id", "1")])).is_empty());
+}
+
+#[test]
 fn delete_manual_and_smart_collections_preserves_assets() {
     let mut ctx = Context::open_in_memory().unwrap();
     init(&mut ctx);

@@ -40,6 +40,12 @@ impl Command for Collection {
                 doc: "stable Collection UID for a deletion confirmation",
             },
             ParamSpec {
+                name: "asset-uids",
+                required: false,
+                positional: false,
+                doc: "JSON array of expected asset UIDs in selection order",
+            },
+            ParamSpec {
                 name: "asset",
                 required: false,
                 positional: false,
@@ -143,16 +149,24 @@ impl Command for Collection {
             "set-rules" => &["id", "name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json"],
             "rules" => &["id", "output"],
             "show" => &["id"],
-            "add" | "remove" => &["id", "asset", "assets"],
+            "add" | "remove" => &["id", "asset", "assets", "asset-uids", "expected-uid"],
             _ => {
                 return Err(EngineError::BadParam(
                     "collection action must be list, create, create-smart, preview-smart, rename, delete, rules, set-rules, show, add or remove".into(),
                 ))
             }
         };
-        for key in ["name", "id", "asset", "assets", "output", "expected-uid"]
-            .into_iter()
-            .chain(super::smart_collection::RULE_KEYS.iter().copied())
+        for key in [
+            "name",
+            "id",
+            "asset",
+            "assets",
+            "output",
+            "expected-uid",
+            "asset-uids",
+        ]
+        .into_iter()
+        .chain(super::smart_collection::RULE_KEYS.iter().copied())
         {
             if params.get(key).is_some() && !allowed.contains(&key) {
                 return Err(EngineError::BadParam(format!(
@@ -200,12 +214,20 @@ impl Command for Collection {
             }
             "add" | "remove" => {
                 let id = require_id(ctx, params, "id")?;
+                if let Some(uid) = params.get("expected-uid") {
+                    if ctx.catalog().collection_uid_by_id(id)?.as_deref() != Some(uid) {
+                        return Err(EngineError::BadParam(
+                            "selected collection changed; select it again".into(),
+                        ));
+                    }
+                }
                 if ctx.catalog().smart_rules(id)?.is_some() {
                     return Err(EngineError::BadParam(
                         "Smart Collection membership is determined by its rules".into(),
                     ));
                 }
                 let assets = asset_ids(params)?;
+                super::edit::verify_asset_uids(ctx, params, &assets)?;
                 for asset in &assets {
                     if ctx.catalog().asset(*asset)?.is_none() {
                         return Err(EngineError::BadParam(format!("no such asset: {asset}")));

@@ -122,6 +122,30 @@ fn ensure_new_folder(
     if occupied {
         return Err(bad(format!("the catalogue already has an asset at {path}")));
     }
+    let target_parent = std::fs::canonicalize(
+        root.real
+            .join(path)
+            .parent()
+            .ok_or_else(|| bad("folder has no parent"))?,
+    )?;
+    let mut after = None;
+    loop {
+        let candidates = ctx.catalog().asset_paths_named_after(name, after)?;
+        if candidates.is_empty() {
+            break;
+        }
+        for (id, candidate) in candidates {
+            ctx.check_cancelled()?;
+            after = Some(id);
+            if Path::new(&candidate)
+                .parent()
+                .and_then(|parent| std::fs::canonicalize(parent).ok())
+                .is_some_and(|parent| parent == target_parent)
+            {
+                return Err(bad(format!("the catalogue already has an asset at {path}")));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -152,7 +176,9 @@ fn asset_change(
     if asset.path == new
         || ctx.catalog().asset_path_conflicts(&asset.path, asset.id)?
         || ctx.catalog().asset_path_conflicts(&new, asset.id)?
-        || ctx.catalog().child_folder_name_conflicts(new_folder, root.source, &asset.name)?
+        || ctx
+            .catalog()
+            .child_folder_name_conflicts(new_folder, root.source, &asset.name)?
         || (new_folder != folder.id
             && ctx
                 .catalog()

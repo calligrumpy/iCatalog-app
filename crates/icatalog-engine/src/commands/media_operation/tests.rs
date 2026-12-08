@@ -546,3 +546,38 @@ fn folder_destinations_cannot_occupy_missing_asset_paths() {
     assert!(f.root.join("b/second.png").is_file());
     assert!(!f.ctx.media_operation_pending().unwrap());
 }
+
+#[cfg(unix)]
+#[test]
+fn folder_creation_rejects_missing_original_through_parent_alias() {
+    let mut f = Fixture::new("second.png");
+    let alias = f._dir.path().join("alias");
+    std::os::unix::fs::symlink(&f.root, &alias).unwrap();
+    let asset = f.asset_id("a/first.png");
+    f.ctx
+        .catalog()
+        .connection()
+        .execute(
+            "UPDATE asset SET path = ?1 WHERE id = ?2",
+            rusqlite::params![alias.join("a/first.png").to_str().unwrap(), asset],
+        )
+        .unwrap();
+    fs::remove_file(f.root.join("a/first.png")).unwrap();
+    let parent = f
+        .ctx
+        .catalog()
+        .folder_by_source_path(f.source, "a")
+        .unwrap()
+        .unwrap()
+        .id;
+    let result = dispatch_guarded(
+        &mut f.ctx,
+        "folder",
+        Params::new()
+            .set("action", "create")
+            .set("parent", parent.to_string())
+            .set("name", "first.png"),
+    );
+    assert!(result.is_err());
+    assert!(!f.root.join("a/first.png").exists());
+}

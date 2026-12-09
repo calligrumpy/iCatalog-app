@@ -2673,6 +2673,25 @@ fn clone_refuses_orphan_recovery_state_before_contacting_server() {
 }
 
 #[test]
+fn clone_refuses_orphan_folder_operation_before_contacting_server() {
+    let dir = temp_dir("clone-orphan-folder-operation");
+    let path = dir.join("replica.sqlite");
+    let journal = path.with_extension("sqlite.media-operation.json");
+    let previous_operation = b"existing folder operation";
+    std::fs::write(&journal, previous_operation).unwrap();
+    let mut ctx = Context::for_destination(&path).unwrap();
+    let err =
+        icatalog_sync::clone_catalogue(&mut ctx, &NoCloneRequests, "http://example").unwrap_err();
+    assert!(
+        err.to_string().contains("folder operation journal"),
+        "{err}"
+    );
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(&journal).unwrap(), previous_operation);
+    assert!(temp_files(&dir).is_empty());
+}
+
+#[test]
 fn clone_rejects_the_in_memory_path_before_contacting_the_server() {
     let path = std::path::Path::new(":memory:");
     assert!(!path.exists());
@@ -2787,7 +2806,7 @@ fn failed_clone_downloads_leave_no_destination_and_can_be_retried() {
 }
 
 #[test]
-fn clone_does_not_overwrite_a_destination_created_during_download() {
+fn clone_does_not_publish_over_a_destination_or_folder_journal_created_during_download() {
     let dir = temp_dir("clone-race");
     let path = make_catalogue(&dir, "snapshot.sqlite", "test", 1);
     let body = std::fs::read(path).unwrap();
@@ -2810,17 +2829,28 @@ fn clone_does_not_overwrite_a_destination_created_during_download() {
             panic!("clone never uploads")
         }
     }
-    let t = Race {
-        path: destination.clone(),
-        queue: RefCell::new(vec![info_response("test", 1), response("test", 1, body)].into()),
-    };
-    let mut c = Context::for_destination(&destination).unwrap();
-    assert!(icatalog_sync::clone_catalogue(&mut c, &t, "http://example").is_err());
-    assert_eq!(
-        std::fs::read(destination).unwrap(),
-        b"concurrently created file"
-    );
-    assert!(temp_files(&dir).is_empty());
+    let journal = destination.with_extension("sqlite.media-operation.json");
+    for racing_path in [&journal, &destination] {
+        let t = Race {
+            path: racing_path.clone(),
+            queue: RefCell::new(
+                vec![info_response("test", 1), response("test", 1, body.clone())].into(),
+            ),
+        };
+        let mut c = Context::for_destination(&destination).unwrap();
+        let error = icatalog_sync::clone_catalogue(&mut c, &t, "http://example").unwrap_err();
+        assert!(error.to_string().contains("already exists"), "{error}");
+        assert_eq!(
+            std::fs::read(racing_path).unwrap(),
+            b"concurrently created file"
+        );
+        if racing_path == &journal {
+            assert!(!destination.exists());
+        }
+        assert!(c.catalog().catalogue().unwrap().is_none());
+        assert!(temp_files(&dir).is_empty());
+        std::fs::remove_file(racing_path).unwrap();
+    }
 }
 
 #[cfg(unix)]

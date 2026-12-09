@@ -43,12 +43,22 @@ fn require_absent(path: &std::path::Path) -> Result<()> {
         ".sync-state.sqlite-journal",
         ".sync-state.sqlite-wal",
         ".sync-state.sqlite-shm",
+        ".media-operation.json",
     ] {
         let mut name = path.as_os_str().to_os_string();
         name.push(suffix);
-        match std::fs::symlink_metadata(std::path::Path::new(&name)) {
-            Ok(_) => return Err(SyncError::Io(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "clone destination, SQLite sidecar or sync recovery state already exists; choose a new path or use sync for an existing replica"))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+        let path = std::path::Path::new(&name);
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => {
+                return Err(SyncError::Io(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!(
+                        "clone destination, SQLite sidecar, folder operation journal or sync recovery state already exists at {}; choose a new path or use sync for an existing replica",
+                        path.display()
+                    ),
+                )));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
     }

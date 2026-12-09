@@ -168,6 +168,35 @@ fn both_context_openers_defer_v8_migration_until_staged_or_consumed_recovery_fin
 }
 
 #[test]
+fn legacy_relative_backup_is_found_beside_catalogue_from_another_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = fixture(dir.path(), false);
+    let old_path = Path::new("original-working-directory")
+        .join("catalogues")
+        .join(f.backup.file_name().unwrap());
+    let state = rusqlite::Connection::open(&f.companion).unwrap();
+    state
+        .execute(
+            "UPDATE sync_recovery SET backup_path=?1 WHERE singleton=1",
+            [encoded_path(&old_path)],
+        )
+        .unwrap();
+    drop(state);
+
+    let mut ctx = Context::open_existing(&f.path).unwrap();
+    let mut params = Params::new();
+    params.set("action", "list");
+    let outcome = icatalog_sync::dispatch_guarded(&mut ctx, "sync-resolve", &params).unwrap();
+    assert!(
+        matches!(outcome, Outcome::Sync(SyncOutcome::Resolve(result)) if result.recovery_backup.as_deref()==Some(f.backup.as_path()))
+    );
+    let backup_before = std::fs::read(&f.backup).unwrap();
+    recover(&mut ctx);
+    assert!(!f.stage.exists());
+    assert_eq!(std::fs::read(&f.backup).unwrap(), backup_before);
+}
+
+#[test]
 fn replacement_reopen_preserves_recorded_v8_digest_until_journal_finalization() {
     for fail_rename in [false, true] {
         let dir = tempfile::tempdir().unwrap();

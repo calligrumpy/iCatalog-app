@@ -110,7 +110,7 @@ Choices and the underlying local/server drafts are kept in a bounded companion
 protocol. Recovery applies all chosen fields transactionally while retaining
 unselected server fields, then retries sync. An interrupted catalogue
 replacement records its staged file, expected digest, generations and backup
-path. Opening the catalogue and listing recovery only report this pending
+path. New recovery records store an absolute backup path. For older records with a relative path, recovery locates the backup by filename beside the catalogue. Opening the catalogue and listing recovery only report this pending
 state; they never retry the transfer automatically. For a `snapshot_ready`
 phase, run `sync-resolve --action recover` explicitly (or choose **Resume
 interrupted sync** in the desktop). It checks the staged file's digest,

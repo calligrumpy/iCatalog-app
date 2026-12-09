@@ -170,7 +170,10 @@ pub(crate) fn replace_conflicts(ctx: &Context, snapshot: SnapshotRecovery<'_>) -
             params![key, local, server],
         )?;
     }
-    let backup_bytes = snapshot.backup_path.map(encode_path).transpose()?;
+    let backup_bytes = snapshot
+        .backup_path
+        .map(|backup| encode_path(&std::path::absolute(backup)?))
+        .transpose()?;
     tx.execute("INSERT INTO sync_recovery(singleton,phase,backup_path,staged_path,local_generation,server_generation,expected_digest) VALUES(1,'snapshot_ready',?1,?2,?3,?4,?5) ON CONFLICT(singleton) DO UPDATE SET phase=excluded.phase,backup_path=excluded.backup_path,staged_path=excluded.staged_path,local_generation=excluded.local_generation,server_generation=excluded.server_generation,expected_digest=excluded.expected_digest", params![backup_bytes,snapshot.staged_name,snapshot.local_generation,snapshot.server_generation,snapshot.expected_digest])?;
     if snapshot.conflicts.is_empty() {
         tx.execute("DELETE FROM sync_session", [])?;
@@ -608,7 +611,9 @@ pub(crate) fn staged_snapshot(ctx: &Context) -> Result<Option<RecoveryRecord>> {
     }
     Ok(Some(RecoveryRecord {
         staged_name,
-        backup_path: backup.map(|bytes| decode_path(&bytes)).transpose()?,
+        backup_path: backup
+            .map(|bytes| decode_backup_path(ctx, &bytes))
+            .transpose()?,
         local_generation: local.ok_or_else(|| {
             SyncError::Integrity("missing local generation in recovery state".into())
         })?,
@@ -642,7 +647,7 @@ pub(crate) fn recovery_backup(ctx: &Context) -> Result<Option<PathBuf>> {
             "backup path in recovery state exceeds its size limit".into(),
         ));
     }
-    let Some(backup) = bytes.map(|b| decode_path(&b)).transpose()? else {
+    let Some(backup) = bytes.map(|b| decode_backup_path(ctx, &b)).transpose()? else {
         return Ok(None);
     };
     let metadata = std::fs::symlink_metadata(&backup).map_err(|error| {
@@ -692,6 +697,19 @@ pub(crate) fn recovery_backup(ctx: &Context) -> Result<Option<PathBuf>> {
         ));
     }
     Ok(Some(backup))
+}
+
+fn decode_backup_path(ctx: &Context, bytes: &[u8]) -> Result<PathBuf> {
+    let backup = decode_path(bytes)?;
+    if backup.is_absolute() {
+        return Ok(backup);
+    }
+    // Backups are always created beside the catalogue, including in older
+    // journals that stored the path relative to the original process.
+    let name = backup.file_name().ok_or_else(|| {
+        SyncError::Integrity("relative sync recovery backup path has no filename".into())
+    })?;
+    Ok(crate::util::parent_dir(ctx.path()).join(name))
 }
 
 fn encode_path(path: &Path) -> Result<Vec<u8>> {

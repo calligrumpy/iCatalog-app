@@ -2003,3 +2003,11 @@ catalogue rows or the journal. This also distinguishes two moves with identical
 paths. The desktop passes the ID from inspection through its worker. Existing
 version 1 journals can still be inspected and recovered with the ID supplied
 by the current CLI or desktop.
+
+## D149 — Add a codebase review role (2026-12-09)
+
+Add the on-demand, read-only `codebase_reviewer` role for broad codebase and
+area reviews. It maps the requested scope, traces shared invariants through
+callers and state changes, checks sibling operations, and reports examined and
+unexamined areas. The existing `reviewer` continues to review specified changes.
+Both roles report concrete evidence and the limits of their verification.

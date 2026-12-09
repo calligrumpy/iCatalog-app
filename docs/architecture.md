@@ -11,7 +11,7 @@ other explicit names remain supported. The catalogue layer verifies an existing
 file's initialized schema and identity before migrating it; the extension is
 only a desktop association hint.
 
-Development tooling (D59): five on-demand Codex role definitions EXIST in
+Development tooling (D59/D149): eight on-demand Codex role definitions EXIST in
 `.codex/agents/`, with scope and coordination in [Development agents](agents.md).
 They do not participate in the application runtime, crate graph or sync protocol.
 

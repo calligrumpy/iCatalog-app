@@ -78,6 +78,13 @@ impl Catalog {
             |r| r.get(0),
         )?)
     }
+    /// Test membership using the preview blob's hash index without loading bytes.
+    pub fn has_preview_blob(&self, hash: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM preview_blob WHERE hash=?1)")?
+            .query_row([hash], |r| r.get(0))?)
+    }
     pub fn preview_bytes(&self, hash: &str) -> Result<Option<Vec<u8>>> {
         if !valid_hash(hash) {
             return Err(CatalogError::InvalidQuery("invalid preview hash"));

@@ -15,8 +15,12 @@ fn parent(path: &Path) -> &Path {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
 }
+pub(crate) fn cache_directory(path: &Path) -> PathBuf {
+    parent(path).join("previews")
+}
+
 fn store_dir(path: &Path) -> Result<PathBuf> {
-    let dir = parent(path).join("previews");
+    let dir = cache_directory(path);
     match std::fs::symlink_metadata(&dir) {
         Ok(m) if !m.is_dir() || m.file_type().is_symlink() => {
             return Err(EngineError::Unsupported(
@@ -55,7 +59,7 @@ pub fn read(c: &Catalog, path: &Path, hash: &str) -> Result<Option<Vec<u8>>> {
     let bytes = if let Some(bytes) = embedded {
         bytes
     } else {
-        let dir = parent(path).join("previews");
+        let dir = cache_directory(path);
         if let Ok(m) = std::fs::symlink_metadata(&dir) {
             if m.file_type().is_symlink() || !m.is_dir() {
                 return Err(EngineError::Unsupported("invalid preview directory".into()));

@@ -1,7 +1,10 @@
 use super::folders::{source_for, Folderizer};
 use super::is_initialised;
 use super::require_catalogue;
-use super::scan::{ingest, note_skip, parse_recursive, skip_rows, walk, Ingested, SkipReason};
+use super::scan::{
+    ingest, note_skip, parse_recursive, preview_cache_directories, skip_rows, walk, Ingested,
+    SkipReason,
+};
 use crate::{
     Command, Context, EngineError, Outcome, ParamSpec, Params, Result, ScanPhase, ScanProgress,
 };
@@ -98,8 +101,9 @@ impl Command for Update {
             completed: 0,
             total: None,
         });
+        let preview_directories = preview_cache_directories(ctx);
         for (root, rec) in &scopes {
-            let w = walk(root, *rec, ctx)?;
+            let w = walk(root, *rec, ctx, &preview_directories)?;
             errors += w.errors;
             for f in &w.files {
                 ctx.check_cancelled()?;

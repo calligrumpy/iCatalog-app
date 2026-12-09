@@ -78,8 +78,53 @@ pub(super) struct Walked {
     pub errors: u64,
 }
 
-/// Bounded walk: depth <= `MAX_DEPTH`, symlinks never followed.
-pub(super) fn walk(root: &Path, recursive: bool, ctx: &Context) -> Result<Walked> {
+/// External JPEGs can remain after a switch to embedded storage. Recognize
+/// them beside both the open catalogue pathname and the real catalogue file.
+pub(super) fn preview_cache_directories(ctx: &Context) -> Vec<PathBuf> {
+    let actual_catalogue = std::fs::canonicalize(ctx.path()).ok();
+    [Some(ctx.path()), actual_catalogue.as_deref()]
+        .into_iter()
+        .flatten()
+        .filter_map(|path| {
+            let cache = crate::previews::cache_directory(path);
+            let metadata = std::fs::symlink_metadata(&cache).ok()?;
+            metadata
+                .is_dir()
+                .then(|| std::fs::canonicalize(cache).ok())
+                .flatten()
+        })
+        .collect()
+}
+
+fn is_known_preview_copy(ctx: &Context, dir: &Path, name: &Path, hash: &str) -> Result<bool> {
+    if !dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("previews"))
+        || !ctx.catalog().has_preview_blob(hash)?
+    {
+        return Ok(false);
+    }
+    // A catalogue can generate a cache beside a symlink in another directory.
+    // Require a recorded hash and matching bytes outside its known stores.
+    let Ok(file) = std::fs::canonicalize(dir)
+        .and_then(super::media_root::MediaRoot::open)
+        .and_then(|root| root.open_file(name))
+    else {
+        return Ok(false);
+    };
+    let limit = icatalog_catalog::MAX_PREVIEW_BYTES as u64;
+    Ok(icatalog_media::content_hash_reader(file.take(limit + 1))
+        .is_ok_and(|(actual, len)| len <= limit && actual.strip_prefix("sha256:") == Some(hash)))
+}
+
+/// Bounded walk: depth <= `MAX_DEPTH`; skips symlink entries and preview JPEGs.
+pub(super) fn walk(
+    root: &Path,
+    recursive: bool,
+    ctx: &Context,
+    preview_directories: &[PathBuf],
+) -> Result<Walked> {
     let mut out = Walked {
         files: Vec::new(),
         errors: 0,
@@ -91,6 +136,7 @@ pub(super) fn walk(root: &Path, recursive: bool, ctx: &Context) -> Result<Walked
             out.errors += 1;
             continue;
         };
+        let mut is_preview_directory = None;
         for entry in rd {
             ctx.check_cancelled()?;
             let Ok(entry) = entry else {
@@ -109,6 +155,21 @@ pub(super) fn walk(root: &Path, recursive: bool, ctx: &Context) -> Result<Walked
                     stack.push((entry.path(), depth + 1));
                 }
             } else if ft.is_file() {
+                let name = entry.file_name();
+                if let Some(hash) = name
+                    .to_str()
+                    .and_then(|name| name.strip_suffix(".jpg"))
+                    .filter(|hash| icatalog_catalog::valid_preview_hash(hash))
+                {
+                    let known_store = *is_preview_directory.get_or_insert_with(|| {
+                        !preview_directories.is_empty()
+                            && std::fs::canonicalize(&dir)
+                                .is_ok_and(|path| preview_directories.contains(&path))
+                    });
+                    if known_store || is_known_preview_copy(ctx, &dir, Path::new(&name), hash)? {
+                        continue;
+                    }
+                }
                 out.files.push(entry.path());
             }
         }

@@ -213,6 +213,82 @@ fn generation_skips_an_unreadable_original_and_saves_other_previews() {
     assert!(ctx.catalog().preview(1).unwrap().is_none());
     assert!(ctx.catalog().preview(good_id).unwrap().is_some());
 }
+
+#[test]
+fn scans_skip_cache_jpegs_and_keep_importing_originals() {
+    let (root, mut ctx) = fixture("scan-preview-cache");
+    command(&mut ctx, "external").unwrap();
+    command(&mut ctx, "generate").unwrap();
+    let hash = ctx.catalog().preview(1).unwrap().unwrap().hash;
+    let cache = root.join("previews").join(format!("{hash}.jpg"));
+    assert!(cache.is_file());
+
+    for (scan, embedded) in [("update", false), ("import", false), ("update", true)] {
+        if embedded {
+            command(&mut ctx, "embed").unwrap();
+        }
+        let original = root.join("previews").join(format!("{scan}-{embedded}.jpg"));
+        image::RgbImage::new(
+            if scan == "import" { 16 } else { 17 },
+            if embedded { 13 } else { 12 },
+        )
+        .save(&original)
+        .unwrap();
+        let mut params = Params::new();
+        params.set("path", root.to_str().unwrap());
+        icatalog_engine::dispatch(&mut ctx, scan, &params).unwrap();
+        assert!(ctx
+            .catalog()
+            .asset_by_path(cache.to_str().unwrap())
+            .unwrap()
+            .is_none());
+        assert!(ctx
+            .catalog()
+            .asset_by_path(original.to_str().unwrap())
+            .unwrap()
+            .is_some());
+    }
+    assert_eq!(ctx.catalog().stats().unwrap().assets, 4);
+}
+
+#[cfg(unix)]
+#[test]
+fn scan_skips_verified_cache_from_an_earlier_catalogue_alias() {
+    let (root, ctx) = fixture("scan-preview-alias");
+    let catalogue = ctx.path().to_path_buf();
+    drop(ctx);
+    let alias_dir = root.join("alias");
+    std::fs::create_dir(&alias_dir).unwrap();
+    let alias = alias_dir.join("catalogue.sqlite");
+    std::os::unix::fs::symlink(&catalogue, &alias).unwrap();
+    let mut ctx = Context::open_existing(&alias).unwrap();
+    command(&mut ctx, "external").unwrap();
+    command(&mut ctx, "generate").unwrap();
+    let name = format!("{}.jpg", ctx.catalog().preview(1).unwrap().unwrap().hash);
+    let cache = alias_dir.join("previews").join(&name);
+    assert!(cache.is_file());
+    drop(ctx);
+
+    let other = root.join("album/previews");
+    std::fs::create_dir_all(&other).unwrap();
+    let original = other.join(&name);
+    image::RgbImage::new(16, 13).save(&original).unwrap();
+    let mut ctx = Context::open_existing(catalogue).unwrap();
+    let mut params = Params::new();
+    params.set("path", root.to_str().unwrap());
+    icatalog_engine::dispatch(&mut ctx, "update", &params).unwrap();
+    assert_eq!(ctx.catalog().stats().unwrap().assets, 2);
+    assert!(ctx
+        .catalog()
+        .asset_by_path(cache.to_str().unwrap())
+        .unwrap()
+        .is_none());
+    assert!(ctx
+        .catalog()
+        .asset_by_path(original.to_str().unwrap())
+        .unwrap()
+        .is_some());
+}
 #[test]
 fn generated_oriented_previews_convert_and_remain_portable_without_original_media() {
     let (root, mut c) = fixture("portable");

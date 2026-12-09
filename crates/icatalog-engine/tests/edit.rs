@@ -164,6 +164,54 @@ fn keywords_add_remove_and_clear() {
 }
 
 #[test]
+fn combined_keyword_operations_use_the_final_set_for_each_asset() {
+    let (mut ctx, a, b, path) = seed("combined-keywords");
+    edit(&mut ctx, a, &[("keyword", "alpha")]);
+    let result = keep(edit(
+        &mut ctx,
+        a,
+        &[("keyword", "beta"), ("clear-keywords", "true")],
+    ));
+    assert!(result.contains("keywords cleared"), "{result}");
+    assert!(names(&ctx, a).is_empty());
+    assert!(!result.contains("+beta"), "{result}");
+
+    let generation = ctx.catalog().generation().unwrap();
+    let result = keep(edit(
+        &mut ctx,
+        b,
+        &[
+            ("keyword-exact", "Paris, France"),
+            ("remove-keyword-exact", "Paris, France"),
+        ],
+    ));
+    assert!(result.contains("nothing changed"), "{result}");
+    assert!(names(&ctx, b).is_empty());
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+
+    edit(&mut ctx, a, &[("keyword", "old,retain")]);
+    let mut params = Params::new();
+    params
+        .set("assets", format!("{a},{b}"))
+        .set("keyword", "new,retain")
+        .set("remove-keyword", "old,new");
+    let result = keep(dispatch(&mut ctx, "edit", &params).unwrap());
+    assert_eq!(result, "edited 2 of 2 assets");
+    assert_eq!(names(&ctx, a), vec!["retain"]);
+    assert_eq!(names(&ctx, b), vec!["retain"]);
+
+    params.set("clear-keywords", "true");
+    let result = keep(dispatch(&mut ctx, "edit", &params).unwrap());
+    assert_eq!(result, "edited 2 of 2 assets");
+    assert!(names(&ctx, a).is_empty());
+    assert!(names(&ctx, b).is_empty());
+    drop(ctx);
+    let reopened = Context::open(&path).unwrap();
+    assert!(names(&reopened, a).is_empty());
+    assert!(names(&reopened, b).is_empty());
+}
+
+#[test]
 fn exact_keyword_edit_preserves_commas_and_other_names() {
     let (mut ctx, a, _, p) = seed("exact-keyword");
     edit(&mut ctx, a, &[("keyword", "Paris,France")]);

@@ -196,28 +196,38 @@ fn apply_edit(
 ) -> Result<Vec<String>> {
     let mut changes: Vec<String> = Vec::new();
     let existing = ctx.catalog().asset_keywords(id)?;
-    let mut present: HashSet<String> = existing.iter().map(|k| k.name.clone()).collect();
+    let present: HashSet<&str> = existing
+        .iter()
+        .map(|keyword| keyword.name.as_str())
+        .collect();
+    let mut desired: HashSet<String> = present.iter().map(|name| (*name).to_owned()).collect();
 
+    desired.extend(add_names.iter().cloned());
+    for name in remove_names {
+        desired.remove(name);
+    }
+    if clear {
+        desired.clear();
+    }
+
+    let mut added = HashSet::new();
     for name in add_names {
-        if present.contains(name.as_str()) {
+        if !desired.contains(name) || present.contains(name.as_str()) || !added.insert(name) {
             continue;
         }
         let kid = ctx.catalog().ensure_keyword(name, None)?;
         ctx.catalog().add_asset_keyword(id, kid)?;
-        present.insert(name.clone());
         changes.push(format!("+{name}"));
     }
-    for name in remove_names {
-        let Some(k) = existing.iter().find(|k| k.name == *name) else {
-            continue;
-        };
-        ctx.catalog().remove_asset_keyword(id, k.id)?;
-        changes.push(format!("-{name}"));
+    for k in &existing {
+        if !desired.contains(&k.name) {
+            ctx.catalog().remove_asset_keyword(id, k.id)?;
+            if !clear {
+                changes.push(format!("-{}", k.name));
+            }
+        }
     }
     if clear && !existing.is_empty() {
-        for k in &existing {
-            ctx.catalog().remove_asset_keyword(id, k.id)?;
-        }
         changes.push("keywords cleared".to_string());
     }
 

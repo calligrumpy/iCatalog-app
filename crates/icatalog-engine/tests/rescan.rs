@@ -470,12 +470,12 @@ fn directory_alias(base: &Path, alias: &Path, target: &Path) {
     std::os::unix::fs::symlink(base.join(target), base.join(alias)).unwrap();
     #[cfg(windows)]
     {
-        // Relative fixture paths are fixed by these tests. A junction does
-        // not require the Windows privilege for creating symbolic links.
+        // cmd.exe treats forward slashes in nested paths as option prefixes.
+        // Junctions avoid the privilege required for symbolic links.
         let output = std::process::Command::new("cmd.exe")
             .args(["/D", "/C", "mklink", "/J"])
-            .arg(alias)
-            .arg(target)
+            .arg(alias.to_string_lossy().replace('/', "\\"))
+            .arg(target.to_string_lossy().replace('/', "\\"))
             .current_dir(base)
             .output()
             .unwrap();

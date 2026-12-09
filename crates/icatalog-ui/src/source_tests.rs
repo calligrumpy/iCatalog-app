@@ -146,16 +146,23 @@ pub(super) fn visual_snapshots(results: &mut egui_kittest::SnapshotResults) {
         .unwrap();
     for (suffix, theme) in [("", egui::Theme::Dark), ("-light", egui::Theme::Light)] {
         let mut h = fixture.harness_with_display([800.0, 600.0], 1.0, theme);
+        // Hosted Mesa differs from the reviewed dark snapshots by two channel
+        // levels at two pixels. Keep the usual tolerance for the light theme.
+        let linux_threshold = if theme == egui::Theme::Dark { 1.0 } else { 0.6 };
+        let options = h
+            .options()
+            .clone()
+            .threshold(egui_kittest::OsThreshold::new(0.6).linux(linux_threshold));
         click(&mut h, source_ui::MANAGE);
         h.event(egui::Event::PointerGone);
         h.run();
-        h.snapshot(format!("catalogue-manage-sources{suffix}"));
+        h.snapshot_options(format!("catalogue-manage-sources{suffix}"), &options);
         click(&mut h, "Forget Source…");
         click(&mut h, "Remove assets from catalogue");
         click(&mut h, "Review Forget");
         h.event(egui::Event::PointerGone);
         h.run();
-        h.snapshot(format!("catalogue-forget-source{suffix}"));
+        h.snapshot_options(format!("catalogue-forget-source{suffix}"), &options);
         results.extend(h.take_snapshot_results());
     }
 }

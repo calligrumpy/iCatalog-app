@@ -266,8 +266,9 @@ impl Command for SyncResolve {
     fn run(&self, ctx: &mut Context, params: &Params) -> EngineResult<Outcome> {
         match params.require("action")? {
             "list" => {
+                let session = crate::journal::session_id(ctx)?;
                 if let Some(supplied) = params.get("session-id") {
-                    crate::journal::validate_session(ctx, supplied)?;
+                    crate::journal::validate_session_id(supplied, session.as_deref())?;
                 }
                 let page = parse_page(params.get("page"), 0)?;
                 let page_size = parse_page(params.get("page-size"), 50)?;
@@ -288,7 +289,13 @@ impl Command for SyncResolve {
                         .collect()
                 };
                 Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
-                    ctx, conflicts, false, page, page_size, total,
+                    ctx,
+                    session.as_deref(),
+                    conflicts,
+                    false,
+                    page,
+                    page_size,
+                    total,
                 )?)))
             }
             "show" => {
@@ -301,17 +308,18 @@ impl Command for SyncResolve {
                 }
                 let total = conflicts.len();
                 Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
-                    ctx, conflicts, false, 0, 1, total,
+                    ctx,
+                    params.get("session-id"),
+                    conflicts,
+                    false,
+                    0,
+                    1,
+                    total,
                 )?)))
             }
             "choose" => {
                 validate_action_session(ctx, params)?;
-                if matches!(
-                    crate::journal::recovery_phase(ctx)?.as_deref(),
-                    Some("applying" | "applied")
-                ) {
-                    return Err(EngineError::Unsupported("a prepared conflict resolution is pending; retry apply before changing any choices".into()));
-                }
+                let session = params.require("session-id")?;
                 let key = params.require("key")?;
                 let field = params.require("field")?;
                 let choice = params.require("choice")?;
@@ -338,14 +346,20 @@ impl Command for SyncResolve {
                         "combined is available only for keyword or manual membership sets".into(),
                     ));
                 }
-                crate::journal::choose(ctx, key, field, choice)?;
+                crate::journal::choose(ctx, session, key, field, choice)?;
                 let conflicts: Vec<_> = journal_conflicts(ctx)?
                     .into_iter()
                     .filter(|item| item.key == key)
                     .collect();
                 let total = conflicts.len();
                 Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
-                    ctx, conflicts, false, 0, 1, total,
+                    ctx,
+                    Some(session),
+                    conflicts,
+                    false,
+                    0,
+                    1,
+                    total,
                 )?)))
             }
             "apply" => apply_conflict_choices(ctx, params),
@@ -356,11 +370,13 @@ impl Command for SyncResolve {
                     ));
                 }
                 let recovered = client::recover_staged_snapshot(ctx)?;
+                let session = crate::journal::session_id(ctx)?;
                 let mut all = journal_conflicts(ctx)?;
                 let total = all.len();
                 let page_size = 50;
                 all.truncate(page_size);
-                let mut result = resolve_result(ctx, all, false, 0, page_size, total)?;
+                let mut result =
+                    resolve_result(ctx, session.as_deref(), all, false, 0, page_size, total)?;
                 result.recovered = recovered;
                 Ok(Outcome::Sync(SyncOutcome::Resolve(result)))
             }
@@ -388,6 +404,7 @@ fn parse_page(raw: Option<&str>, default: usize) -> EngineResult<usize> {
 
 fn resolve_result(
     ctx: &Context,
+    reviewed_session: Option<&str>,
     conflicts: Vec<SyncConflict>,
     applied: bool,
     page: usize,
@@ -397,20 +414,28 @@ fn resolve_result(
     let all_choices_made = journal_conflicts(ctx)?
         .iter()
         .all(|conflict| conflict.fields.iter().all(|field| field.choice.is_some()));
+    let recovery_backup = crate::journal::recovery_backup(ctx)?;
+    let recovery_phase = crate::journal::recovery_phase(ctx)?;
+    let session_id = crate::journal::session_id(ctx)?;
+    if session_id.as_deref() != reviewed_session || (session_id.is_none() && total_conflicts != 0) {
+        return Err(EngineError::Unsupported(
+            "conflict session changed; refresh the conflict list before continuing".into(),
+        ));
+    }
     Ok(SyncResolveResult {
         conflicts,
         applied,
-        recovery_backup: crate::journal::recovery_backup(ctx)?,
-        session_id: crate::journal::session_id(ctx)?,
+        recovery_backup,
+        session_id,
         total_conflicts,
         page,
         page_size,
         all_choices_made,
-        recovery_phase: crate::journal::recovery_phase(ctx)?,
         recovery_pending: matches!(
-            crate::journal::recovery_phase(ctx)?.as_deref(),
+            recovery_phase.as_deref(),
             Some("snapshot_ready" | "retry" | "applying" | "applied")
         ),
+        recovery_phase,
         recovered: false,
     })
 }
@@ -438,12 +463,14 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
                 crate::journal::clear_conflicts(ctx)?;
                 ctx.set_sync_required(false)?;
             }
+            let session = crate::journal::session_id(ctx)?;
             let mut conflicts = journal_conflicts(ctx)?;
             let total = conflicts.len();
             let page_size = 50;
             conflicts.truncate(page_size);
             Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
                 ctx,
+                session.as_deref(),
                 conflicts,
                 report.conflicts.is_empty(),
                 0,
@@ -457,7 +484,8 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
 
 fn apply_reviewed_conflicts(ctx: &Context, params: &Params) -> EngineResult<()> {
     validate_action_session(ctx, params)?;
-    if crate::journal::recovery_phase(ctx)?.as_deref() == Some("retry") {
+    let phase = crate::journal::recovery_phase(ctx)?;
+    if phase.as_deref() == Some("retry") {
         return Err(EngineError::Unsupported("the prior sync stopped before replacing the local catalogue; run sync again before resolving conflicts".into()));
     }
     let stored = crate::journal::conflicts(ctx)?;
@@ -466,7 +494,7 @@ fn apply_reviewed_conflicts(ctx: &Context, params: &Params) -> EngineResult<()> 
             "there are no unresolved sync conflicts".into(),
         ));
     }
-    let resuming = crate::journal::recovery_phase(ctx)?.as_deref() == Some("applying");
+    let resuming = phase.as_deref() == Some("applying");
     let merged = if resuming {
         crate::journal::resolution_records(ctx)?
     } else {
@@ -535,11 +563,13 @@ fn apply_reviewed_conflicts(ctx: &Context, params: &Params) -> EngineResult<()> 
         }
     }
     if !resuming {
-        let row = ctx
-            .catalog()
-            .catalogue()?
-            .ok_or_else(|| EngineError::Unsupported("catalogue is not initialised".into()))?;
-        crate::journal::prepare_resolution(ctx, &row.id, &merged)?;
+        crate::journal::prepare_resolution(
+            ctx,
+            params.require("session-id")?,
+            phase.as_deref(),
+            &stored,
+            &merged,
+        )?;
     }
     let now = icatalog_engine::utc_now_iso8601();
     for (_, change) in &merged {

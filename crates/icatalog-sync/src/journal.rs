@@ -83,7 +83,7 @@ fn has_table(conn: &Connection, table: &str) -> Result<bool> {
     )?)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoredConflict {
     pub key: String,
     pub local: delta::Change,
@@ -189,11 +189,24 @@ pub(crate) fn replace_conflicts(ctx: &Context, snapshot: SnapshotRecovery<'_>) -
 
 pub(crate) fn prepare_resolution(
     ctx: &Context,
-    id: &str,
+    session: &str,
+    phase: Option<&str>,
+    reviewed: &[StoredConflict],
     records: &[(String, delta::Change)],
 ) -> Result<()> {
+    let id = catalogue_id(ctx)?;
     let mut state = open(ctx)?;
-    let tx = state.connection_mut().transaction()?;
+    let tx = state
+        .connection_mut()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let current = conflicts_from(&tx)?;
+    validate_session_id(session, session_id_from(&tx, &id, &current)?.as_deref())?;
+    if recovery_phase_from(&tx)?.as_deref() != phase || current != reviewed {
+        return Err(SyncError::Protocol(
+            "conflict choices or recovery phase changed; refresh the conflict list before applying"
+                .into(),
+        ));
+    }
     tx.execute("DELETE FROM sync_resolution", [])?;
     let mut stored_bytes = 0usize;
     for (key, record) in records {
@@ -202,7 +215,7 @@ pub(crate) fn prepare_resolution(
                 "invalid or oversized conflict resolution key".into(),
             ));
         }
-        let record = pack(id, record)?;
+        let record = pack(&id, record)?;
         stored_bytes = stored_bytes.checked_add(record.len()).ok_or_else(|| {
             SyncError::Protocol("conflict resolution exceeds the sync limit".into())
         })?;
@@ -284,7 +297,10 @@ pub(crate) fn conflicts(ctx: &Context) -> Result<Vec<StoredConflict>> {
         return Ok(Vec::new());
     }
     let state = open_read(ctx)?;
-    let conn = &state;
+    conflicts_from(&state)
+}
+
+fn conflicts_from(conn: &Connection) -> Result<Vec<StoredConflict>> {
     if !has_table(conn, "sync_conflict")? {
         return Ok(Vec::new());
     }
@@ -363,7 +379,13 @@ pub(crate) fn conflicts(ctx: &Context) -> Result<Vec<StoredConflict>> {
     Ok(out)
 }
 
-pub(crate) fn choose(ctx: &Context, key: &str, field: &str, choice: &str) -> Result<()> {
+pub(crate) fn choose(
+    ctx: &Context,
+    session: &str,
+    key: &str,
+    field: &str,
+    choice: &str,
+) -> Result<()> {
     if key.is_empty()
         || key.len() > MAX_CONFLICT_KEY_BYTES
         || field.is_empty()
@@ -374,19 +396,32 @@ pub(crate) fn choose(ctx: &Context, key: &str, field: &str, choice: &str) -> Res
             "conflict choice identifier exceeds its size limit".into(),
         ));
     }
+    let id = catalogue_id(ctx)?;
     let mut state = open(ctx)?;
-    let conn = state.connection_mut();
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sync_conflict WHERE key=?1)",
-        [key],
-        |r| r.get(0),
-    )?;
-    if !exists {
+    let tx = state
+        .connection_mut()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let current = conflicts_from(&tx)?;
+    validate_session_id(session, session_id_from(&tx, &id, &current)?.as_deref())?;
+    match recovery_phase_from(&tx)?.as_deref() {
+        None | Some("conflicts") => {}
+        Some("applying" | "applied") => return Err(SyncError::Protocol(
+            "a prepared conflict resolution is pending; retry apply before changing any choices"
+                .into(),
+        )),
+        Some(_) => {
+            return Err(SyncError::Protocol(
+                "complete pending sync recovery before changing conflict choices".into(),
+            ))
+        }
+    }
+    if !current.iter().any(|conflict| conflict.key == key) {
         return Err(SyncError::Protocol(
             "conflict key is not in the recovery journal".into(),
         ));
     }
-    conn.execute("INSERT INTO sync_choice(key,field,choice) VALUES(?1,?2,?3) ON CONFLICT(key,field) DO UPDATE SET choice=excluded.choice", params![key,field,choice])?;
+    tx.execute("INSERT INTO sync_choice(key,field,choice) VALUES(?1,?2,?3) ON CONFLICT(key,field) DO UPDATE SET choice=excluded.choice", params![key,field,choice])?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -402,12 +437,33 @@ pub(crate) fn clear_conflicts(ctx: &Context) -> Result<()> {
 }
 
 pub(crate) fn session_id(ctx: &Context) -> Result<Option<String>> {
-    let conflicts = conflicts(ctx)?;
+    if !companion_exists(ctx)? {
+        return Ok(None);
+    }
+    let id = catalogue_id(ctx)?;
+    let conn = open_read(ctx)?;
+    let tx = conn.unchecked_transaction()?;
+    let conflicts = conflicts_from(&tx)?;
+    session_id_from(&tx, &id, &conflicts)
+}
+
+fn catalogue_id(ctx: &Context) -> Result<String> {
+    Ok(ctx
+        .catalog()
+        .catalogue()?
+        .ok_or_else(|| SyncError::Integrity("active catalogue is not initialised".into()))?
+        .id)
+}
+
+fn session_id_from(
+    conn: &Connection,
+    catalogue_id: &str,
+    conflicts: &[StoredConflict],
+) -> Result<Option<String>> {
     if conflicts.is_empty() {
         return Ok(None);
     }
-    let conn = open_read(ctx)?;
-    let existing = if has_table(&conn, "sync_session")? {
+    let existing = if has_table(conn, "sync_session")? {
         let row = conn.query_row(
             "SELECT length(CAST(session_id AS BLOB)),CASE WHEN length(CAST(session_id AS BLOB))<=?1 THEN session_id END FROM sync_session WHERE singleton=1",
             [MAX_SESSION_ID_BYTES as i64],
@@ -443,17 +499,13 @@ pub(crate) fn session_id(ctx: &Context) -> Result<Option<String>> {
     }
     // Older companion journals predate explicit session IDs. Derive a stable,
     // read-only identity from their immutable local/server conflict payloads.
-    let row = ctx
-        .catalog()
-        .catalogue()?
-        .ok_or_else(|| SyncError::Integrity("active catalogue is not initialised".into()))?;
     let mut digest = Sha256::new();
     digest.update(b"icatalog-legacy-conflict-session-v1");
-    digest.update(row.id.as_bytes());
+    digest.update(catalogue_id.as_bytes());
     for conflict in conflicts {
         digest.update(conflict.key.as_bytes());
-        digest.update(pack(&row.id, &conflict.local)?);
-        digest.update(pack(&row.id, &conflict.server)?);
+        digest.update(pack(catalogue_id, &conflict.local)?);
+        digest.update(pack(catalogue_id, &conflict.server)?);
     }
     let digest = digest.finalize();
     let session = digest
@@ -464,12 +516,16 @@ pub(crate) fn session_id(ctx: &Context) -> Result<Option<String>> {
 }
 
 pub(crate) fn validate_session(ctx: &Context, supplied: &str) -> Result<()> {
+    validate_session_id(supplied, session_id(ctx)?.as_deref())
+}
+
+pub(crate) fn validate_session_id(supplied: &str, session: Option<&str>) -> Result<()> {
     if supplied.len() > MAX_SESSION_ID_BYTES || supplied.is_empty() {
         return Err(SyncError::Protocol(
             "invalid conflict session identifier".into(),
         ));
     }
-    let expected = session_id(ctx)?.ok_or_else(|| {
+    let expected = session.ok_or_else(|| {
         SyncError::Protocol("there is no active conflict session; refresh the conflict list".into())
     })?;
     if supplied != expected {
@@ -501,7 +557,11 @@ pub(crate) fn recovery_phase(ctx: &Context) -> Result<Option<String>> {
         return Ok(None);
     }
     let conn = open_read(ctx)?;
-    if !has_table(&conn, "sync_recovery")? {
+    recovery_phase_from(&conn)
+}
+
+fn recovery_phase_from(conn: &Connection) -> Result<Option<String>> {
+    if !has_table(conn, "sync_recovery")? {
         return Ok(None);
     }
     let row = conn
@@ -791,6 +851,99 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    fn resolution_context(root: &Path) -> Context {
+        let ctx = Context::open(root.join("replica.icatalog")).unwrap();
+        ctx.catalog().insert_catalogue("resolution", "t").unwrap();
+        ctx
+    }
+
+    fn draft(rating: i64) -> delta::Change {
+        delta::Change {
+            base_revision: Some(1),
+            value: delta::Value::Annotation(icatalog_catalog::AnnotationState {
+                uid: "one".into(),
+                revision: 2,
+                rating,
+                label: 0,
+                keywords: Vec::new(),
+            }),
+        }
+    }
+
+    fn publish_conflict(ctx: &Context, local_rating: i64) -> String {
+        replace_conflicts(
+            ctx,
+            SnapshotRecovery {
+                catalogue_id: "resolution",
+                conflicts: &[("asset:one".into(), draft(local_rating), draft(5))],
+                staged_name: None,
+                backup_path: None,
+                local_generation: 2,
+                server_generation: 3,
+                expected_digest: &"0".repeat(64),
+            },
+        )
+        .unwrap();
+        set_phase(ctx, "conflicts").unwrap();
+        session_id(ctx).unwrap().unwrap()
+    }
+
+    #[test]
+    fn choice_write_rechecks_session_after_replacement_of_same_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = resolution_context(dir.path());
+        let reviewed_session = publish_conflict(&ctx, 2);
+        validate_session(&ctx, &reviewed_session).unwrap();
+        let other = Context::open_existing(ctx.path()).unwrap();
+        let replacement = publish_conflict(&other, 1);
+        assert_ne!(reviewed_session, replacement);
+
+        let error = choose(&ctx, &reviewed_session, "asset:one", "rating", "local").unwrap_err();
+        assert!(error.to_string().contains("session changed"));
+        let stored = conflicts(&ctx).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].local, draft(1));
+        assert!(stored[0].choices.is_empty());
+
+        choose(&ctx, &replacement, "asset:one", "rating", "server").unwrap();
+        assert_eq!(
+            conflicts(&ctx).unwrap()[0].choices,
+            [("rating".into(), "server".into())]
+        );
+    }
+
+    #[test]
+    fn preparation_rechecks_choices_and_prepared_phase_blocks_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = resolution_context(dir.path());
+        let session = publish_conflict(&ctx, 2);
+        choose(&ctx, &session, "asset:one", "rating", "local").unwrap();
+        let reviewed = conflicts(&ctx).unwrap();
+        let other = Context::open_existing(ctx.path()).unwrap();
+        choose(&other, &session, "asset:one", "rating", "server").unwrap();
+        let error = prepare_resolution(
+            &ctx,
+            &session,
+            Some("conflicts"),
+            &reviewed,
+            &[("asset:one".into(), draft(2))],
+        )
+        .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("choices or recovery phase changed"));
+        assert_eq!(recovery_phase(&ctx).unwrap().as_deref(), Some("conflicts"));
+        assert!(resolution_records(&ctx).unwrap().is_empty());
+
+        let current = conflicts(&ctx).unwrap();
+        let prepared = [("asset:one".into(), draft(5))];
+        prepare_resolution(&ctx, &session, Some("conflicts"), &current, &prepared).unwrap();
+        let error = choose(&other, &session, "asset:one", "rating", "local").unwrap_err();
+        assert!(error.to_string().contains("retry apply before changing"));
+        assert_eq!(conflicts(&ctx).unwrap(), current);
+        assert_eq!(resolution_records(&ctx).unwrap(), prepared);
+    }
 
     #[test]
     fn recovery_path_rejects_empty_foreign_and_oversized_encodings() {

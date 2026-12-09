@@ -3,6 +3,8 @@
 // test binary with that name for an installer and refuse a normal Cargo launch.
 use icatalog_catalog::AssetQuery;
 use icatalog_engine::*;
+#[cfg(any(unix, windows))]
+use std::path::Path;
 
 fn metric(o: &Outcome, k: &str) -> u64 {
     match o {
@@ -462,30 +464,124 @@ fn update_rolls_back_if_the_scanned_mount_is_replaced() {
     assert_eq!(ctx.catalog().generation().unwrap(), generation);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
+fn directory_alias(base: &Path, alias: &Path, target: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(base.join(target), base.join(alias)).unwrap();
+    #[cfg(windows)]
+    {
+        // Relative fixture paths are fixed by these tests. A junction does
+        // not require the Windows privilege for creating symbolic links.
+        let output = std::process::Command::new("cmd.exe")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(alias)
+            .arg(target)
+            .current_dir(base)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "junction creation failed: {} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn aliased_source_fixture() -> (tempfile::TempDir, Context) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    std::fs::create_dir_all(base.join("real/nested")).unwrap();
+    directory_alias(base, Path::new("alias"), Path::new("real"));
+    png(&base.join("real/nested/original.png"), 25, 35, 99);
+    let mut ctx = Context::open(base.join("cat.sqlite")).unwrap();
+    dispatch(&mut ctx, "init", &Params::new()).unwrap();
+    let mut params = Params::new();
+    params.set("path", base.join("alias").to_str().unwrap());
+    dispatch(&mut ctx, "import", &params).unwrap();
+    (dir, ctx)
+}
+
+#[cfg(any(unix, windows))]
 #[test]
 fn update_supports_an_intentional_alias_of_the_import_root() {
-    let (mut ctx, dir) = setup("aliased-mount");
-    let real = dir.with_file_name("real-mount");
-    let alias = dir.with_file_name("alias-mount");
-    std::fs::create_dir_all(real.join("nested")).unwrap();
-    std::os::unix::fs::symlink(&real, &alias).unwrap();
-    let original = real.join("nested/alias.png");
-    png(&original, 25, 35, 99);
-    let mut params = Params::new();
-    params.set("path", alias.to_str().unwrap());
-    dispatch(&mut ctx, "import", &params).unwrap();
+    let (dir, mut ctx) = aliased_source_fixture();
+    let base = dir.path();
+    let real = base.join("real");
+    let nested = real.join("nested");
+    let original = nested.join("original.png");
+    let before = all(&ctx).pop().unwrap();
+    assert!(before.folder_id.is_some());
+    let mut edit = Params::new();
+    edit.set("id", before.id.to_string()).set("rating", "4");
+    dispatch(&mut ctx, "edit", &edit).unwrap();
 
-    png(&original, 40, 35, 99);
-    let outcome = update(&mut ctx, None);
-    assert_eq!(metric(&outcome, "changed"), 1);
-    assert_eq!(metric(&outcome, "errors"), 0);
-    let asset = ctx
-        .catalog()
-        .asset_by_path(alias.join("nested/alias.png").to_str().unwrap())
-        .unwrap()
-        .unwrap();
-    assert_eq!(asset.width, Some(40));
+    for (width, scope) in [
+        (40, None),
+        (41, Some(real.as_path())),
+        (42, Some(&nested)),
+        (43, Some(base)),
+    ] {
+        png(&original, width, 35, 99);
+        let outcome = update(&mut ctx, scope);
+        assert_eq!(metric(&outcome, "changed"), 1);
+        assert_eq!(metric(&outcome, "added"), 0);
+        assert_eq!(metric(&outcome, "errors"), 0);
+        let assets = all(&ctx);
+        let [asset] = assets.as_slice() else {
+            panic!("expected exactly the original asset");
+        };
+        assert_eq!(asset.uid, before.uid);
+        assert_eq!(asset.path, before.path);
+        assert_eq!(asset.folder_id, before.folder_id);
+        assert_eq!(asset.width, Some(i64::from(width)));
+        assert_eq!(
+            ctx.catalog().annotation(asset.id).unwrap().unwrap().rating,
+            4
+        );
+    }
+
+    std::fs::remove_file(&original).unwrap();
+    assert_eq!(metric(&update(&mut ctx, Some(&nested)), "missing"), 1);
+    assert!(all(&ctx).pop().unwrap().missing);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn scoped_update_checks_nested_links_beneath_an_aliased_import_root() {
+    let (dir, mut ctx) = aliased_source_fixture();
+    let base = dir.path();
+    let real = base.join("real");
+    let nested = real.join("nested");
+    let before = all(&ctx);
+    std::fs::rename(&nested, base.join("parked")).unwrap();
+    let outside = base.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    png(&outside.join("original.png"), 55, 22, 37);
+    png(&outside.join("unassigned.png"), 45, 35, 23);
+    directory_alias(
+        base,
+        &Path::new("real").join("nested"),
+        Path::new("outside"),
+    );
+
+    for scope in [nested.as_path(), real.as_path(), &base.join("alias/nested")] {
+        let outcome = update(&mut ctx, Some(scope));
+        assert_eq!(metric(&outcome, "added"), 0);
+        assert_eq!(metric(&outcome, "changed"), 0);
+        assert_eq!(metric(&outcome, "missing"), 0);
+        assert!(metric(&outcome, "errors") > 0);
+        assert_eq!(all(&ctx), before);
+    }
+
+    #[cfg(unix)]
+    std::fs::remove_file(&nested).unwrap();
+    #[cfg(windows)]
+    std::fs::remove_dir(&nested).unwrap();
+    std::fs::rename(base.join("parked"), &nested).unwrap();
+    png(&nested.join("original.png"), 44, 35, 99);
+    assert_eq!(metric(&update(&mut ctx, Some(&nested)), "changed"), 1);
 }
 
 #[test]

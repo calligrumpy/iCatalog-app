@@ -10,6 +10,7 @@ use crate::{
     Command, Context, EngineError, Outcome, ParamSpec, Params, Result, ScanPhase, ScanProgress,
 };
 use icatalog_catalog::{Asset, AssetQuery, Source};
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -73,15 +74,20 @@ impl Command for Update {
         };
         let offline_count =
             u64::try_from(all.iter().filter(|a| offline_asset(a)).count()).unwrap_or(u64::MAX);
-        // (root, recursive) scan scopes.
-        let scopes: Vec<(PathBuf, bool)> = match params.get("path") {
+        let explicit = match params.get("path") {
             Some(p) => {
-                let root = std::path::absolute(p).unwrap_or_else(|_| PathBuf::from(p));
+                let root = super::folders::absolute_root(p)?;
                 if !std::fs::metadata(&root)?.is_dir() {
                     return Err(EngineError::BadParam(format!("not a directory: {p}")));
                 }
-                vec![(root, recursive)]
+                Some(ExplicitScope::new(root, &sources)?)
             }
+            None => None,
+        };
+        // (root, recursive) scan scopes. For aliases the guard uses the
+        // recorded source path with any unverified suffix still present.
+        let scopes: Vec<(PathBuf, bool)> = match &explicit {
+            Some(scope) => vec![(scope.guard_path(&sources), recursive)],
             None => all
                 .iter()
                 .filter(|a| !offline_asset(a))
@@ -105,6 +111,7 @@ impl Command for Update {
         });
         let preview_directories = preview_cache_directories(ctx);
         let mut blocked = HashSet::new();
+        let mut explicit_blocked = false;
         for (root, rec) in &scopes {
             if let Some(source) = source_for(&sources, root) {
                 // A previously catalogued parent is a scan root in default
@@ -115,15 +122,29 @@ impl Command for Update {
                 if let Err(error) = checked {
                     errors += 1;
                     if error.kind() != ErrorKind::NotFound {
+                        explicit_blocked = explicit.is_some();
                         blocked.insert(root.as_path());
                     }
                     continue;
                 }
             }
-            let w = walk(root, *rec, ctx, &preview_directories)?;
+            let walk_root = explicit
+                .as_ref()
+                .map_or(root.as_path(), |scope| &scope.real);
+            if explicit.is_some() && std::fs::canonicalize(root)? != walk_root {
+                return Err(EngineError::Unsupported(
+                    "selected directory changed during update".into(),
+                ));
+            }
+            let w = walk(walk_root, *rec, ctx, &preview_directories)?;
             errors += w.errors;
-            for f in &w.files {
+            for path in &w.files {
                 ctx.check_cancelled()?;
+                let logical = explicit.as_ref().map_or_else(
+                    || Cow::Borrowed(path.as_path()),
+                    |scope| scope.catalogue_path(path),
+                );
+                let f = logical.as_ref();
                 if f.to_str().is_none() {
                     // Older imports could store this lossy spelling. Keep it
                     // out of the missing set even though we cannot refresh it.
@@ -206,12 +227,9 @@ impl Command for Update {
                 continue;
             }
             let p = Path::new(&a.path);
-            let in_scope = match params.get("path") {
-                Some(_) => scopes.iter().any(|(root, rec)| {
-                    p.starts_with(root) && (*rec || p.parent() == Some(root.as_path()))
-                }),
-                None => true,
-            };
+            let in_scope = explicit
+                .as_ref()
+                .is_none_or(|scope| !explicit_blocked && scope.contains(p, recursive));
             if !in_scope || seen.contains(&a.path) || p.ancestors().any(|p| blocked.contains(p)) {
                 continue;
             }
@@ -249,6 +267,97 @@ impl Command for Update {
         .collect();
         rows.extend(skip_rows(&skips));
         Ok(Outcome::table(vec!["metric".into(), "value".into()], rows))
+    }
+}
+
+struct ExplicitScope<'a> {
+    requested: PathBuf,
+    real: PathBuf,
+    mounts: Vec<(&'a Path, PathBuf)>,
+}
+
+impl<'a> ExplicitScope<'a> {
+    fn new(requested: PathBuf, sources: &'a [Source]) -> std::io::Result<Self> {
+        let real = std::fs::canonicalize(&requested)?;
+        let mounts = sources
+            .iter()
+            .filter_map(|source| {
+                let mount = Path::new(source.last_mount_path.as_deref()?);
+                if !mount.is_absolute() {
+                    return None;
+                }
+                let canonical = std::fs::canonicalize(mount).ok()?;
+                Some((mount, canonical))
+            })
+            .collect();
+        Ok(Self {
+            requested,
+            real,
+            mounts,
+        })
+    }
+
+    fn guard_path(&self, sources: &[Source]) -> PathBuf {
+        if source_for(sources, &self.requested).is_none() {
+            // Find the first source boundary along an alternate spelling.
+            // Resolving the full path first could hide a nested symlink.
+            let ancestors: Vec<_> = self.requested.ancestors().collect();
+            for ancestor in ancestors.into_iter().rev() {
+                if let Ok(real) = std::fs::canonicalize(ancestor) {
+                    if let Some(recorded) = self.recorded_path(&real) {
+                        if let Ok(suffix) = self.requested.strip_prefix(ancestor) {
+                            return recorded.join(suffix);
+                        }
+                    }
+                }
+            }
+        }
+        self.requested.clone()
+    }
+
+    fn recorded_path(&self, path: &Path) -> Option<PathBuf> {
+        self.mounts
+            .iter()
+            .filter_map(|(mount, real)| {
+                let relative = path.strip_prefix(real).ok()?;
+                Some((mount, real, relative))
+            })
+            .max_by_key(|(mount, real, _)| {
+                (real.as_os_str().len(), self.requested.starts_with(mount))
+            })
+            .map(|(mount, _, relative)| mount.join(relative))
+    }
+
+    fn catalogue_path<'b>(&self, path: &'b Path) -> Cow<'b, Path> {
+        let Ok(relative) = path.strip_prefix(&self.real) else {
+            return Cow::Borrowed(path);
+        };
+        let provided = self.requested.join(relative);
+        // Preserve an already-correct spelling, including a path inside an
+        // outer source whose child was also imported through another alias.
+        let recorded = self.mounts.iter().any(|(mount, real)| {
+            provided
+                .strip_prefix(mount)
+                .is_ok_and(|relative| real.join(relative) == path)
+        });
+        if recorded {
+            Cow::Owned(provided)
+        } else {
+            Cow::Owned(self.recorded_path(path).unwrap_or(provided))
+        }
+    }
+
+    fn contains(&self, path: &Path, recursive: bool) -> bool {
+        let within = |path: &Path, root: &Path| {
+            path.starts_with(root) && (recursive || path.parent() == Some(root))
+        };
+        if within(path, &self.requested) {
+            return true;
+        }
+        self.mounts.iter().any(|(mount, real)| {
+            path.strip_prefix(mount)
+                .is_ok_and(|relative| within(&real.join(relative), &self.real))
+        })
     }
 }
 

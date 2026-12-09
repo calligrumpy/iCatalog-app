@@ -2011,3 +2011,11 @@ area reviews. It maps the requested scope, traces shared invariants through
 callers and state changes, checks sibling operations, and reports examined and
 unexamined areas. The existing `reviewer` continues to review specified changes.
 Both roles report concrete evidence and the limits of their verification.
+
+## D150 — Add a test specialist role (2026-12-09)
+
+Add the on-demand, read-only `tester` role for test coverage analysis and
+verification. It maps behavior to entry points and existing assertions, proposes
+specific regression scenarios and runs relevant checks using disposable data.
+It reports defects and platform gaps to the coordinator, who owns test and fix
+implementation. This does not replace the existing independent review roles.

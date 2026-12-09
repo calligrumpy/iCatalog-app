@@ -98,10 +98,11 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 
 ## 2b. Codex development agents (D59)
 
-Seven project-scoped roles EXIST in `.codex/agents/`: `legacy_format`, `media_formats`,
-`catalogue_sync`, `native_ui`, `release_deployment`, `reviewer` and `security_reviewer`. The main session
+Nine project-scoped roles EXIST in `.codex/agents/`: `legacy_format`, `media_formats`,
+`catalogue_sync`, `native_ui`, `release_deployment`, `reviewer`, `codebase_reviewer`,
+`security_reviewer` and `tester`. The main session
 coordinates their bounded tasks; they inherit its model choices and permissions.
-Both reviewers are read-only by instruction. See [Development agents](agents.md) for
+The reviewers and tester are read-only by instruction. See [Development agents](agents.md) for
 invocation examples, file ownership, isolated build directories and verification.
 These are on-demand development tools; no application dependency or Task command is added.
 

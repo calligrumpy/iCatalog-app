@@ -1,6 +1,6 @@
 # iCatalog development agents
 
-Eight project-scoped Codex agents are defined in [`.codex/agents/`](../.codex/agents/).
+Nine project-scoped Codex agents are defined in [`.codex/agents/`](../.codex/agents/).
 They are reusable development roles, invoked for a task. They do not run in the
 background, select backlog work, or add an AI dependency to iCatalog.
 
@@ -13,6 +13,7 @@ background, select backlog work, or add an AI dependency to iCatalog.
 | `release_deployment` | Desktop/NAS packaging, Docker/Compose and CI validation | `packaging/`, release workflows and assigned tasks |
 | `reviewer` | Independent review for crashes, data loss, compatibility, layering, tests and documentation | Read-only inspection of the assigned change |
 | `codebase_reviewer` | Systematic broad review across subsystems, entry points and shared invariants | Read-only inspection of the requested codebase or area |
+| `tester` | Test coverage, regression scenarios and verification | Read-only testing of the assigned behavior |
 | `security_reviewer` | Security review of trust boundaries, hostile inputs, sync, dependencies and deployment | Read-only inspection of the assigned target |
 
 The main conversation remains the coordinator. It chooses the relevant roles,
@@ -26,7 +27,7 @@ Each file supplies `name`, `description` and `developer_instructions`, following
 [official custom-agent format](https://learn.chatgpt.com/docs/agent-configuration/subagents).
 Model and reasoning settings are omitted so the roles inherit the session's choices.
 Permissions, tools and credentials remain subject to the parent session's controls.
-The reviewers' no-edit rules are instructions, not independent read-only sandboxes.
+The reviewers' and tester's no-edit rules are instructions, not independent read-only sandboxes.
 
 Start a new Codex session in this repository after adding or changing definitions
 if the current session has not discovered them. Ask for an agent by its name, for example:
@@ -48,6 +49,9 @@ if the current session has not discovered them. Ask for an agent by its name, fo
 > Have codebase_reviewer review the codebase, including sibling actions and
 > changes between selection and execution. Report coverage and unexamined areas.
 
+> Have tester assess the sync recovery tests, run relevant checks, and report
+> missing regression scenarios and platform gaps.
+
 > Have security_reviewer inspect the sync authentication changes and their trust
 > boundaries, using disposable data and reporting concrete attack paths and gaps.
 
@@ -65,7 +69,7 @@ versions or promise planned features.
 
 - Delegate when independent work or a separate review materially helps. Usually
   use one or two specialists; keep small fixes in the main conversation. Having
-  eight roles does not mean running eight agents at once.
+  nine roles does not mean running all agents at once.
 - Give every assignment a goal, acceptance criteria, permitted files, dependencies
   and expected checks. Resolve overlapping writes before starting implementation.
   Keep root manifests, registries, `Taskfile.yml`, shared docs and devlog with the

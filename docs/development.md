@@ -229,6 +229,8 @@ preserve catalogue IDs, annotations, Collections and stored previews.
 Operations handle up to 4,096 selected files or affected catalogue records.
 The catalogue's external preview store and recorded original paths are protected
 from folder operations, including when an original is currently missing.
+Move also refuses destinations reserved by Unassigned entries through another
+spelling of the destination directory.
 
 Start the CLI or desktop with `--read-only-media` to protect originals for that
 process. Set `ICATALOG_READ_ONLY_MEDIA=true` for all invocations in an environment.

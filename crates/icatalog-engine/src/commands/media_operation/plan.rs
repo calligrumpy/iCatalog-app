@@ -2,7 +2,7 @@ use super::{bad, relative, text_path, Root, MAX_CHANGES};
 use crate::{Context, Result};
 use icatalog_catalog::{Asset, Folder};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
@@ -213,7 +213,7 @@ fn move_changes(
         assets: vec![],
         entries: vec![],
     };
-    let mut destinations = HashSet::new();
+    let mut destinations = HashMap::new();
     for (id, uid) in ids {
         let asset = ctx
             .catalog()
@@ -235,7 +235,7 @@ fn move_changes(
         let target = dest.join(&asset.name);
         // A batch must also fit filesystems that fold case or normalize names.
         let key: String = caseless::default_case_fold_str(&asset.name).nfd().collect();
-        if !destinations.insert(key) {
+        if destinations.insert(key, asset.id).is_some() {
             return Err(bad(format!(
                 "multiple selected files have destination {}",
                 target.display()
@@ -255,6 +255,44 @@ fn move_changes(
         changes
             .assets
             .push(asset_change(ctx, root, asset, &folder, parent.id, dest)?);
+    }
+    let target_parent = std::fs::canonicalize(root.real.join(dest))?;
+    // A catalogue entry can reserve the destination even when its parent
+    // was recorded through an alias and the original is currently missing.
+    let mut statement = ctx
+        .catalog()
+        .connection()
+        .prepare("SELECT id, path FROM asset")
+        .map_err(icatalog_catalog::CatalogError::from)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(icatalog_catalog::CatalogError::from)?;
+    for row in rows {
+        ctx.check_cancelled()?;
+        let (id, path) = row.map_err(icatalog_catalog::CatalogError::from)?;
+        let path = Path::new(&path);
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let key: String = caseless::default_case_fold_str(name).nfd().collect();
+        if !path.is_absolute() || destinations.get(&key).is_none_or(|moving| *moving == id) {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            match std::fs::canonicalize(parent) {
+                Ok(resolved) if resolved == target_parent => {
+                    return Err(bad(format!(
+                        "asset location is already catalogued: {}",
+                        target_parent.join(name).display()
+                    )));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
     }
     Ok(changes)
 }

@@ -404,6 +404,90 @@ fn no_path_mode() {
     assert_eq!(all(&ctx).len(), 3);
 }
 
+#[cfg(unix)]
+#[test]
+fn update_rejects_a_catalogued_subdirectory_replaced_by_a_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let (mut ctx, dir) = setup("linked-parent");
+    let before = all(&ctx);
+    let original = dir.join("sub");
+    let parked = dir.with_file_name("parked");
+    let external = dir.with_file_name("external");
+    std::fs::rename(&original, &parked).unwrap();
+    std::fs::create_dir(&external).unwrap();
+    png(&external.join("b.png"), 25, 35, 99);
+    png(&external.join("outside.png"), 12, 21, 4);
+    symlink(&external, &original).unwrap();
+
+    for scope in [None, Some(original.as_path()), Some(dir.as_path())] {
+        let outcome = update(&mut ctx, scope);
+        assert_eq!(metric(&outcome, "changed"), 0);
+        assert_eq!(metric(&outcome, "added"), 0);
+        assert_eq!(metric(&outcome, "missing"), 0);
+        assert!(metric(&outcome, "errors") > 0);
+        assert_eq!(all(&ctx), before);
+    }
+    std::fs::remove_file(external.join("b.png")).unwrap();
+    assert_eq!(metric(&update(&mut ctx, None), "missing"), 0);
+    assert_eq!(all(&ctx), before);
+
+    std::fs::remove_file(&original).unwrap();
+    std::fs::rename(&parked, &original).unwrap();
+    png(&original.join("b.png"), 40, 50, 110);
+    assert_eq!(metric(&update(&mut ctx, None), "changed"), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn update_rolls_back_if_the_scanned_mount_is_replaced() {
+    use std::sync::Arc;
+
+    let (mut ctx, dir) = setup("replaced-mount");
+    let before = all(&ctx);
+    png(&dir.join("a.png"), 60, 30, 110);
+    let generation = ctx.catalog().generation().unwrap();
+    let mount = dir.clone();
+    let parked = dir.with_file_name("parked");
+    ctx.set_scan_progress_sink(Some(Arc::new(move |progress| {
+        if progress.phase == ScanPhase::Processing && progress.completed == 1 {
+            std::fs::rename(&mount, &parked).unwrap();
+            std::fs::create_dir(&mount).unwrap();
+        }
+    })));
+
+    let result = dispatch(&mut ctx, "update", &Params::new());
+    assert!(matches!(result, Err(EngineError::Unsupported(_))));
+    assert_eq!(all(&ctx), before);
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+}
+
+#[cfg(unix)]
+#[test]
+fn update_supports_an_intentional_alias_of_the_import_root() {
+    let (mut ctx, dir) = setup("aliased-mount");
+    let real = dir.with_file_name("real-mount");
+    let alias = dir.with_file_name("alias-mount");
+    std::fs::create_dir_all(real.join("nested")).unwrap();
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let original = real.join("nested/alias.png");
+    png(&original, 25, 35, 99);
+    let mut params = Params::new();
+    params.set("path", alias.to_str().unwrap());
+    dispatch(&mut ctx, "import", &params).unwrap();
+
+    png(&original, 40, 35, 99);
+    let outcome = update(&mut ctx, None);
+    assert_eq!(metric(&outcome, "changed"), 1);
+    assert_eq!(metric(&outcome, "errors"), 0);
+    let asset = ctx
+        .catalog()
+        .asset_by_path(alias.join("nested/alias.png").to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(asset.width, Some(40));
+}
+
 #[test]
 fn offline_source_is_not_marked_missing() {
     let (mut ctx, dir) = setup("offline");

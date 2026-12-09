@@ -99,7 +99,7 @@ impl Command for Import {
                 continue;
             }
             let folder_id = folderizer.folder_for(ctx, f)?;
-            match ingest(ctx, f, false, folder_id) {
+            match ingest(ctx, f, false, folder_id, None) {
                 Ok(Ingested::Added { errors: e }) => {
                     imported += 1;
                     errors += e;

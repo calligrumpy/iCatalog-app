@@ -1,5 +1,6 @@
 use super::folders::{source_for, Folderizer};
 use super::is_initialised;
+use super::media_root::{MediaRoot, MediaRootIdentity};
 use super::require_catalogue;
 use super::scan::{
     ingest, note_skip, parse_recursive, preview_cache_directories, skip_rows, walk, Ingested,
@@ -8,7 +9,7 @@ use super::scan::{
 use crate::{
     Command, Context, EngineError, Outcome, ParamSpec, Params, Result, ScanPhase, ScanProgress,
 };
-use icatalog_catalog::{Asset, AssetQuery};
+use icatalog_catalog::{Asset, AssetQuery, Source};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -90,6 +91,7 @@ impl Command for Update {
                 .map(|d| (d, false))
                 .collect(),
         };
+        let mut source_roots = SourceRoots::default();
         let (mut scanned, mut added, mut changed, mut unchanged, mut skipped, mut errors) =
             (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
         let mut skips: Vec<(SkipReason, u64)> = Vec::new();
@@ -102,7 +104,22 @@ impl Command for Update {
             total: None,
         });
         let preview_directories = preview_cache_directories(ctx);
+        let mut blocked = HashSet::new();
         for (root, rec) in &scopes {
+            if let Some(source) = source_for(&sources, root) {
+                // A previously catalogued parent is a scan root in default
+                // mode. The walk's entry checks alone cannot vet that root.
+                let checked = source_roots
+                    .access(source, root)
+                    .and_then(|(mounted, relative)| mounted.check_directory(relative));
+                if let Err(error) = checked {
+                    errors += 1;
+                    if error.kind() != ErrorKind::NotFound {
+                        blocked.insert(root.as_path());
+                    }
+                    continue;
+                }
+            }
             let w = walk(root, *rec, ctx, &preview_directories)?;
             errors += w.errors;
             for f in &w.files {
@@ -124,7 +141,9 @@ impl Command for Update {
                 seen.insert(f.to_string_lossy().into_owned());
                 scanned += 1;
                 let mut folder_id = None;
+                let mut confined = None;
                 if let Some(src) = source_for(&sources, f) {
+                    confined = Some(source_roots.access(src, f));
                     if let std::collections::hash_map::Entry::Vacant(e) = folderizers.entry(src.id)
                     {
                         if let Some(fz) = Folderizer::for_source(ctx, src)? {
@@ -135,7 +154,11 @@ impl Command for Update {
                         folder_id = fz.folder_for(ctx, f)?;
                     }
                 }
-                match ingest(ctx, f, true, folder_id) {
+                let result = match confined.transpose() {
+                    Ok(confined) => ingest(ctx, f, true, folder_id, confined),
+                    Err(_) => Ok(Ingested::Failed),
+                };
+                match result {
                     Ok(Ingested::Added { errors: e }) => {
                         added += 1;
                         errors += e;
@@ -189,10 +212,16 @@ impl Command for Update {
                 }),
                 None => true,
             };
-            if !in_scope || seen.contains(&a.path) {
+            if !in_scope || seen.contains(&a.path) || p.ancestors().any(|p| blocked.contains(p)) {
                 continue;
             }
-            match std::fs::symlink_metadata(p) {
+            let probe = match source_for(&sources, p) {
+                Some(source) => source_roots
+                    .access(source, p)
+                    .and_then(|(root, relative)| root.open_file(relative).map(drop)),
+                None => std::fs::symlink_metadata(p).map(drop),
+            };
+            match probe {
                 Err(error) if error.kind() == ErrorKind::NotFound => {
                     missing += 1;
                     if !a.missing {
@@ -204,6 +233,7 @@ impl Command for Update {
             }
         }
         ctx.check_cancelled()?;
+        source_roots.verify()?;
         let mut rows: Vec<Vec<String>> = [
             ("scanned", scanned),
             ("added", added),
@@ -219,5 +249,64 @@ impl Command for Update {
         .collect();
         rows.extend(skip_rows(&skips));
         Ok(Outcome::table(vec!["metric".into(), "value".into()], rows))
+    }
+}
+
+#[derive(Default)]
+struct SourceRoots<'a> {
+    active: Option<(i64, MediaRoot)>,
+    observed: HashMap<i64, (&'a Path, MediaRootIdentity)>,
+}
+
+impl<'a> SourceRoots<'a> {
+    fn access<'b>(
+        &'b mut self,
+        source: &'a Source,
+        path: &'b Path,
+    ) -> std::io::Result<(&'b MediaRoot, &'b Path)> {
+        let mount = source
+            .last_mount_path
+            .as_deref()
+            .map(Path::new)
+            .filter(|mount| mount.is_absolute())
+            .ok_or_else(|| std::io::Error::other("source has no absolute mount path"))?;
+        let relative = path
+            .strip_prefix(mount)
+            .map_err(|_| std::io::Error::other("path is outside its source"))?;
+        if self.active.as_ref().is_none_or(|(id, _)| *id != source.id) {
+            let canonical = std::fs::canonicalize(mount).map_err(|error| {
+                std::io::Error::other(format!("cannot resolve source root: {error}"))
+            })?;
+            let root = MediaRoot::open(canonical).map_err(|error| {
+                std::io::Error::other(format!("cannot open source root: {error}"))
+            })?;
+            let identity = root.identity()?;
+            if !identity.still_at(mount).unwrap_or(false)
+                || self
+                    .observed
+                    .get(&source.id)
+                    .is_some_and(|(_, prior)| *prior != identity)
+            {
+                return Err(std::io::Error::other("source root changed during update"));
+            }
+            self.observed.entry(source.id).or_insert((mount, identity));
+            self.active = Some((source.id, root));
+        }
+        self.active
+            .as_ref()
+            .map(|(_, root)| (root, relative))
+            .ok_or_else(|| std::io::Error::other("source root is unavailable"))
+    }
+
+    fn verify(self) -> Result<()> {
+        for (mount, identity) in self.observed.values() {
+            if !identity.still_at(mount).unwrap_or(false) {
+                return Err(EngineError::Unsupported(format!(
+                    "source root changed during update: {}",
+                    mount.display()
+                )));
+            }
+        }
+        Ok(())
     }
 }

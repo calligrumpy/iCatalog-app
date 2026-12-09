@@ -1,4 +1,5 @@
 //! Shared bounded directory walk and per-file ingest, used by `import` and `update`.
+use super::media_root::MediaRoot;
 use crate::{Context, EngineError, Result};
 use icatalog_catalog::{Annotation, Asset, AssetMeta, MetadataRaw, Thumbnail as CatalogThumbnail};
 use icatalog_media::XmpData;
@@ -433,6 +434,7 @@ pub(super) fn ingest(
     path: &Path,
     refresh: bool,
     folder_id: Option<i64>,
+    confined: Option<(&MediaRoot, &Path)>,
 ) -> Result<Ingested> {
     ctx.check_cancelled()?;
     if !has_image_ext(path) {
@@ -441,6 +443,13 @@ pub(super) fn ingest(
     let Some(path_str) = path.to_str() else {
         return Ok(Ingested::Skipped(SkipReason::NonUtf8Path));
     };
+    if let Some((root, relative)) = confined {
+        let Ok(file) = root.open_file(relative) else {
+            return Ok(Ingested::Failed);
+        };
+        let existing = ctx.catalog().asset_by_path(path_str)?;
+        return ingest_opened(ctx, file, path_str, folder_id, existing, None);
+    }
     let Ok(md) = std::fs::metadata(path) else {
         return Ok(Ingested::Failed);
     };

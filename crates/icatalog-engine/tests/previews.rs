@@ -214,6 +214,76 @@ fn generation_skips_an_unreadable_original_and_saves_other_previews() {
     assert!(ctx.catalog().preview(good_id).unwrap().is_some());
 }
 
+#[cfg(unix)]
+#[test]
+fn generation_skips_fifo_original_without_blocking_other_previews() {
+    use std::os::unix::fs::FileTypeExt;
+
+    const CHILD_PATH: &str = "ICATALOG_GENERATE_FIFO_TEST";
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        let mut context = Context::open_existing(path).unwrap();
+        let report = command(&mut context, "generate").unwrap().render();
+        assert!(report.contains("generated 1"), "{report}");
+        assert!(
+            report.contains("unavailable, changed or unsupported 1"),
+            "{report}"
+        );
+        return;
+    }
+
+    let (root, mut context) = fixture("generate-fifo-original");
+    let media = root.join("media");
+    let bad = media.join("generated.png");
+    let good = media.join("healthy.png");
+    image::RgbImage::from_pixel(16, 12, image::Rgb([10, 20, 30]))
+        .save(&good)
+        .unwrap();
+    let mut params = Params::new();
+    params.set("path", media.to_str().unwrap());
+    icatalog_engine::dispatch(&mut context, "import", &params).unwrap();
+    let good_id = context
+        .catalog()
+        .asset_by_path(good.to_str().unwrap())
+        .unwrap()
+        .unwrap()
+        .id;
+    std::fs::remove_file(&bad).unwrap();
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&bad)
+        .status()
+        .unwrap()
+        .success());
+
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "generation_skips_fifo_original_without_blocking_other_previews",
+            "--nocapture",
+        ])
+        .env(CHILD_PATH, context.path())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("preview generation blocked on an original FIFO");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(context.catalog().preview(1).unwrap().is_none());
+    assert!(context.catalog().preview(good_id).unwrap().is_some());
+    assert!(std::fs::symlink_metadata(&bad)
+        .unwrap()
+        .file_type()
+        .is_fifo());
+}
+
 #[test]
 fn scans_skip_cache_jpegs_and_keep_importing_originals() {
     let (root, mut ctx) = fixture("scan-preview-cache");

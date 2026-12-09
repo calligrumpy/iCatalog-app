@@ -33,11 +33,14 @@ impl SyncStateDb {
                 return Err(CatalogError::InvalidQuery("sync state does not exist"));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                match std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&state_path)
+                let mut options = std::fs::OpenOptions::new();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
                 {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                match options.open(&state_path) {
                     Ok(file) => drop(file),
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                     Err(_) => {

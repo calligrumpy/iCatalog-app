@@ -312,6 +312,34 @@ impl Context {
         // reservation and publishing the replacement.
         let _media_lock = crate::commands::media_operation::lock(self)?;
         self.require_no_pending_media_operation()?;
+        #[cfg(unix)]
+        {
+            use rustix::fs::{open, Mode, OFlags};
+            use std::os::unix::fs::{fchown, MetadataExt, PermissionsExt};
+            let original = std::fs::metadata(&self.path)?;
+            let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            let staged = std::fs::File::from(
+                open(temp, flags, Mode::empty()).map_err(std::io::Error::from)?,
+            );
+            let staged_metadata = staged.metadata()?;
+            if !staged_metadata.is_file() || staged_metadata.nlink() != 1 {
+                return Err(EngineError::Unsupported(
+                    "replacement snapshot must be a regular file with a single link".into(),
+                ));
+            }
+            let uid = (original.uid() != staged_metadata.uid()).then_some(original.uid());
+            let gid = (original.gid() != staged_metadata.gid()).then_some(original.gid());
+            if uid.is_some() || gid.is_some() {
+                fchown(&staged, uid, gid).map_err(|error| {
+                    EngineError::Unsupported(format!(
+                        "cannot preserve catalogue ownership during replacement: {error}"
+                    ))
+                })?;
+            }
+            let mode = original.permissions().mode() & 0o777;
+            staged.set_permissions(std::fs::Permissions::from_mode(mode))?;
+            staged.sync_all()?;
+        }
         let placeholder = icatalog_catalog::Catalog::open_in_memory()?;
         let old = std::mem::replace(&mut self.catalog, placeholder);
         drop(old);

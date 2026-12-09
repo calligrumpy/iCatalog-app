@@ -4,17 +4,24 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::{Result, SyncError};
 
+fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 /// Reserved temporary file, removed on every return path (including unwinding).
 pub struct TempPath(std::path::PathBuf);
 impl TempPath {
     pub fn reserve(local: &Path, tag: &str) -> Result<Self> {
         for _ in 0..100 {
             let path = temp_path(&parent_dir(local), tag);
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
+            match create_private(&path) {
                 Ok(_) => return Ok(Self(path)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e.into()),
@@ -148,11 +155,7 @@ pub fn backup_local(local: &Path) -> Result<Option<PathBuf>> {
         name.push(".");
         name.push(extension);
         let path = parent_dir(local).join(name);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
+        match create_private(&path) {
             Ok(mut file) => {
                 let result = std::io::copy(&mut source, &mut file).and_then(|_| file.sync_all());
                 if let Err(e) = result {
@@ -213,6 +216,33 @@ pub fn verify_catalogue(path: &Path, expect_id: &str) -> Result<()> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn recovery_files_are_private_and_replacement_preserves_catalogue_mode() {
+        use icatalog_engine::{dispatch, Context, Params};
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local.icatalog");
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let mut context = Context::open(&path).unwrap();
+        dispatch(&mut context, "init", &Params::new()).unwrap();
+        context.set_sync_required(true).unwrap();
+        assert_eq!(mode(&context.sync_state_path().unwrap()), 0o600);
+
+        for permissions in [0o600, 0o640] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(permissions)).unwrap();
+            let backup = backup_local(&path).unwrap().unwrap();
+            let staged = TempPath::reserve(&path, "download").unwrap();
+            assert_eq!(mode(&backup), 0o600);
+            assert_eq!(mode(staged.path()), 0o600);
+            std::fs::write(staged.path(), std::fs::read(&path).unwrap()).unwrap();
+            context.replace_catalogue_file(staged.path()).unwrap();
+            assert_eq!(mode(&path), permissions);
+        }
+    }
+
     #[test]
     fn backups_are_distinct_and_temporary_files_are_removed() {
         let dir = std::env::temp_dir().join(format!("icat-backup-v2-{}", std::process::id()));

@@ -125,7 +125,7 @@ replacing the local catalogue. Recovery for server-deleted conflict entities
 remains open. Details of CLI
 action names and desktop controls are in the [development guide](development.md)
 and [sync user guide](sync-user-guide.md). `show`, `choose` and `apply` require
-the current `--session-id`; stale IDs are rejected. `list` accepts the session
+the current `--session-id`; stale IDs are rejected. Apply checks the active catalogue values again while holding the SQLite writer reservation. `list` accepts the session
 ID when requesting later pages. A CLI recovery sequence is:
 
 ```sh

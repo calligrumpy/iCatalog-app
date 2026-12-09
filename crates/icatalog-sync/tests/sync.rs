@@ -1688,6 +1688,76 @@ fn conflict_apply_refuses_catalogue_edits_made_after_review() {
 }
 
 #[test]
+fn conflict_apply_checks_values_after_waiting_for_catalogue_writer() {
+    thread_local! {
+        static WRITER: RefCell<Option<rusqlite::Connection>> = const { RefCell::new(None) };
+    }
+
+    let dir = temp_dir("conflict-apply-writer");
+    let (server, url) = seed(&dir);
+    let mut a = replica(&server, "writer-a.sqlite", &url);
+    let mut b = replica(&server, "writer-b.sqlite", &url);
+    command(&mut a, "edit", &[("id", "1"), ("rating", "5")]);
+    command(&mut b, "edit", &[("id", "1"), ("rating", "2")]);
+    sync(&mut a, &url);
+    let backup = sync(&mut b, &url).backup.unwrap();
+    let listed = sync_command(
+        &mut b,
+        "sync-resolve",
+        &[
+            ("action", "choose"),
+            ("key", "asset:one"),
+            ("field", "rating"),
+            ("choice", "local"),
+        ],
+    );
+    let icatalog_engine::Outcome::Sync(icatalog_engine::SyncOutcome::Resolve(listed)) = listed
+    else {
+        panic!("expected saved choice")
+    };
+    let mut params = Params::new();
+    params
+        .set("action", "apply")
+        .set("url", &url)
+        .set("session-id", listed.session_id.unwrap());
+
+    let writer = rusqlite::Connection::open(b.path()).unwrap();
+    writer
+        .execute_batch("BEGIN IMMEDIATE; UPDATE annotation SET rating=4 WHERE asset_id=1")
+        .unwrap();
+    WRITER.set(Some(writer));
+    b.catalog()
+        .connection()
+        .busy_handler(Some(|_| {
+            WRITER
+                .take()
+                .is_some_and(|writer| writer.execute_batch("COMMIT").is_ok())
+        }))
+        .unwrap();
+    let result = icatalog_sync::dispatch_guarded(&mut b, "sync-resolve", &params);
+    assert!(WRITER.take().is_none(), "Apply must contend for the writer");
+    let error = result.unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("changed since the conflict was reviewed"));
+    assert_eq!(b.catalog().annotation(1).unwrap().unwrap().rating, 4);
+    assert_eq!(
+        Context::open_read_only(backup)
+            .unwrap()
+            .catalog()
+            .annotation(1)
+            .unwrap()
+            .unwrap()
+            .rating,
+        2
+    );
+    let listed = sync_command(&mut b, "sync-resolve", &[("action", "list")]);
+    assert!(
+        matches!(listed,icatalog_engine::Outcome::Sync(icatalog_engine::SyncOutcome::Resolve(ref r)) if r.recovery_phase.as_deref()==Some("conflicts"))
+    );
+}
+
+#[test]
 fn prepared_conflict_resolution_rejects_choice_changes_until_retry_finishes() {
     let dir = temp_dir("pending-resolution-choice");
     let (server, url) = seed(&dir);

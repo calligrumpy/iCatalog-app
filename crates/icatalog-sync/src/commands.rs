@@ -348,10 +348,7 @@ impl Command for SyncResolve {
                     ctx, conflicts, false, 0, 1, total,
                 )?)))
             }
-            "apply" => {
-                validate_action_session(ctx, params)?;
-                apply_conflict_choices(ctx, params)
-            }
+            "apply" => apply_conflict_choices(ctx, params),
             "recover" => {
                 if crate::journal::recovery_phase(ctx)?.as_deref() != Some("snapshot_ready") {
                     return Err(EngineError::Unsupported(
@@ -419,13 +416,50 @@ fn resolve_result(
 }
 
 fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Outcome> {
+    // Refuse a stale action before attempting to recover an interrupted swap.
+    validate_action_session(ctx, params)?;
     client::recover_staged_snapshot(ctx)?;
-    if crate::journal::recovery_phase(ctx)?.as_deref() == Some("retry") {
-        return Err(EngineError::Unsupported("the prior sync stopped before replacing the local catalogue; run sync again before resolving conflicts".into()));
-    }
     let base = params.require("url")?.trim().to_owned();
     validate_base(&base)?;
     let transport = UreqTransport::from_params(params, &base)?;
+    {
+        let tx = rusqlite::Transaction::new_unchecked(
+            ctx.catalog().connection(),
+            rusqlite::TransactionBehavior::Immediate,
+        )
+        .map_err(icatalog_catalog::CatalogError::from)?;
+        apply_reviewed_conflicts(ctx, params)?;
+        tx.commit().map_err(icatalog_catalog::CatalogError::from)?;
+    }
+    crate::journal::set_phase(ctx, "applied")?;
+    match client::sync_once_with_requirement(ctx, &transport, &base, true) {
+        Ok(report) => {
+            if report.conflicts.is_empty() {
+                crate::journal::clear_conflicts(ctx)?;
+                ctx.set_sync_required(false)?;
+            }
+            let mut conflicts = journal_conflicts(ctx)?;
+            let total = conflicts.len();
+            let page_size = 50;
+            conflicts.truncate(page_size);
+            Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
+                ctx,
+                conflicts,
+                report.conflicts.is_empty(),
+                0,
+                page_size,
+                total,
+            )?)))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn apply_reviewed_conflicts(ctx: &Context, params: &Params) -> EngineResult<()> {
+    validate_action_session(ctx, params)?;
+    if crate::journal::recovery_phase(ctx)?.as_deref() == Some("retry") {
+        return Err(EngineError::Unsupported("the prior sync stopped before replacing the local catalogue; run sync again before resolving conflicts".into()));
+    }
     let stored = crate::journal::conflicts(ctx)?;
     if stored.is_empty() {
         return Err(EngineError::Unsupported(
@@ -436,14 +470,18 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
     let merged = if resuming {
         crate::journal::resolution_records(ctx)?
     } else {
+        let mut reviewed_fields: std::collections::BTreeMap<_, _> = journal_conflicts(ctx)?
+            .into_iter()
+            .map(|conflict| (conflict.key, conflict.fields))
+            .collect();
         let mut merged = Vec::new();
         for item in &stored {
             let mut value = item.server.clone();
-            let changed_fields = journal_conflicts(ctx)?
-                .into_iter()
-                .find(|c| c.key == item.key)
-                .map(|c| c.fields)
-                .unwrap_or_default();
+            let changed_fields = reviewed_fields.remove(&item.key).ok_or_else(|| {
+                EngineError::Unsupported(
+                    "conflicts changed during review; refresh the conflict list".into(),
+                )
+            })?;
             for conflict in changed_fields {
                 let choice = item
                     .choices
@@ -462,18 +500,23 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
         }
         merged
     };
-    // Reject stale editor state before recording any catalogue writes. A crash
-    // during apply can be retried from the prepared merged records in the journal.
+    // Check every live value under the same write reservation that protects
+    // application. A crash can be retried from the prepared merged records.
     let active: std::collections::BTreeMap<_, _> = crate::delta::current(ctx.catalog())?
         .into_iter()
         .map(|v| (v.key(), v))
         .collect();
-    for item in &stored {
-        let prepared = merged
-            .iter()
-            .find(|(key, _)| key == &item.key)
-            .map(|(_, value)| value)
-            .ok_or_else(|| EngineError::Internal("missing prepared conflict resolution".into()))?;
+    if merged.len() != stored.len() {
+        return Err(EngineError::Internal(
+            "incomplete prepared conflict resolution".into(),
+        ));
+    }
+    for (item, (key, prepared)) in stored.iter().zip(&merged) {
+        if key != &item.key || key != &prepared.key() {
+            return Err(EngineError::Internal(
+                "prepared resolution does not match the conflict".into(),
+            ));
+        }
         let valid = match active.get(&item.key) {
             Some(expected) => expected.same_value(&item.server) || expected.same_value(prepared),
             None => {
@@ -498,72 +541,29 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
             .ok_or_else(|| EngineError::Unsupported("catalogue is not initialised".into()))?;
         crate::journal::prepare_resolution(ctx, &row.id, &merged)?;
     }
-    // Validate every choice and destination before the first write, then apply
-    // all conflicts atomically. A restart before sync can safely retry this.
-    ctx.catalog()
-        .connection()
-        .execute_batch("BEGIN IMMEDIATE")
-        .map_err(icatalog_catalog::CatalogError::from)?;
-    let apply_result = (|| -> EngineResult<()> {
-        let now = icatalog_engine::utc_now_iso8601();
-        for (_, change) in &merged {
-            let current = crate::delta::current(ctx.catalog())?
-                .into_iter()
-                .find(|v| v.key() == change.key());
-            if current.as_ref().is_some_and(|v| v.same_value(change)) {
-                continue;
+    let now = icatalog_engine::utc_now_iso8601();
+    for (_, change) in &merged {
+        if active
+            .get(&change.key())
+            .is_some_and(|v| v.same_value(change))
+        {
+            continue;
+        }
+        match &change.value {
+            crate::delta::Value::Annotation(state) => {
+                ctx.catalog().apply_annotation_state(state, &now)?
             }
-            match &change.value {
-                crate::delta::Value::Annotation(state) => {
-                    ctx.catalog().apply_annotation_state(state, &now)?
-                }
-                crate::delta::Value::Collection(state) => {
-                    ctx.catalog().apply_collection_state(state)?
-                }
-                crate::delta::Value::CollectionDeletion { uid, .. } => {
-                    if let Some(id) = ctx.catalog().collection_id_by_uid(uid)? {
-                        ctx.catalog().delete_collection(id)?;
-                    }
+            crate::delta::Value::Collection(state) => {
+                ctx.catalog().apply_collection_state(state)?
+            }
+            crate::delta::Value::CollectionDeletion { uid, .. } => {
+                if let Some(id) = ctx.catalog().collection_id_by_uid(uid)? {
+                    ctx.catalog().delete_collection(id)?;
                 }
             }
         }
-        Ok(())
-    })();
-    if let Err(error) = apply_result {
-        let _ = ctx.catalog().connection().execute_batch("ROLLBACK");
-        return Err(error);
     }
-    if let Err(error) = ctx.catalog().connection().execute_batch("COMMIT") {
-        let rollback = ctx.catalog().connection().execute_batch("ROLLBACK");
-        if rollback.is_err() {
-            return Err(EngineError::Internal(format!(
-                "conflict application commit failed and rollback also failed: {error}"
-            )));
-        }
-        return Err(icatalog_catalog::CatalogError::from(error).into());
-    }
-    crate::journal::set_phase(ctx, "applied")?;
-    match client::sync_once_with_requirement(ctx, &transport, &base, true) {
-        Ok(report) => {
-            if report.conflicts.is_empty() {
-                crate::journal::clear_conflicts(ctx)?;
-                ctx.set_sync_required(false)?;
-            }
-            let mut conflicts = journal_conflicts(ctx)?;
-            let total = conflicts.len();
-            let page_size = 50;
-            conflicts.truncate(page_size);
-            Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
-                ctx,
-                conflicts,
-                report.conflicts.is_empty(),
-                0,
-                page_size,
-                total,
-            )?)))
-        }
-        Err(error) => Err(error.into()),
-    }
+    Ok(())
 }
 
 fn apply_field_choice(

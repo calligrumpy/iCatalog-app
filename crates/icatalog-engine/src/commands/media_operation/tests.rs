@@ -678,6 +678,38 @@ fn folder_move_preserves_unassigned_destination_through_parent_alias() {
 
 #[cfg(unix)]
 #[test]
+fn folder_move_preserves_unassigned_original_through_parent_alias() {
+    let mut f = Fixture::new("second.png");
+    let alias = f._dir.path().join("alias");
+    std::os::unix::fs::symlink(&f.root, &alias).unwrap();
+    let detached = f.asset_id("b/second.png");
+    let same_original = alias.join("a/first.png");
+    f.ctx
+        .catalog()
+        .connection()
+        .execute(
+            "UPDATE asset SET path = ?1, name = 'first.png', folder_id = NULL WHERE id = ?2",
+            rusqlite::params![same_original.to_str().unwrap(), detached],
+        )
+        .unwrap();
+    let first = f.asset_id("a/first.png");
+    let original = f.root.join("a/first.png");
+    let bytes = fs::read(&original).unwrap();
+    let params = f.params(&first.to_string());
+
+    let error = dispatch_guarded(&mut f.ctx, "folder", &params).unwrap_err();
+    assert!(error.to_string().contains("also catalogued"), "{error}");
+    assert!(!f.ctx.media_operation_pending().unwrap());
+    assert!(!f.root.join("target/first.png").exists());
+    assert_eq!(fs::read(&same_original).unwrap(), bytes);
+    let asset = f.ctx.catalog().asset(detached).unwrap().unwrap();
+    assert_eq!(Path::new(&asset.path), same_original);
+    assert_eq!(asset.folder_id, None);
+    assert_eq!(f.asset_id("a/first.png"), first);
+}
+
+#[cfg(unix)]
+#[test]
 fn folder_rename_rejects_missing_descendant_through_parent_alias() {
     let mut f = Fixture::new("second.png");
     let alias = f._dir.path().join("alias");
@@ -711,6 +743,55 @@ fn folder_rename_rejects_missing_descendant_through_parent_alias() {
     assert!(f.root.join("a/first.png").is_file());
     assert!(!f.root.join("missing").exists());
     assert!(!f.ctx.media_operation_pending().unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn folder_rename_preserves_detached_original_in_aliased_subtree() {
+    let mut f = Fixture::new("second.png");
+    let alias = f._dir.path().join("alias");
+    std::os::unix::fs::symlink(&f.root, &alias).unwrap();
+    let detached = f.asset_id("b/second.png");
+    let recorded = alias.join("a/second.png");
+    let original = f.root.join("a/second.png");
+    fs::rename(f.root.join("b/second.png"), &original).unwrap();
+    let bytes = fs::read(&original).unwrap();
+    f.ctx
+        .catalog()
+        .connection()
+        .execute(
+            "UPDATE asset SET path = ?1, folder_id = NULL WHERE id = ?2",
+            rusqlite::params![recorded.to_str().unwrap(), detached],
+        )
+        .unwrap();
+    let folder = f
+        .ctx
+        .catalog()
+        .folder_by_source_path(f.source, "a")
+        .unwrap()
+        .unwrap();
+
+    let error = dispatch_guarded(
+        &mut f.ctx,
+        "folder",
+        Params::new()
+            .set("action", "rename")
+            .set("id", folder.id.to_string())
+            .set("name", "renamed"),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("outside this folder tree"),
+        "{error}"
+    );
+    assert!(!f.ctx.media_operation_pending().unwrap());
+    assert!(!f.root.join("renamed").exists());
+    assert!(f.root.join("a/first.png").is_file());
+    assert_eq!(fs::read(&recorded).unwrap(), bytes);
+    let asset = f.ctx.catalog().asset(detached).unwrap().unwrap();
+    assert_eq!(Path::new(&asset.path), recorded);
+    assert_eq!(asset.folder_id, None);
+    assert_eq!(f.ctx.catalog().folder(folder.id).unwrap(), Some(folder));
 }
 
 #[cfg(unix)]

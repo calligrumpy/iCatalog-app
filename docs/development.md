@@ -230,7 +230,9 @@ Operations handle up to 4,096 selected files or affected catalogue records.
 The catalogue's external preview store and recorded original paths are protected
 from folder operations, including when an original is currently missing.
 Move also refuses destinations reserved by Unassigned entries through another
-spelling of the destination directory.
+spelling of the destination directory. Move and Rename refuse to proceed
+when moving a file or directory would leave an aliased original path pointing to the
+old location.
 
 Start the CLI or desktop with `--read-only-media` to protect originals for that
 process. Set `ICATALOG_READ_ONLY_MEDIA=true` for all invocations in an environment.

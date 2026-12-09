@@ -2,7 +2,7 @@ use super::{bad, relative, text_path, Root, MAX_CHANGES};
 use crate::{Context, Result};
 use icatalog_catalog::{Asset, Folder};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
@@ -235,7 +235,13 @@ fn move_changes(
         let target = dest.join(&asset.name);
         // A batch must also fit filesystems that fold case or normalize names.
         let key: String = caseless::default_case_fold_str(&asset.name).nfd().collect();
-        if destinations.insert(key, asset.id).is_some() {
+        // Recovery can run after the original has already been moved.
+        let original = match std::fs::canonicalize(root.real.join(&source_path)) {
+            Ok(path) => Some(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        if destinations.insert(key, (asset.id, original)).is_some() {
             return Err(bad(format!(
                 "multiple selected files have destination {}",
                 target.display()
@@ -277,8 +283,19 @@ fn move_changes(
             continue;
         };
         let key: String = caseless::default_case_fold_str(name).nfd().collect();
-        if !path.is_absolute() || destinations.get(&key).is_none_or(|moving| *moving == id) {
+        let Some((moving, original)) = destinations.get(&key) else {
             continue;
+        };
+        if !path.is_absolute() || *moving == id {
+            continue;
+        }
+        if original.as_ref().is_some_and(|original| {
+            std::fs::canonicalize(path).is_ok_and(|resolved| &resolved == original)
+        }) {
+            return Err(bad(format!(
+                "original is also catalogued at {}",
+                path.display()
+            )));
         }
         if let Some(parent) = path.parent() {
             match std::fs::canonicalize(parent) {
@@ -337,20 +354,32 @@ fn rename_changes(ctx: &Context, root: &Root, folder: &Folder, name: &str) -> Re
     {
         return Err(bad("the destination already contains catalogue entries"));
     }
+    if folders.len().saturating_add(assets.len()) > MAX_CHANGES as usize {
+        return Err(bad("subtree exceeds the file operation limit"));
+    }
+    let affected: HashSet<_> = assets.iter().map(|asset| asset.id).collect();
     // Detached assets can have been recorded through another spelling of a
-    // parent directory, even when part of their original path is now missing.
+    // parent directory. Check both sides even when part of a path is missing.
+    let origin = match std::fs::canonicalize(root.real.join(from)) {
+        Ok(path) => Some(path),
+        // On recovery the original directory can already be at its destination.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
     let destination = root.real.join(&to);
     let mut statement = ctx
         .catalog()
         .connection()
-        .prepare("SELECT path FROM asset")
+        .prepare("SELECT id, path FROM asset")
         .map_err(icatalog_catalog::CatalogError::from)?;
     let paths = statement
-        .query_map([], |row| row.get::<_, String>(0))
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(icatalog_catalog::CatalogError::from)?;
-    for path in paths {
+    for row in paths {
         ctx.check_cancelled()?;
-        let path = path.map_err(icatalog_catalog::CatalogError::from)?;
+        let (id, path) = row.map_err(icatalog_catalog::CatalogError::from)?;
         let path = Path::new(&path);
         if !path.is_absolute() {
             continue;
@@ -360,8 +389,18 @@ fn rename_changes(ctx: &Context, root: &Root, folder: &Folder, name: &str) -> Re
             match std::fs::canonicalize(ancestor) {
                 Ok(real) => {
                     if let Ok(suffix) = path.strip_prefix(ancestor) {
-                        if super::protected_prefix(&real.join(suffix), &destination) {
+                        let resolved = real.join(suffix);
+                        if super::protected_prefix(&resolved, &destination) {
                             return Err(bad("the destination already contains catalogue entries"));
+                        }
+                        if origin
+                            .as_ref()
+                            .is_some_and(|origin| resolved.starts_with(origin))
+                            && !affected.contains(&id)
+                        {
+                            return Err(bad(
+                                "subtree contains an asset owned outside this folder tree",
+                            ));
                         }
                     }
                     break;
@@ -371,9 +410,6 @@ fn rename_changes(ctx: &Context, root: &Root, folder: &Folder, name: &str) -> Re
             }
             ancestor = parent;
         }
-    }
-    if folders.len().saturating_add(assets.len()) > MAX_CHANGES as usize {
-        return Err(bad("subtree exceeds the file operation limit"));
     }
     let by_id: HashMap<_, _> = folders.iter().map(|folder| (folder.id, folder)).collect();
     let mut changes = Changes {

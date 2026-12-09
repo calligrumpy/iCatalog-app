@@ -138,6 +138,11 @@ pub fn backup_local(local: &Path) -> Result<Option<PathBuf>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
+    Ok(Some(backup_local_from(local, &mut source)?))
+}
+
+/// Copy from the file verified against the active SQLite writer reservation.
+pub(crate) fn backup_local_from(local: &Path, source: &mut std::fs::File) -> Result<PathBuf> {
     let stem = local
         .file_stem()
         .unwrap_or_else(|| std::ffi::OsStr::new("catalogue"));
@@ -157,13 +162,13 @@ pub fn backup_local(local: &Path) -> Result<Option<PathBuf>> {
         let path = parent_dir(local).join(name);
         match create_private(&path) {
             Ok(mut file) => {
-                let result = std::io::copy(&mut source, &mut file).and_then(|_| file.sync_all());
+                let result = std::io::copy(source, &mut file).and_then(|_| file.sync_all());
                 if let Err(e) = result {
                     let _ = std::fs::remove_file(&path);
                     return Err(e.into());
                 }
                 sync_parent(&path)?;
-                return Ok(Some(path));
+                return Ok(path);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.into()),
@@ -241,6 +246,42 @@ mod tests {
             context.replace_catalogue_file(staged.path()).unwrap();
             assert_eq!(mode(&path), permissions);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacement_preserves_a_catalogue_group_different_from_the_staging_group() {
+        use icatalog_engine::{dispatch, Context, Params};
+        use std::os::unix::fs::{fchown, MetadataExt, PermissionsExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local.icatalog");
+        let mut context = Context::open(&path).unwrap();
+        dispatch(&mut context, "init", &Params::new()).unwrap();
+        let staged = TempPath::reserve(&path, "download").unwrap();
+        std::fs::write(staged.path(), std::fs::read(&path).unwrap()).unwrap();
+        let staging_group = std::fs::metadata(staged.path()).unwrap().gid();
+        let groups = std::process::Command::new("id").arg("-G").output().unwrap();
+        assert!(groups.status.success());
+        let groups = std::str::from_utf8(&groups.stdout).unwrap();
+        let Some(group) = groups
+            .split_whitespace()
+            .map(|group| group.parse::<u32>().unwrap())
+            .find(|group| *group != staging_group)
+        else {
+            eprintln!("group preservation test needs membership in a second Unix group");
+            return;
+        };
+        let file = std::fs::File::open(&path).unwrap();
+        fchown(&file, None, Some(group)).unwrap();
+        file.set_permissions(std::fs::Permissions::from_mode(0o640))
+            .unwrap();
+        drop(file);
+
+        context.replace_catalogue_file(staged.path()).unwrap();
+        let metadata = std::fs::metadata(&path).unwrap();
+        assert_eq!(metadata.gid(), group);
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
     }
 
     #[test]

@@ -63,7 +63,7 @@ pub fn sync_once_with_requirement(
         completed: None,
         total: None,
     });
-    ctx.ensure_replaceable_path()?;
+    ctx.verify_open_catalogue_path()?;
     let mode: String = ctx
         .catalog()
         .connection()
@@ -97,14 +97,18 @@ pub fn sync_once_with_requirement(
             }
         }
     }
-    let result =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sync_locked(ctx, t, base)))
-            .unwrap_or_else(|_| {
-                Err(SyncError::Protocol(
+    // On Unix, closing any descriptor for this file can release the
+    // process's SQLite locks. Retain the backup handle through rollback or swap.
+    let mut backup_source = None;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sync_locked(ctx, t, base, &mut backup_source)
+    }))
+    .unwrap_or_else(|_| {
+        Err(SyncError::Protocol(
             "sync operation was interrupted; reopen the catalogue and inspect sync recovery state"
                 .into(),
         ))
-            });
+    });
     if !ctx.catalog().connection().is_autocommit() {
         ctx.catalog()
             .connection()
@@ -128,12 +132,18 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
         .catalogue()?
         .ok_or_else(|| SyncError::Protocol("local catalogue is not initialised".into()))?
         .id;
-    ctx.ensure_replaceable_path()?;
     let result = (|| -> Result<()> {
         // Reserve the current path, which may differ from an older Context handle
         // after an interrupted replacement. Keep this reservation through every
         // validation and transfer it to Context immediately before replacement.
+        let identity = ctx.catalogue_file_identity()?;
         let recovery_guard = reserve_recovery_writer(ctx.path())?;
+        if ctx.catalogue_file_identity()? != identity {
+            return Err(SyncError::Integrity(
+                "catalogue at the recovery path changed while acquiring its writer reservation"
+                    .into(),
+            ));
+        }
         ctx.require_no_pending_media_operation()?;
         let journal_mode: String = recovery_guard
             .connection()
@@ -201,12 +211,11 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
             }
             util::verify_catalogue(backup, &current_id)?;
             util::verify_catalogue(&staged, &current_id)?;
-            ctx.ensure_replaceable_path()?;
             // Drop the old Context handle without releasing the fresh reservation.
             // The normal replacement path closes this reserved handle immediately
             // before rename, as it does for sync. Keeping a separate SQLite handle
             // across rename prevents replacement on Windows.
-            *ctx.catalog_mut() = recovery_guard;
+            ctx.adopt_catalogue_reservation(recovery_guard, identity)?;
             ctx.replace_catalogue_file(&staged)?;
             util::sync_parent(ctx.path())?;
         } else {
@@ -229,7 +238,7 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
                     "sync recovery backup is not a regular file".into(),
                 ));
             }
-            *ctx.catalog_mut() = recovery_guard;
+            ctx.adopt_catalogue_reservation(recovery_guard, identity)?;
         }
         Ok(())
     })();
@@ -278,7 +287,13 @@ fn reserve_recovery_writer(path: &std::path::Path) -> Result<icatalog_catalog::C
     )?)
 }
 
-fn sync_locked(ctx: &mut Context, t: &dyn Transport, base: &str) -> Result<SyncReport> {
+fn sync_locked(
+    ctx: &mut Context,
+    t: &dyn Transport,
+    base: &str,
+    backup_source: &mut Option<std::fs::File>,
+) -> Result<SyncReport> {
+    ctx.verify_open_catalogue_path()?;
     ctx.require_no_pending_media_operation()?;
     let row = ctx
         .catalog()
@@ -290,6 +305,7 @@ fn sync_locked(ctx: &mut Context, t: &dyn Transport, base: &str) -> Result<SyncR
         total: None,
     });
     let remote = info(t, base)?;
+    ctx.verify_open_catalogue_path()?;
     if remote.id != row.id {
         return Err(SyncError::Protocol(
             "server catalogue id does not match the local catalogue".into(),
@@ -325,6 +341,7 @@ fn sync_locked(ctx: &mut Context, t: &dyn Transport, base: &str) -> Result<SyncR
             completed: None,
             total: None,
         });
+        ctx.verify_open_catalogue_path()?;
         let body = delta::encode(&row.id, &changes)?;
         let resp = t.post(&join(base, "/annotations"), &body)?;
         if resp.status != 200 {
@@ -417,18 +434,22 @@ fn sync_locked(ctx: &mut Context, t: &dyn Transport, base: &str) -> Result<SyncR
         completed: None,
         total: None,
     });
-    let backup = util::backup_local(ctx.path())?;
-    if backup.is_none() {
-        return Err(SyncError::Integrity(
-            "local catalogue disappeared before its recovery backup was created".into(),
-        ));
-    }
+    let source = backup_source.insert(ctx.open_catalogue_backup_source()?);
+    let backup = Some(util::backup_local_from(ctx.path(), source)?);
+    #[cfg(windows)]
+    drop(backup_source.take());
     let staged_name = download
         .temp
         .path()
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
         .ok_or_else(|| SyncError::Protocol("cannot safely journal staged download path".into()))?;
+    ctx.report_progress(icatalog_engine::SyncProgress {
+        phase: icatalog_engine::SyncPhase::Replacing,
+        completed: None,
+        total: None,
+    });
+    ctx.verify_open_catalogue_path()?;
     // Latch the replica before making the recovery record visible. A crash in
     // either write leaves the desktop read-only until an explicit safe retry.
     ctx.set_sync_required(true)?;
@@ -444,11 +465,6 @@ fn sync_locked(ctx: &mut Context, t: &dyn Transport, base: &str) -> Result<SyncR
             expected_digest: &expected_digest,
         },
     )?;
-    ctx.report_progress(icatalog_engine::SyncProgress {
-        phase: icatalog_engine::SyncPhase::Replacing,
-        completed: None,
-        total: None,
-    });
     ctx.replace_catalogue_file(download.temp.path())?;
     util::sync_parent(ctx.path())?;
     let action = if !conflicts.is_empty() {
@@ -514,9 +530,113 @@ pub fn fetch_preview(ctx: &Context, t: &dyn Transport, base: &str, hash: &str) -
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod recovery_reservation_tests {
+mod replacement_tests {
     use super::reserve_recovery_writer;
     use std::time::Duration;
+
+    #[cfg(unix)]
+    #[test]
+    fn ordinary_sync_preserves_a_catalogue_that_replaces_its_path() {
+        use super::{sync_once, Result, Transport};
+        use crate::transport::HttpResponse;
+        use icatalog_catalog::Catalog;
+        use icatalog_engine::{Context, SyncPhase};
+        use std::path::Path;
+        use std::sync::Arc;
+
+        struct Snapshot(Vec<u8>);
+        impl Transport for Snapshot {
+            fn get(&self, url: &str) -> Result<HttpResponse> {
+                let body = if url.ends_with("/info") {
+                    b"protocol=2\nid=original\ngeneration=2\n".to_vec()
+                } else {
+                    assert!(url.ends_with("/catalogue"));
+                    self.0.clone()
+                };
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: [
+                        ("x-catalogue-id".into(), "original".into()),
+                        ("x-generation".into(), "2".into()),
+                    ]
+                    .into(),
+                    body,
+                })
+            }
+
+            fn post(&self, _: &str, _: &[u8]) -> Result<HttpResponse> {
+                panic!("first sync with no baseline must not upload");
+            }
+        }
+
+        fn catalogue(path: &Path, id: &str, name: &str, generation: i64) {
+            let catalogue = Catalog::open(path).unwrap();
+            catalogue.insert_catalogue(id, "created").unwrap();
+            catalogue.insert_collection(name).unwrap();
+            catalogue.set_generation(generation).unwrap();
+        }
+
+        for phase in [
+            SyncPhase::Preparing,
+            SyncPhase::Downloading,
+            SyncPhase::Replacing,
+        ] {
+            for replacement_id in ["original", "different"] {
+                let directory = tempfile::tempdir().unwrap();
+                let path = directory.path().join("local.icatalog");
+                let saved = directory.path().join("local-original.icatalog");
+                let replacement = directory.path().join("replacement.icatalog");
+                let server = directory.path().join("server.icatalog");
+                catalogue(&path, "original", "my local draft", 1);
+                catalogue(&replacement, replacement_id, "unrelated edits", 1);
+                catalogue(&server, "original", "server collection", 2);
+                let original_bytes = std::fs::read(&path).unwrap();
+                let replacement_bytes = std::fs::read(&replacement).unwrap();
+                let transport = Snapshot(std::fs::read(&server).unwrap());
+                let mut ctx = Context::open_existing(&path).unwrap();
+                ctx.set_progress_sink(Some(Arc::new({
+                    let path = path.clone();
+                    let saved = saved.clone();
+                    move |progress| {
+                        if progress.phase == phase
+                            && (phase != SyncPhase::Downloading || progress.completed.is_some())
+                        {
+                            std::fs::rename(&path, &saved).unwrap();
+                            std::fs::rename(&replacement, &path).unwrap();
+                        }
+                    }
+                })));
+
+                let error = sync_once(&mut ctx, &transport, "http://example").unwrap_err();
+                assert!(
+                    error.to_string().contains("local catalogue file changed"),
+                    "{error}"
+                );
+                assert!(ctx.catalog().connection().is_autocommit());
+                assert_eq!(std::fs::read(&path).unwrap(), replacement_bytes);
+                assert_eq!(std::fs::read(&saved).unwrap(), original_bytes);
+                assert!(!ctx.sync_state_path().unwrap().exists());
+                let backup_files: Vec<_> = std::fs::read_dir(directory.path())
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path())
+                    .filter(|name| {
+                        name.file_name()
+                            .unwrap()
+                            .to_string_lossy()
+                            .contains(".rejected-")
+                    })
+                    .collect();
+                if phase == SyncPhase::Replacing {
+                    let [backup] = backup_files.as_slice() else {
+                        panic!("one backup was saved before replacement")
+                    };
+                    assert_eq!(std::fs::read(backup).unwrap(), original_bytes);
+                } else {
+                    assert!(backup_files.is_empty());
+                }
+            }
+        }
+    }
 
     #[cfg(unix)]
     #[test]
@@ -582,8 +702,10 @@ mod recovery_reservation_tests {
         drop(catalog);
         let mut ctx = icatalog_engine::Context::open_existing(&path).unwrap();
 
+        let identity = ctx.catalogue_file_identity().unwrap();
         let reservation = reserve_recovery_writer(&path).unwrap();
-        *ctx.catalog_mut() = reservation;
+        ctx.adopt_catalogue_reservation(reservation, identity)
+            .unwrap();
         assert!(ctx
             .catalog()
             .connection()

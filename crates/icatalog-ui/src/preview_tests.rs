@@ -39,6 +39,53 @@ fn open_from_menu(h: &mut Harness<'_, App>) {
 }
 
 #[test]
+fn preview_refuses_a_reused_asset_id_on_open_and_after_fetch() {
+    for after_fetch in [false, true] {
+        let fixture = Fixture::new();
+        if after_fetch {
+            make_uncached_replica(&fixture);
+        } else {
+            seed(&fixture, false);
+        }
+        let mut h = fixture.harness([800.0, 600.0]);
+        let release = if after_fetch {
+            open_from_menu(&mut h);
+            let (release, receiver) = std::sync::mpsc::channel();
+            h.state_mut().preview.block_fetch_for_test(receiver);
+            Some(release)
+        } else {
+            None
+        };
+        let context = open_catalogue(&fixture.path()).unwrap();
+        // Simulate the rows installed by a newer server snapshot.
+        context
+            .catalog()
+            .connection()
+            .execute("DELETE FROM replica_base", [])
+            .unwrap();
+        context.catalog().delete_asset(1).unwrap();
+        context
+            .catalog()
+            .connection()
+            .execute(
+                "INSERT INTO asset(id,uid,path,name) VALUES(1,'replacement','Replacement.bmp','Replacement.bmp')",
+                [],
+            )
+            .unwrap();
+        seed(&fixture, false);
+        if let Some(release) = release {
+            release.send(()).unwrap();
+            settle(&mut h);
+        } else {
+            open_from_menu(&mut h);
+        }
+        assert!(h.query_by_label("Preview unavailable").is_some());
+        assert!(h.query_by_label("Stored preview").is_none());
+        assert!(h.query_by_label("Replacement.bmp").is_none());
+    }
+}
+
+#[test]
 fn stored_preview_opens_offline_in_both_views_and_themes_at_native_scales() {
     for external in [false, true] {
         let fixture = Fixture::new();

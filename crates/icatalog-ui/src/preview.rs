@@ -17,6 +17,7 @@ pub(super) struct Viewer {
 pub(super) struct FetchSource {
     pub path: PathBuf,
     pub asset_id: i64,
+    pub asset_uid: String,
     pub hash: String,
     pub url: String,
     pub token_file: Option<PathBuf>,
@@ -28,6 +29,12 @@ struct Loaded {
     filename: String,
     texture: egui::TextureHandle,
     pixels: egui::Vec2,
+}
+
+fn preview_params(asset_id: i64, asset_uid: &str) -> Params {
+    let mut params = Params::new();
+    params.set("id", asset_id.to_string()).set("uid", asset_uid);
+    params
 }
 
 impl Viewer {
@@ -67,7 +74,13 @@ impl Viewer {
         self.fetching && self.worker.is_some()
     }
 
-    pub(super) fn start(&mut self, path: &Path, asset_id: i64, fetch: Option<FetchSource>) {
+    pub(super) fn start(
+        &mut self,
+        path: &Path,
+        asset_id: i64,
+        asset_uid: &str,
+        fetch: Option<FetchSource>,
+    ) {
         // Retain a dismissed worker until it finishes: rapid open/close gestures
         // must never accumulate decode threads or let a stale result appear.
         if self.worker.is_some() || self.open {
@@ -79,8 +92,7 @@ impl Viewer {
         self.actual_size = false;
         self.fetch = fetch;
         self.fetching = false;
-        let mut params = Params::new();
-        params.set("id", asset_id.to_string());
+        let params = preview_params(asset_id, asset_uid);
         match super::worker::Worker::start(path.to_owned(), "preview".into(), params) {
             Ok(worker) => self.worker = Some(worker),
             Err(error) => self.error = Some(format!("Cannot load preview: {error}")),
@@ -95,8 +107,7 @@ impl Viewer {
                 if let Err(error) = result {
                     self.error = Some(format!("Cannot fetch preview: {error}"));
                 } else if let Some(source) = &self.fetch {
-                    let mut params = Params::new();
-                    params.set("id", source.asset_id.to_string());
+                    let params = preview_params(source.asset_id, &source.asset_uid);
                     match super::worker::Worker::start(
                         source.path.clone(),
                         "preview".into(),
@@ -368,7 +379,7 @@ mod tests {
             ..Default::default()
         };
         viewer.dismiss();
-        viewer.start(Path::new("must-not-open.sqlite"), 2, None);
+        viewer.start(Path::new("must-not-open.sqlite"), 2, "other-asset", None);
         assert!(!viewer.is_open());
         assert!(viewer.is_loading());
         release.send(()).unwrap();

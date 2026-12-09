@@ -11,12 +11,20 @@ impl Command for Preview {
         "View a stored preview"
     }
     fn params(&self) -> &'static [ParamSpec] {
-        &[ParamSpec {
-            name: "id",
-            required: true,
-            positional: false,
-            doc: "asset ID; reads verified stored pixels only (CLI prints preview details)",
-        }]
+        &[
+            ParamSpec {
+                name: "id",
+                required: true,
+                positional: false,
+                doc: "asset ID; reads verified stored pixels only (CLI prints preview details)",
+            },
+            ParamSpec {
+                name: "uid",
+                required: false,
+                positional: false,
+                doc: "expected stable asset UID",
+            },
+        ]
     }
     fn enabled(&self, ctx: &Context) -> bool {
         is_initialised(ctx)
@@ -30,6 +38,11 @@ impl Command for Preview {
             .catalog()
             .asset(id)?
             .ok_or_else(|| EngineError::BadParam("asset does not exist".into()))?;
+        if params.get("uid").is_some_and(|uid| uid != asset.uid) {
+            return Err(EngineError::BadParam(
+                "this row now belongs to a different asset; select the asset again".into(),
+            ));
+        }
         let reference = ctx.catalog().preview(id)?.ok_or_else(|| {
             EngineError::Unsupported(
                 "No stored preview. Run `previews <catalogue> generate` on the server or standalone catalogue with the originals available; then sync replicas.".into(),

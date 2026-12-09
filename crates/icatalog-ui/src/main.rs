@@ -1288,9 +1288,17 @@ impl App {
 
     fn open_preview(&mut self, id: i64) {
         if self.can_open_preview() {
+            let Some(uid) = self
+                .assets
+                .iter()
+                .find(|asset| asset.id == id)
+                .map(|asset| asset.uid.clone())
+            else {
+                return;
+            };
             self.pending_collection_toggle = None;
             let source = self.preview_fetch_source(id);
-            self.preview.start(&self.path, id, source);
+            self.preview.start(&self.path, id, &uid, source);
         }
     }
 
@@ -1362,6 +1370,7 @@ impl App {
         if !self.replica {
             return None;
         }
+        let selected = self.assets.iter().find(|asset| asset.id == id)?;
         let reference = match (
             self.ctx.catalog().preview_mode(),
             self.ctx.catalog().preview(id),
@@ -1373,6 +1382,10 @@ impl App {
             }
             _ => return None,
         };
+        let current = self.ctx.catalog().asset(id).ok().flatten()?;
+        if current.uid != selected.uid {
+            return None;
+        }
         let url = self.sync_url.trim().to_owned();
         let disabled_reason = if !self.can_edit_catalogue() {
             Some("Preview fetching is unavailable while this catalogue is read-only or awaiting sync recovery. Cached previews remain viewable.".into())
@@ -1385,6 +1398,7 @@ impl App {
         Some(preview::FetchSource {
             path: self.path.clone(),
             asset_id: id,
+            asset_uid: selected.uid.clone(),
             hash: reference.hash,
             url,
             token_file: remembered

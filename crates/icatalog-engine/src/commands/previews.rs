@@ -1,6 +1,6 @@
 use super::is_initialised;
+use super::scan::{read_source, MAX_FILE};
 use crate::{Command, Context, EngineError, Outcome, ParamSpec, Params, Result};
-use std::io::Read;
 
 pub(crate) struct Previews;
 impl Command for Previews {
@@ -82,23 +82,10 @@ impl Command for Previews {
                 }
             }
             // Media paths are catalogued data, explicitly used only by Generate.
-            let file = match std::fs::File::open(&asset.path) {
-                Ok(f) => f,
-                Err(_) => {
-                    failed += 1;
-                    continue;
-                }
+            let Some(bytes) = read_original(&asset.path) else {
+                failed += 1;
+                continue;
             };
-            if file.metadata()?.len() > 512 * 1024 * 1024 {
-                failed += 1;
-                continue;
-            }
-            let mut bytes = Vec::new();
-            file.take(512 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-            if bytes.len() > 512 * 1024 * 1024 {
-                failed += 1;
-                continue;
-            }
             let source_hash = icatalog_media::content_hash(&bytes);
             if asset
                 .content_hash
@@ -148,4 +135,30 @@ impl Command for Previews {
             "previews: generated {generated}; cached {cached}; unavailable, changed or unsupported {failed} (run update for changed media)"
         )))
     }
+}
+
+fn read_original(path: &str) -> Option<Vec<u8>> {
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{open, Mode, OFlags};
+        // The path can be replaced by a pipe after the initial check.
+        std::fs::File::from(
+            open(
+                path,
+                OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+                Mode::empty(),
+            )
+            .ok()?,
+        )
+    };
+    #[cfg(not(unix))]
+    let file = std::fs::File::open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    read_source(file, metadata.len(), MAX_FILE).ok()
 }

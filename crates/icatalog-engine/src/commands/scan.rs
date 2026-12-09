@@ -9,13 +9,13 @@ use std::path::{Path, PathBuf};
 pub(super) const MAX_DEPTH: usize = 64;
 pub(super) const MAX_FILE: u64 = 512 * 1024 * 1024;
 #[derive(Debug, PartialEq, Eq)]
-enum SourceReadError {
+pub(super) enum SourceReadError {
     Io,
     Changed,
     TooLarge,
 }
 
-fn read_source(
+pub(super) fn read_source(
     reader: impl Read,
     observed_len: u64,
     max_len: u64,

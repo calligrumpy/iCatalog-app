@@ -182,6 +182,37 @@ fn fixture(name: &str) -> (PathBuf, Context) {
     icatalog_engine::dispatch(&mut c, "import", &p).unwrap();
     (root, c)
 }
+
+#[test]
+fn generation_skips_an_unreadable_original_and_saves_other_previews() {
+    let (root, mut ctx) = fixture("unreadable-original");
+    let media = root.join("media");
+    let bad = media.join("generated.png");
+    let good = media.join("another.png");
+    image::RgbImage::from_pixel(16, 12, image::Rgb([10, 20, 30]))
+        .save(&good)
+        .unwrap();
+    let mut params = Params::new();
+    params.set("path", media.to_str().unwrap());
+    icatalog_engine::dispatch(&mut ctx, "import", &params).unwrap();
+    let good_id = ctx
+        .catalog()
+        .asset_by_path(good.to_str().unwrap())
+        .unwrap()
+        .unwrap()
+        .id;
+
+    std::fs::remove_file(&bad).unwrap();
+    std::fs::create_dir(&bad).unwrap();
+    let report = command(&mut ctx, "generate").unwrap().render();
+    assert!(report.contains("generated 1"), "{report}");
+    assert!(
+        report.contains("unavailable, changed or unsupported 1"),
+        "{report}"
+    );
+    assert!(ctx.catalog().preview(1).unwrap().is_none());
+    assert!(ctx.catalog().preview(good_id).unwrap().is_some());
+}
 #[test]
 fn generated_oriented_previews_convert_and_remain_portable_without_original_media() {
     let (root, mut c) = fixture("portable");

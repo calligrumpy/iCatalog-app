@@ -2587,6 +2587,22 @@ fn clone_refuses_existing_files_directories_and_orphan_sqlite_sidecars() {
 }
 
 #[test]
+fn clone_refuses_orphan_recovery_state_before_contacting_server() {
+    let dir = temp_dir("clone-orphan-recovery");
+    let path = dir.join("replica.sqlite");
+    let state = icatalog_catalog::sync_state::companion_path(&path).unwrap();
+    std::fs::write(&state, b"existing recovery state").unwrap();
+    let mut ctx = Context::for_destination(&path).unwrap();
+    let err =
+        icatalog_sync::clone_catalogue(&mut ctx, &NoCloneRequests, "http://example").unwrap_err();
+    assert!(err
+        .to_string()
+        .contains("sync recovery state already exists"));
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(&state).unwrap(), b"existing recovery state");
+}
+
+#[test]
 fn clone_rejects_the_in_memory_path_before_contacting_the_server() {
     let path = std::path::Path::new(":memory:");
     assert!(!path.exists());

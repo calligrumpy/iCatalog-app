@@ -549,6 +549,286 @@ fn update_supports_an_intentional_alias_of_the_import_root() {
 
 #[cfg(any(unix, windows))]
 #[test]
+fn scoped_update_keeps_nested_aliased_source_asset_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    std::fs::create_dir_all(base.join("outer/inner")).unwrap();
+    directory_alias(base, Path::new("alias"), Path::new("outer/inner"));
+    let original = base.join("outer/inner/photo.png");
+    png(&original, 25, 35, 99);
+    let mut ctx = Context::open(base.join("cat.sqlite")).unwrap();
+    dispatch(&mut ctx, "init", &Params::new()).unwrap();
+    dispatch(
+        &mut ctx,
+        "import",
+        Params::new().set("path", base.join("alias").to_str().unwrap()),
+    )
+    .unwrap();
+    let before = all(&ctx).pop().unwrap();
+    dispatch(
+        &mut ctx,
+        "edit",
+        Params::new()
+            .set("id", before.id.to_string())
+            .set("rating", "4"),
+    )
+    .unwrap();
+    dispatch(
+        &mut ctx,
+        "import",
+        Params::new().set("path", base.join("outer").to_str().unwrap()),
+    )
+    .unwrap();
+    png(&original, 40, 35, 100);
+    let outcome = update(&mut ctx, Some(&base.join("outer")));
+    assert_eq!(metric(&outcome, "changed"), 1);
+    assert_eq!(metric(&outcome, "added"), 0);
+    assert_eq!(metric(&outcome, "errors"), 0);
+    let assets = all(&ctx);
+    let [asset] = assets.as_slice() else {
+        panic!("expected the existing asset without a duplicate");
+    };
+    assert_eq!(asset.uid, before.uid);
+    assert_eq!(asset.path, before.path);
+    assert_eq!(asset.folder_id, before.folder_id);
+    assert_eq!(asset.width, Some(40));
+    assert_eq!(
+        ctx.catalog().annotation(asset.id).unwrap().unwrap().rating,
+        4
+    );
+    std::fs::remove_file(&original).unwrap();
+    let outcome = update(&mut ctx, Some(&base.join("outer")));
+    assert_eq!(metric(&outcome, "missing"), 1);
+    assert!(all(&ctx).pop().unwrap().missing);
+    png(&original, 41, 35, 101);
+    let outcome = update(&mut ctx, Some(&base.join("outer")));
+    assert_eq!(metric(&outcome, "changed"), 1);
+    assert_eq!(metric(&outcome, "added"), 0);
+    let asset = all(&ctx).pop().unwrap();
+    assert!(!asset.missing);
+    assert_eq!(asset.uid, before.uid);
+    assert_eq!(asset.folder_id, before.folder_id);
+    assert_eq!(asset.width, Some(41));
+    assert_eq!(
+        ctx.catalog().annotation(asset.id).unwrap().unwrap().rating,
+        4
+    );
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn scoped_update_keeps_explicit_existing_row_when_sources_overlap() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    std::fs::create_dir_all(base.join("outer/inner")).unwrap();
+    directory_alias(base, Path::new("alias"), Path::new("outer/inner"));
+    let original = base.join("outer/inner/photo.png");
+    png(&original, 25, 35, 99);
+    let mut ctx = Context::open(base.join("cat.sqlite")).unwrap();
+    dispatch(&mut ctx, "init", &Params::new()).unwrap();
+    dispatch(
+        &mut ctx,
+        "import",
+        Params::new().set("path", base.join("alias").to_str().unwrap()),
+    )
+    .unwrap();
+    let nested = all(&ctx).pop().unwrap();
+    png(&original, 30, 35, 98);
+    dispatch(
+        &mut ctx,
+        "import",
+        Params::new().set("path", base.join("outer").to_str().unwrap()),
+    )
+    .unwrap();
+    let assets = all(&ctx);
+    assert_eq!(assets.len(), 2);
+    let outer = assets.iter().find(|a| a.id != nested.id).unwrap().clone();
+    png(&original, 40, 35, 100);
+    let outcome = update(&mut ctx, Some(&base.join("outer")));
+    assert_eq!(metric(&outcome, "changed"), 1);
+    assert_eq!(metric(&outcome, "added"), 0);
+    assert_eq!(ctx.catalog().asset(nested.id).unwrap().unwrap(), nested);
+    let updated = ctx.catalog().asset(outer.id).unwrap().unwrap();
+    assert_eq!(updated.uid, outer.uid);
+    assert_eq!(updated.folder_id, outer.folder_id);
+    assert_eq!(updated.width, Some(40));
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn scoped_update_finds_existing_intermediate_source_among_multiple_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    std::fs::create_dir_all(base.join("outer/middle/deep")).unwrap();
+    directory_alias(base, Path::new("middle_alias"), Path::new("outer/middle"));
+    directory_alias(
+        base,
+        Path::new("deep_alias"),
+        Path::new("outer/middle/deep"),
+    );
+    directory_alias(base, Path::new("outer_alias"), Path::new("outer"));
+    let original = base.join("outer/middle/deep/photo.png");
+    png(&original, 25, 35, 99);
+    let mut ctx = Context::open(base.join("cat.sqlite")).unwrap();
+    dispatch(&mut ctx, "init", &Params::new()).unwrap();
+    for path in ["middle_alias", "deep_alias", "outer"] {
+        dispatch(
+            &mut ctx,
+            "import",
+            Params::new().set("path", base.join(path).to_str().unwrap()),
+        )
+        .unwrap();
+    }
+    let before = all(&ctx).pop().unwrap();
+    dispatch(
+        &mut ctx,
+        "edit",
+        Params::new()
+            .set("id", before.id.to_string())
+            .set("rating", "4"),
+    )
+    .unwrap();
+    for (width, scope) in [(40, "outer"), (41, "outer_alias")] {
+        png(&original, width, 35, 100);
+        let outcome = update(&mut ctx, Some(&base.join(scope)));
+        assert_eq!(metric(&outcome, "changed"), 1, "{outcome:?}");
+        assert_eq!(metric(&outcome, "added"), 0);
+        assert_eq!(metric(&outcome, "errors"), 0);
+        let assets = all(&ctx);
+        let [asset] = assets.as_slice() else {
+            panic!("expected the intermediate source asset without a duplicate");
+        };
+        assert_eq!(asset.uid, before.uid);
+        assert_eq!(asset.folder_id, before.folder_id);
+        assert_eq!(asset.path, before.path);
+        assert_eq!(asset.width, Some(i64::from(width)));
+        assert_eq!(
+            ctx.catalog().annotation(asset.id).unwrap().unwrap().rating,
+            4
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn scoped_update_rejects_nested_alias_retargeted_during_discovery() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    std::fs::create_dir_all(base.join("outer/inner")).unwrap();
+    std::fs::create_dir(base.join("outside")).unwrap();
+    directory_alias(base, Path::new("alias"), Path::new("outer/inner"));
+    let original = base.join("outer/inner/photo.png");
+    let replacement = base.join("outside/photo.png");
+    png(&original, 25, 35, 99);
+    png(&replacement, 55, 35, 55);
+    let replacement_bytes = std::fs::read(&replacement).unwrap();
+    let mut ctx = Context::open(base.join("cat.sqlite")).unwrap();
+    dispatch(&mut ctx, "init", &Params::new()).unwrap();
+    for path in ["alias", "outer"] {
+        dispatch(
+            &mut ctx,
+            "import",
+            Params::new().set("path", base.join(path).to_str().unwrap()),
+        )
+        .unwrap();
+    }
+    let before = all(&ctx);
+    let generation = ctx.catalog().generation().unwrap();
+    let alias = base.join("alias");
+    let outside = base.join("outside");
+    ctx.set_scan_progress_sink(Some(Arc::new(move |progress| {
+        if progress.phase == ScanPhase::Discovering {
+            std::fs::remove_file(&alias).unwrap();
+            std::os::unix::fs::symlink(&outside, &alias).unwrap();
+        }
+    })));
+    let result = dispatch(
+        &mut ctx,
+        "update",
+        Params::new().set("path", base.join("outer").to_str().unwrap()),
+    );
+    assert!(matches!(result, Err(EngineError::Unsupported(_))));
+    assert_eq!(all(&ctx), before);
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+    assert_eq!(std::fs::read(replacement).unwrap(), replacement_bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn scoped_update_rejects_nested_root_replaced_at_same_path() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    std::fs::create_dir_all(base.join("outer/inner")).unwrap();
+    directory_alias(base, Path::new("alias"), Path::new("outer/inner"));
+    png(&base.join("outer/inner/photo.png"), 25, 35, 99);
+    let mut ctx = Context::open(base.join("cat.sqlite")).unwrap();
+    dispatch(&mut ctx, "init", &Params::new()).unwrap();
+    for path in ["alias", "outer"] {
+        dispatch(
+            &mut ctx,
+            "import",
+            Params::new().set("path", base.join(path).to_str().unwrap()),
+        )
+        .unwrap();
+    }
+    let before = all(&ctx);
+    let generation = ctx.catalog().generation().unwrap();
+    let mount = base.join("outer/inner");
+    let parked = base.join("parked");
+    ctx.set_scan_progress_sink(Some(Arc::new(move |progress| {
+        if progress.phase == ScanPhase::Discovering {
+            std::fs::rename(&mount, &parked).unwrap();
+            std::fs::create_dir(&mount).unwrap();
+            png(&mount.join("photo.png"), 55, 35, 55);
+        }
+    })));
+    let result = dispatch(
+        &mut ctx,
+        "update",
+        Params::new().set("path", base.join("outer").to_str().unwrap()),
+    );
+    assert!(matches!(result, Err(EngineError::Unsupported(_))));
+    assert_eq!(all(&ctx), before);
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+    assert!(base.join("parked/photo.png").is_file());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn scoped_update_does_not_follow_links_inside_nested_aliased_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    std::fs::create_dir_all(base.join("outer/inner/sub")).unwrap();
+    directory_alias(base, Path::new("alias"), Path::new("outer/inner"));
+    let original = base.join("outer/inner/sub/photo.png");
+    png(&original, 25, 35, 99);
+    let mut ctx = Context::open(base.join("cat.sqlite")).unwrap();
+    dispatch(&mut ctx, "init", &Params::new()).unwrap();
+    for path in [base.join("alias"), base.join("outer")] {
+        dispatch(
+            &mut ctx,
+            "import",
+            Params::new().set("path", path.to_str().unwrap()),
+        )
+        .unwrap();
+    }
+    let before = all(&ctx);
+    std::fs::rename(base.join("outer/inner/sub"), base.join("parked")).unwrap();
+    std::fs::create_dir(base.join("outside")).unwrap();
+    png(&base.join("outside/photo.png"), 60, 35, 22);
+    directory_alias(base, Path::new("outer/inner/sub"), Path::new("outside"));
+    let outcome = update(&mut ctx, Some(&base.join("outer")));
+    assert_eq!(metric(&outcome, "changed"), 0);
+    assert_eq!(metric(&outcome, "added"), 0);
+    assert_eq!(metric(&outcome, "missing"), 0);
+    assert!(metric(&outcome, "errors") > 0);
+    assert_eq!(all(&ctx), before);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
 fn scoped_update_checks_nested_links_beneath_an_aliased_import_root() {
     let (dir, mut ctx) = aliased_source_fixture();
     let base = dir.path();

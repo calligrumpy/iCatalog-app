@@ -47,6 +47,7 @@ impl Command for Update {
         require_catalogue(ctx)?;
         let recursive = parse_recursive(params.get("recursive"))?;
         let all = ctx.catalog().query_assets(&AssetQuery::default())?;
+        let known_paths: HashSet<&Path> = all.iter().map(|asset| Path::new(&asset.path)).collect();
         let sources = ctx.catalog().all_sources()?;
         let folders = ctx.catalog().all_folders()?;
         let folder_source: HashMap<i64, i64> = folders
@@ -112,12 +113,20 @@ impl Command for Update {
         let preview_directories = preview_cache_directories(ctx);
         let mut blocked = HashSet::new();
         let mut explicit_blocked = false;
+        let mut validated_sources = HashSet::new();
         for (root, rec) in &scopes {
             if let Some(source) = source_for(&sources, root) {
+                if let Some(scope) = &explicit {
+                    scope.validate_source(source, &mut validated_sources)?;
+                }
                 // A previously catalogued parent is a scan root in default
                 // mode. The walk's entry checks alone cannot vet that root.
                 let checked = source_roots
-                    .access(source, root)
+                    .access(
+                        source,
+                        root,
+                        explicit.as_ref().and_then(|s| s.source_identity(source)),
+                    )
                     .and_then(|(mounted, relative)| mounted.check_directory(relative));
                 if let Err(error) = checked {
                     errors += 1;
@@ -140,10 +149,10 @@ impl Command for Update {
             errors += w.errors;
             for path in &w.files {
                 ctx.check_cancelled()?;
-                let logical = explicit.as_ref().map_or_else(
-                    || Cow::Borrowed(path.as_path()),
-                    |scope| scope.catalogue_path(path),
-                );
+                let logical = match &explicit {
+                    Some(scope) => scope.catalogue_path(path, &known_paths),
+                    None => Cow::Borrowed(path.as_path()),
+                };
                 let f = logical.as_ref();
                 if f.to_str().is_none() {
                     // Older imports could store this lossy spelling. Keep it
@@ -164,7 +173,14 @@ impl Command for Update {
                 let mut folder_id = None;
                 let mut confined = None;
                 if let Some(src) = source_for(&sources, f) {
-                    confined = Some(source_roots.access(src, f));
+                    if let Some(scope) = &explicit {
+                        scope.validate_source(src, &mut validated_sources)?;
+                    }
+                    confined = Some(source_roots.access(
+                        src,
+                        f,
+                        explicit.as_ref().and_then(|s| s.source_identity(src)),
+                    ));
                     if let std::collections::hash_map::Entry::Vacant(e) = folderizers.entry(src.id)
                     {
                         if let Some(fz) = Folderizer::for_source(ctx, src)? {
@@ -234,9 +250,18 @@ impl Command for Update {
                 continue;
             }
             let probe = match source_for(&sources, p) {
-                Some(source) => source_roots
-                    .access(source, p)
-                    .and_then(|(root, relative)| root.open_file(relative).map(drop)),
+                Some(source) => {
+                    if let Some(scope) = &explicit {
+                        scope.validate_source(source, &mut validated_sources)?;
+                    }
+                    source_roots
+                        .access(
+                            source,
+                            p,
+                            explicit.as_ref().and_then(|s| s.source_identity(source)),
+                        )
+                        .and_then(|(root, relative)| root.open_file(relative).map(drop))
+                }
                 None => std::fs::symlink_metadata(p).map(drop),
             };
             match probe {
@@ -273,7 +298,7 @@ impl Command for Update {
 struct ExplicitScope<'a> {
     requested: PathBuf,
     real: PathBuf,
-    mounts: Vec<(&'a Path, PathBuf)>,
+    mounts: Vec<(&'a Path, PathBuf, Option<MediaRootIdentity>)>,
 }
 
 impl<'a> ExplicitScope<'a> {
@@ -287,7 +312,10 @@ impl<'a> ExplicitScope<'a> {
                     return None;
                 }
                 let canonical = std::fs::canonicalize(mount).ok()?;
-                Some((mount, canonical))
+                let identity = MediaRoot::open(canonical.clone())
+                    .and_then(|root| root.identity())
+                    .ok();
+                Some((mount, canonical, identity))
             })
             .collect();
         Ok(Self {
@@ -295,6 +323,36 @@ impl<'a> ExplicitScope<'a> {
             real,
             mounts,
         })
+    }
+
+    fn validate_source(&self, source: &Source, validated: &mut HashSet<i64>) -> Result<()> {
+        if validated.contains(&source.id) {
+            return Ok(());
+        }
+        let Some(mount) = source.last_mount_path.as_deref().map(Path::new) else {
+            return Ok(());
+        };
+        if let Some((_, _, expected)) = self.mounts.iter().find(|(path, _, _)| *path == mount) {
+            if !expected
+                .as_ref()
+                .is_some_and(|identity| identity.still_at(mount).unwrap_or(false))
+            {
+                return Err(EngineError::Unsupported(format!(
+                    "source root changed during update: {}",
+                    mount.display()
+                )));
+            }
+            validated.insert(source.id);
+        }
+        Ok(())
+    }
+
+    fn source_identity(&self, source: &Source) -> Option<&MediaRootIdentity> {
+        let mount = Path::new(source.last_mount_path.as_deref()?);
+        self.mounts
+            .iter()
+            .find(|(path, _, _)| *path == mount)
+            .and_then(|(_, _, identity)| identity.as_ref())
     }
 
     fn guard_path(&self, sources: &[Source]) -> PathBuf {
@@ -318,7 +376,7 @@ impl<'a> ExplicitScope<'a> {
     fn recorded_path(&self, path: &Path) -> Option<PathBuf> {
         self.mounts
             .iter()
-            .filter_map(|(mount, real)| {
+            .filter_map(|(mount, real, _)| {
                 let relative = path.strip_prefix(real).ok()?;
                 Some((mount, real, relative))
             })
@@ -328,14 +386,33 @@ impl<'a> ExplicitScope<'a> {
             .map(|(mount, _, relative)| mount.join(relative))
     }
 
-    fn catalogue_path<'b>(&self, path: &'b Path) -> Cow<'b, Path> {
+    fn catalogue_path<'b>(&self, path: &'b Path, known: &HashSet<&Path>) -> Cow<'b, Path> {
         let Ok(relative) = path.strip_prefix(&self.real) else {
             return Cow::Borrowed(path);
         };
         let provided = self.requested.join(relative);
+        if known.contains(provided.as_path()) {
+            return Cow::Owned(provided);
+        }
+        // Multiple overlapping source roots can name the same file. Prefer
+        // the most specific source that already owns a recorded path.
+        if let Some(existing) = self
+            .mounts
+            .iter()
+            .filter_map(|(mount, real, _)| {
+                let relative = path.strip_prefix(real).ok()?;
+                let candidate = mount.join(relative);
+                known
+                    .contains(candidate.as_path())
+                    .then_some((real, candidate))
+            })
+            .max_by_key(|(real, _)| real.as_os_str().len())
+        {
+            return Cow::Owned(existing.1);
+        }
         // Preserve an already-correct spelling, including a path inside an
         // outer source whose child was also imported through another alias.
-        let recorded = self.mounts.iter().any(|(mount, real)| {
+        let recorded = self.mounts.iter().any(|(mount, real, _)| {
             provided
                 .strip_prefix(mount)
                 .is_ok_and(|relative| real.join(relative) == path)
@@ -354,7 +431,7 @@ impl<'a> ExplicitScope<'a> {
         if within(path, &self.requested) {
             return true;
         }
-        self.mounts.iter().any(|(mount, real)| {
+        self.mounts.iter().any(|(mount, real, _)| {
             path.strip_prefix(mount)
                 .is_ok_and(|relative| within(&real.join(relative), &self.real))
         })
@@ -365,6 +442,7 @@ impl<'a> ExplicitScope<'a> {
 struct SourceRoots<'a> {
     active: Option<(i64, MediaRoot)>,
     observed: HashMap<i64, (&'a Path, MediaRootIdentity)>,
+    changed: bool,
 }
 
 impl<'a> SourceRoots<'a> {
@@ -372,6 +450,7 @@ impl<'a> SourceRoots<'a> {
         &'b mut self,
         source: &'a Source,
         path: &'b Path,
+        expected: Option<&MediaRootIdentity>,
     ) -> std::io::Result<(&'b MediaRoot, &'b Path)> {
         let mount = source
             .last_mount_path
@@ -390,6 +469,10 @@ impl<'a> SourceRoots<'a> {
                 std::io::Error::other(format!("cannot open source root: {error}"))
             })?;
             let identity = root.identity()?;
+            if expected.is_some_and(|expected| expected != &identity) {
+                self.changed = true;
+                return Err(std::io::Error::other("source root changed during update"));
+            }
             if !identity.still_at(mount).unwrap_or(false)
                 || self
                     .observed
@@ -408,6 +491,11 @@ impl<'a> SourceRoots<'a> {
     }
 
     fn verify(self) -> Result<()> {
+        if self.changed {
+            return Err(EngineError::Unsupported(
+                "source root changed during update".into(),
+            ));
+        }
         for (mount, identity) in self.observed.values() {
             if !identity.still_at(mount).unwrap_or(false) {
                 return Err(EngineError::Unsupported(format!(

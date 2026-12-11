@@ -308,7 +308,10 @@ fn create_new_catalogue(path: &Path) -> icatalog_engine::Result<Context> {
     let mut ctx = Context::open(&staged)?;
     dispatch_guarded(&mut ctx, "init", &Params::new())?;
     drop(ctx);
-    std::fs::File::open(&staged)?.sync_all()?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&staged)?
+        .sync_all()?;
     ensure_absent()?;
     std::fs::hard_link(&staged, path)?;
     drop(dir);

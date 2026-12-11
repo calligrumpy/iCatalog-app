@@ -120,9 +120,16 @@ start another sync. A `retry` phase means replacement did not happen, so run
 ordinary `sync` explicitly. A failed recovery leaves the journal and read-only
 latch available for another attempt.
 If a server asset is removed, for example through Forget Source (D143), and a
-replica has pending edits for it, sync names the affected asset and stops before
-replacing the local catalogue. Recovery for server-deleted conflict entities
-remains open. Details of CLI
+replica has pending edits for its UID, sync backs up the replica and records a
+conflict before installing the verified snapshot. Review the asset name,
+UID and saved rating, label and keywords. The only choice is to accept the server
+deletion. Choose `existence` with `--choice server` in the CLI, or select
+**Accept server deletion** on the desktop. Apply verifies the saved draft in
+the backup and the UID's absence in the replica. The choice sends no asset edits
+to the server, and the backup remains available after sync. Reimported assets
+have their own UIDs. The HTTP protocol and catalogue schema are unchanged.
+Use an updated client to finish an active deleted-asset conflict. Recovery for
+Collections deleted on the server remains open. Details of CLI
 action names and desktop controls are in the [development guide](development.md)
 and [sync user guide](sync-user-guide.md). `show`, `choose` and `apply` require
 the current `--session-id`. Choose checks it in the transaction that saves the

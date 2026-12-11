@@ -87,8 +87,57 @@ fn has_table(conn: &Connection, table: &str) -> Result<bool> {
 pub(crate) struct StoredConflict {
     pub key: String,
     pub local: delta::Change,
-    pub server: delta::Change,
+    pub server: RecoveryValue,
     pub choices: Vec<(String, String)>,
+}
+
+/// Only the companion journal can contain a deleted asset. Its UID is
+/// carried by the conflict key and the annotation draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RecoveryValue {
+    Change(delta::Change),
+    DeletedAsset { name: String },
+}
+
+impl RecoveryValue {
+    const DELETED_ASSET_TAG: &[u8] = b"deleted-asset-v1\0";
+
+    pub(crate) fn deleted_asset(name: &str) -> Self {
+        Self::DeletedAsset {
+            name: name.chars().take(256).collect(),
+        }
+    }
+
+    fn matches_key(&self, key: &str) -> bool {
+        match self {
+            Self::Change(change) => change.key() == key,
+            Self::DeletedAsset { .. } => key.starts_with("asset:"),
+        }
+    }
+
+    fn pack(&self, id: &str) -> Result<Vec<u8>> {
+        match self {
+            Self::Change(change) => pack(id, change),
+            Self::DeletedAsset { name } => {
+                let mut bytes = Self::DELETED_ASSET_TAG.to_vec();
+                bytes.extend_from_slice(name.as_bytes());
+                Ok(bytes)
+            }
+        }
+    }
+
+    fn unpack(bytes: &[u8]) -> Result<Self> {
+        if let Some(name) = bytes.strip_prefix(Self::DELETED_ASSET_TAG) {
+            let name = std::str::from_utf8(name)
+                .ok()
+                .filter(|name| name.len() <= 1024 && name.chars().count() <= 256)
+                .ok_or_else(|| {
+                    SyncError::Integrity("invalid deleted asset name in recovery".into())
+                })?;
+            return Ok(Self::DeletedAsset { name: name.into() });
+        }
+        Ok(Self::Change(unpack(bytes)?))
+    }
 }
 
 fn pack(id: &str, value: &delta::Change) -> Result<Vec<u8>> {
@@ -118,7 +167,7 @@ fn unpack(bytes: &[u8]) -> Result<delta::Change> {
 
 pub(crate) struct SnapshotRecovery<'a> {
     pub catalogue_id: &'a str,
-    pub conflicts: &'a [(String, delta::Change, delta::Change)],
+    pub conflicts: &'a [StoredConflict],
     pub staged_name: Option<&'a str>,
     pub backup_path: Option<&'a Path>,
     pub local_generation: i64,
@@ -127,6 +176,11 @@ pub(crate) struct SnapshotRecovery<'a> {
 }
 
 pub(crate) fn replace_conflicts(ctx: &Context, snapshot: SnapshotRecovery<'_>) -> Result<()> {
+    if snapshot.conflicts.len() > icatalog_catalog::MAX_SYNC_ROWS {
+        return Err(SyncError::Protocol(
+            "conflict recovery data exceeds the sync limit".into(),
+        ));
+    }
     if snapshot
         .staged_name
         .is_some_and(|name| name.len() > MAX_STAGED_NAME_BYTES)
@@ -146,14 +200,17 @@ pub(crate) fn replace_conflicts(ctx: &Context, snapshot: SnapshotRecovery<'_>) -
     tx.execute("DELETE FROM sync_choice", [])?;
     tx.execute("DELETE FROM sync_conflict", [])?;
     let mut stored_bytes = 0usize;
-    for (key, local, server) in snapshot.conflicts {
-        if key.len() > MAX_CONFLICT_KEY_BYTES || key != &local.key() || key != &server.key() {
+    for StoredConflict {
+        key, local, server, ..
+    } in snapshot.conflicts
+    {
+        if key.len() > MAX_CONFLICT_KEY_BYTES || key != &local.key() || !server.matches_key(key) {
             return Err(SyncError::Protocol(
                 "invalid or oversized conflict recovery key".into(),
             ));
         }
         let local = pack(snapshot.catalogue_id, local)?;
-        let server = pack(snapshot.catalogue_id, server)?;
+        let server = server.pack(snapshot.catalogue_id)?;
         stored_bytes = stored_bytes
             .checked_add(local.len())
             .and_then(|n| n.checked_add(server.len()))
@@ -192,7 +249,7 @@ pub(crate) fn prepare_resolution(
     session: &str,
     phase: Option<&str>,
     reviewed: &[StoredConflict],
-    records: &[(String, delta::Change)],
+    records: &[(String, RecoveryValue)],
 ) -> Result<()> {
     let id = catalogue_id(ctx)?;
     let mut state = open(ctx)?;
@@ -210,12 +267,12 @@ pub(crate) fn prepare_resolution(
     tx.execute("DELETE FROM sync_resolution", [])?;
     let mut stored_bytes = 0usize;
     for (key, record) in records {
-        if key.len() > MAX_CONFLICT_KEY_BYTES || key != &record.key() {
+        if key.len() > MAX_CONFLICT_KEY_BYTES || !record.matches_key(key) {
             return Err(SyncError::Protocol(
                 "invalid or oversized conflict resolution key".into(),
             ));
         }
-        let record = pack(&id, record)?;
+        let record = record.pack(&id)?;
         stored_bytes = stored_bytes.checked_add(record.len()).ok_or_else(|| {
             SyncError::Protocol("conflict resolution exceeds the sync limit".into())
         })?;
@@ -237,7 +294,7 @@ pub(crate) fn prepare_resolution(
     Ok(())
 }
 
-pub(crate) fn resolution_records(ctx: &Context) -> Result<Vec<(String, delta::Change)>> {
+pub(crate) fn resolution_records(ctx: &Context) -> Result<Vec<(String, RecoveryValue)>> {
     let state = open_read(ctx)?;
     let mut stmt = state.prepare("SELECT CASE WHEN length(CAST(key AS BLOB))<=?1 THEN key END,CASE WHEN length(merged_record)<=?2 THEN merged_record END FROM sync_resolution ORDER BY key LIMIT ?3")?;
     let rows = stmt.query_map(
@@ -273,7 +330,13 @@ pub(crate) fn resolution_records(ctx: &Context) -> Result<Vec<(String, delta::Ch
                 "stored conflict resolution exceeds its size limit".into(),
             ));
         }
-        out.push((key, unpack(&bytes)?));
+        let value = RecoveryValue::unpack(&bytes)?;
+        if !value.matches_key(&key) {
+            return Err(SyncError::Integrity(
+                "stored conflict resolution key does not match its value".into(),
+            ));
+        }
+        out.push((key, value));
     }
     Ok(out)
 }
@@ -289,6 +352,27 @@ pub(crate) fn set_phase(ctx: &Context, phase: &str) -> Result<()> {
         "UPDATE sync_recovery SET phase=?1 WHERE singleton=1",
         [phase],
     )?;
+    Ok(())
+}
+
+pub(crate) fn mark_applied(ctx: &Context, session: &str) -> Result<()> {
+    let id = catalogue_id(ctx)?;
+    let mut state = open(ctx)?;
+    let tx = state
+        .connection_mut()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let current = conflicts_from(&tx)?;
+    validate_session_id(session, session_id_from(&tx, &id, &current)?.as_deref())?;
+    let updated = tx.execute(
+        "UPDATE sync_recovery SET phase='applied' WHERE singleton=1 AND phase IN ('applying','applied')",
+        [],
+    )?;
+    if updated != 1 {
+        return Err(SyncError::Protocol(
+            "conflict recovery phase changed; refresh the conflict list".into(),
+        ));
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -369,10 +453,17 @@ fn conflicts_from(conn: &Connection) -> Result<Vec<StoredConflict>> {
                 "stored conflict choices exceed their size limits".into(),
             ));
         }
+        let local = unpack(&local)?;
+        let server = RecoveryValue::unpack(&server)?;
+        if local.key() != key || !server.matches_key(&key) {
+            return Err(SyncError::Integrity(
+                "stored conflict key does not match its drafts".into(),
+            ));
+        }
         out.push(StoredConflict {
             key,
-            local: unpack(&local)?,
-            server: unpack(&server)?,
+            local,
+            server,
             choices,
         });
     }
@@ -415,9 +506,16 @@ pub(crate) fn choose(
             ))
         }
     }
-    if !current.iter().any(|conflict| conflict.key == key) {
+    let Some(conflict) = current.iter().find(|conflict| conflict.key == key) else {
         return Err(SyncError::Protocol(
             "conflict key is not in the recovery journal".into(),
+        ));
+    };
+    if matches!(conflict.server, RecoveryValue::DeletedAsset { .. })
+        && (field != "existence" || choice != "server")
+    {
+        return Err(SyncError::Protocol(
+            "choose Accept server deletion for this asset".into(),
         ));
     }
     tx.execute("INSERT INTO sync_choice(key,field,choice) VALUES(?1,?2,?3) ON CONFLICT(key,field) DO UPDATE SET choice=excluded.choice", params![key,field,choice])?;
@@ -505,7 +603,7 @@ fn session_id_from(
     for conflict in conflicts {
         digest.update(conflict.key.as_bytes());
         digest.update(pack(catalogue_id, &conflict.local)?);
-        digest.update(pack(catalogue_id, &conflict.server)?);
+        digest.update(conflict.server.pack(catalogue_id)?);
     }
     let digest = digest.finalize();
     let session = digest
@@ -550,6 +648,53 @@ fn new_session_id() -> String {
 
 pub(crate) fn has_unresolved(ctx: &Context) -> Result<bool> {
     Ok(!conflicts(ctx)?.is_empty())
+}
+
+pub(crate) fn verify_deleted_asset_drafts(
+    catalogue: &icatalog_catalog::Catalog,
+    conflicts: &[StoredConflict],
+) -> Result<()> {
+    let mut drafts = conflicts
+        .iter()
+        .filter_map(|item| match (&item.server, &item.local.value) {
+            (RecoveryValue::DeletedAsset { .. }, delta::Value::Annotation(state)) => Some(state),
+            _ => None,
+        })
+        .peekable();
+    if drafts.peek().is_none() {
+        return Ok(());
+    }
+    let annotations: std::collections::BTreeMap<_, _> = catalogue
+        .annotation_states()?
+        .into_iter()
+        .map(|state| (state.uid.clone(), state))
+        .collect();
+    for draft in drafts {
+        if annotations.get(&draft.uid) != Some(draft) {
+            return Err(SyncError::Integrity(format!(
+                "catalogue does not contain the saved annotation draft for {}; restore the recovery backup before continuing",
+                draft.uid
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_deleted_asset_backup(
+    ctx: &Context,
+    conflicts: &[StoredConflict],
+) -> Result<Option<PathBuf>> {
+    if !conflicts
+        .iter()
+        .any(|item| matches!(item.server, RecoveryValue::DeletedAsset { .. }))
+    {
+        return Ok(None);
+    }
+    let (backup, catalogue) = open_recovery_backup(ctx)?.ok_or_else(|| {
+        SyncError::Integrity("deleted asset recovery requires the original catalogue backup".into())
+    })?;
+    verify_deleted_asset_drafts(&catalogue, conflicts)?;
+    Ok(Some(backup))
 }
 
 pub(crate) fn recovery_phase(ctx: &Context) -> Result<Option<String>> {
@@ -685,6 +830,10 @@ pub(crate) fn staged_snapshot(ctx: &Context) -> Result<Option<RecoveryRecord>> {
 }
 
 pub(crate) fn recovery_backup(ctx: &Context) -> Result<Option<PathBuf>> {
+    Ok(open_recovery_backup(ctx)?.map(|(path, _)| path))
+}
+
+fn open_recovery_backup(ctx: &Context) -> Result<Option<(PathBuf, icatalog_catalog::Catalog)>> {
     if !companion_exists(ctx)? {
         return Ok(None);
     }
@@ -756,7 +905,7 @@ pub(crate) fn recovery_backup(ctx: &Context) -> Result<Option<PathBuf>> {
             "sync recovery backup belongs to a different catalogue; preserve it and restore the correct backup".into(),
         ));
     }
-    Ok(Some(backup))
+    Ok(Some((backup, backup_catalogue)))
 }
 
 fn decode_backup_path(ctx: &Context, bytes: &[u8]) -> Result<PathBuf> {
@@ -876,7 +1025,12 @@ mod tests {
             ctx,
             SnapshotRecovery {
                 catalogue_id: "resolution",
-                conflicts: &[("asset:one".into(), draft(local_rating), draft(5))],
+                conflicts: &[StoredConflict {
+                    key: "asset:one".into(),
+                    local: draft(local_rating),
+                    server: RecoveryValue::Change(draft(5)),
+                    choices: Vec::new(),
+                }],
                 staged_name: None,
                 backup_path: None,
                 local_generation: 2,
@@ -927,7 +1081,7 @@ mod tests {
             &session,
             Some("conflicts"),
             &reviewed,
-            &[("asset:one".into(), draft(2))],
+            &[("asset:one".into(), RecoveryValue::Change(draft(2)))],
         )
         .unwrap_err();
         assert!(error
@@ -937,7 +1091,7 @@ mod tests {
         assert!(resolution_records(&ctx).unwrap().is_empty());
 
         let current = conflicts(&ctx).unwrap();
-        let prepared = [("asset:one".into(), draft(5))];
+        let prepared = [("asset:one".into(), RecoveryValue::Change(draft(5)))];
         prepare_resolution(&ctx, &session, Some("conflicts"), &current, &prepared).unwrap();
         let error = choose(&other, &session, "asset:one", "rating", "local").unwrap_err();
         assert!(error.to_string().contains("retry apply before changing"));

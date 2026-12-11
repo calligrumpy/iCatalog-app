@@ -470,6 +470,7 @@ fn conflict_resolver_exposes_field_choices_and_combines_only_list_values() {
                     field: "label".into(),
                     value: icatalog_engine::SyncValue::Integer(2),
                 }],
+                deleted_asset_draft: None,
             }],
             session_id: Some("session-1".into()),
             total_conflicts: 30,
@@ -516,6 +517,7 @@ fn conflict_resolver_exposes_field_choices_and_combines_only_list_values() {
                         display_name: "Blue.bmp".into(),
                         fields: vec![],
                         shared: vec![],
+                        deleted_asset_draft: None,
                     }],
                     applied: false,
                     recovery_backup: None,
@@ -552,6 +554,7 @@ fn collection_deletion_conflict_names_the_two_outcomes() {
                 choice: None,
             }],
             shared: vec![],
+            deleted_asset_draft: None,
         }],
         session_id: Some("session-1".into()),
         total_conflicts: 1,
@@ -592,6 +595,7 @@ fn successful_resolution_clears_page_and_restores_editing() {
         display_name: "Red.bmp".into(),
         fields: vec![],
         shared: vec![],
+        deleted_asset_draft: None,
     }];
     h.state_mut().sync_job = Some(sync_ui::SyncJob {
         path: fixture.path(),
@@ -636,6 +640,7 @@ fn ordinary_sync_after_applied_recovery_clears_cached_conflicts() {
         display_name: "Red.bmp".into(),
         fields: vec![],
         shared: vec![],
+        deleted_asset_draft: None,
     }];
     h.state_mut().sync_job = Some(sync_ui::SyncJob {
         path: fixture.path(),
@@ -669,6 +674,7 @@ fn reopening_conflicts_reloads_saved_page_before_apply() {
         display_name: "Red.bmp".into(),
         fields: vec![],
         shared: vec![],
+        deleted_asset_draft: None,
     }];
     h.state_mut().recovery_page = 1;
     h.state_mut().recovery_total_conflicts = 26;
@@ -1081,6 +1087,79 @@ fn conflicts_show_backup_and_keys_then_refresh_visible_annotations() {
         5
     );
     assert!(h.get_by_label("Resolve later").rect().bottom() < 600.0);
+}
+
+#[test]
+fn deleted_asset_conflict_can_be_reopened_and_accepted() {
+    let fixture = Fixture::new();
+    let url = server(fixture.path());
+    let mut h = fixture.harness([800.0, 600.0]);
+    connect(
+        &mut h,
+        &url,
+        fixture.dir.path().join("deleted-asset.sqlite"),
+    );
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    let mut params = edit_params(1, "rating", "4");
+    params
+        .set("label", "3")
+        .set("keyword-exact", "offline draft");
+    h.state_mut().run_command("edit", &params);
+    settle(&mut h);
+    let canonical = Context::open(fixture.path()).unwrap();
+    canonical.catalog().delete_asset(1).unwrap();
+
+    sync_now(&mut h);
+    let backup_path = h
+        .state()
+        .conflict_dialog
+        .as_ref()
+        .unwrap()
+        .recovery_backup
+        .clone()
+        .unwrap();
+    assert!(h
+        .get_all_by_label("Asset · Red.bmp")
+        .any(|node| node.rect().is_positive()));
+    assert!(h.get_by_label("offline draft").rect().is_positive());
+    assert!(h
+        .get_by_label("Your saved annotations in the recovery backup")
+        .rect()
+        .is_positive());
+    assert!(h
+        .query_by_label("Keep your saved edits for existence")
+        .is_none());
+    assert!(h
+        .get_by_label("Apply choices and sync")
+        .accesskit_node()
+        .is_disabled());
+    h.get_by_label("Resolve later").click();
+    settle(&mut h);
+    assert!(h.state().conflict_dialog.is_none());
+    assert!(!h.state().can_edit_catalogue());
+    h.state_mut().show_conflict_resolution();
+    settle(&mut h);
+    h.get_by_label("Accept server deletion").click();
+    settle(&mut h);
+    assert!(!h
+        .get_by_label("Apply choices and sync")
+        .accesskit_node()
+        .is_disabled());
+    h.get_by_label("Apply choices and sync").click();
+    settle(&mut h);
+
+    assert!(h.state().conflict_dialog.is_none());
+    assert!(h.state().can_edit_catalogue());
+    assert!(h
+        .state()
+        .ctx
+        .catalog()
+        .asset_by_uid("red")
+        .unwrap()
+        .is_none());
+    let backup = Context::open_read_only(backup_path).unwrap();
+    assert_eq!(backup.catalog().annotation(1).unwrap().unwrap().rating, 4);
 }
 
 #[test]

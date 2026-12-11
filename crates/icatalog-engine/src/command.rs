@@ -124,6 +124,9 @@ pub struct SyncConflict {
     pub display_name: String,
     pub fields: Vec<SyncFieldConflict>,
     pub shared: Vec<SyncSharedField>,
+    /// Saved local annotations for an asset deleted on the server. The only
+    /// available resolution is to accept the server's deletion.
+    pub deleted_asset_draft: Option<Vec<SyncSharedField>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,9 +306,18 @@ fn render_resolve(result: &SyncResolveResult) -> String {
             "\nSession: {session} (pass --session-id {session} to show, choose or apply)."
         ));
     }
+    if let Some(backup) = &result.recovery_backup {
+        out.push_str(&format!("\nRecovery backup: {}", backup.display()));
+    }
     if result.recovery_pending {
+        let guidance = match result.recovery_phase.as_deref() {
+            Some("snapshot_ready") => "Run `sync-resolve --action recover`.",
+            Some("applying") => "Retry `sync-resolve --action apply` with the same session ID.",
+            Some("applied" | "retry") => "Run sync again.",
+            _ => "Inspect the recovery state before editing.",
+        };
         out.push_str(&format!(
-            "\nInterrupted sync recovery is pending{}; run `sync-resolve recover` before editing.",
+            "\nInterrupted sync recovery is pending{}. {guidance}",
             result
                 .recovery_phase
                 .as_deref()
@@ -331,6 +343,17 @@ fn render_resolve(result: &SyncResolveResult) -> String {
                 SyncEntityKind::Collection => "collection",
             }
         ));
+        if let Some(draft) = &conflict.deleted_asset_draft {
+            out.push_str("\n  The server removed this asset from the catalogue. The original media file may still exist.\n  Your saved annotations are in the recovery backup:");
+            for field in draft {
+                out.push_str(&format!(
+                    "\n    {}={}",
+                    field.field,
+                    render_sync_value(&field.value)
+                ));
+            }
+            out.push_str("\n  Accept server deletion with --field existence --choice server.");
+        }
         for field in &conflict.fields {
             out.push_str(&format!(
                 "\n  {}: local={}, server={}{}",

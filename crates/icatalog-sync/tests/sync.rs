@@ -1,6 +1,8 @@
 //! Real HTTP v2 replication and recovery checks, with synthetic catalogues only.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use icatalog_engine::{Context, Params};
+use icatalog_engine::{
+    Context, Outcome, Params, SyncChoice, SyncOutcome, SyncResolveResult, SyncValue,
+};
 use icatalog_sync::{
     client::{self, SyncAction},
     transport::{HttpResponse, Transport, UreqTransport},
@@ -2163,6 +2165,22 @@ fn apply_source(context: &mut Context, args: &[(&str, &str)]) {
     icatalog_engine::dispatch(context, "source", &params).unwrap();
 }
 
+fn resolve(
+    context: &mut Context,
+    args: &[(&str, &str)],
+) -> icatalog_engine::Result<SyncResolveResult> {
+    let mut params = Params::new();
+    for (name, value) in args {
+        params.set(*name, *value);
+    }
+    let Outcome::Sync(SyncOutcome::Resolve(result)) =
+        icatalog_sync::dispatch_guarded(context, "sync-resolve", &params)?
+    else {
+        panic!("expected resolver outcome");
+    };
+    Ok(result)
+}
+
 #[test]
 fn canonical_source_changes_replicate_and_removal_preserves_a_conflicting_edit() {
     let dir = temp_dir("canonical-source-management");
@@ -2225,31 +2243,197 @@ fn canonical_source_changes_replicate_and_removal_preserves_a_conflicting_edit()
         new.join("generated.bmp").canonicalize().unwrap()
     );
 
-    command(&mut local, "edit", &[("id", "1"), ("rating", "5")]);
-    let before = std::fs::read(local.path()).unwrap();
+    command(
+        &mut local,
+        "edit",
+        &[
+            ("id", "1"),
+            ("rating", "5"),
+            ("label", "3"),
+            ("keyword", "offline"),
+        ],
+    );
+    let local_path = local.path().to_path_buf();
+    let draft = std::fs::read(&local_path).unwrap();
     apply_source(
         &mut server,
         &[("action", "forget"), ("id", "1"), ("assets", "remove")],
     );
-    // The existing conflict workflow cannot resolve an absent server entity.
-    // It must stop the pull and retain the edit in the live replica.
+    let key = format!("asset:{}", asset.uid);
+
+    // A journal write failure must leave the catalogue that owns the draft in place.
+    local.set_sync_required(true).unwrap();
+    let companion = local.sync_state_path().unwrap();
+    let journal = rusqlite::Connection::open(&companion).unwrap();
+    journal
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS sync_conflict(
+                key TEXT PRIMARY KEY, local_record BLOB NOT NULL, server_record BLOB NOT NULL
+             );
+             CREATE TRIGGER fail_conflict_insert BEFORE INSERT ON sync_conflict
+             BEGIN SELECT RAISE(ABORT, 'failed to save reviewed draft'); END;",
+        )
+        .unwrap();
+    drop(journal);
     let error = client::sync_once(&mut local, &UreqTransport::new(), &url).unwrap_err();
-    let message = error.to_string();
-    assert!(message.contains(&asset.uid), "{message}");
-    assert!(message.contains("pending annotation edits"), "{message}");
     assert!(
-        message.contains("absent from the server catalogue"),
-        "{message}"
+        error.to_string().contains("failed to save reviewed draft"),
+        "{error}"
     );
-    assert!(
-        message.contains("The local catalogue was kept"),
-        "{message}"
+    assert_eq!(std::fs::read(&local_path).unwrap(), draft);
+    let journal = rusqlite::Connection::open(&companion).unwrap();
+    journal
+        .execute_batch("DROP TRIGGER fail_conflict_insert;")
+        .unwrap();
+    drop(journal);
+
+    let report = sync(&mut local, &url);
+    assert_eq!(report.conflicts, [key.as_str()]);
+    let backup = report.backup.unwrap();
+    assert_eq!(std::fs::read(&backup).unwrap(), draft);
+    drop(local);
+
+    // Recreate both filesystem states on either side of the atomic swap.
+    let journal = rusqlite::Connection::open(&companion).unwrap();
+    let stage_name: String = journal
+        .query_row("SELECT staged_path FROM sync_recovery", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let stage = dir.join(stage_name);
+    std::fs::copy(&local_path, &stage).unwrap();
+    std::fs::write(&local_path, &draft).unwrap();
+    for installed in [false, true] {
+        journal
+            .execute("UPDATE sync_recovery SET phase='snapshot_ready'", [])
+            .unwrap();
+        let mut local = Context::open_existing(&local_path).unwrap();
+        assert_eq!(
+            local.catalog().asset_by_uid(&asset.uid).unwrap().is_none(),
+            installed
+        );
+        assert_eq!(
+            resolve(&mut local, &[("action", "list")])
+                .unwrap()
+                .recovery_phase
+                .as_deref(),
+            Some("snapshot_ready")
+        );
+        let recovered = resolve(&mut local, &[("action", "recover")]).unwrap();
+        assert!(recovered.recovered);
+        assert_eq!(recovered.recovery_phase.as_deref(), Some("conflicts"));
+        assert_eq!(recovered.conflicts[0].key, key);
+        assert!(local.sync_required().unwrap());
+        assert!(local.catalog().asset_by_uid(&asset.uid).unwrap().is_none());
+    }
+    drop(journal);
+
+    let mut local = Context::open_existing(&local_path).unwrap();
+    assert!(local.catalog().asset_by_uid(&asset.uid).unwrap().is_none());
+    assert!(local.sync_required().unwrap());
+    let listed = resolve(&mut local, &[("action", "list")]).unwrap();
+    assert_eq!(listed.recovery_backup.as_deref(), Some(backup.as_path()));
+    let session = listed.session_id.unwrap();
+    let details = resolve(
+        &mut local,
+        &[("action", "show"), ("session-id", &session), ("key", &key)],
+    )
+    .unwrap();
+    let [conflict] = details.conflicts.as_slice() else {
+        panic!("expected one deleted asset conflict");
+    };
+    assert_eq!(conflict.key, key);
+    assert_eq!(conflict.display_name, "generated.bmp");
+    assert_eq!(conflict.fields.len(), 1);
+    assert_eq!(conflict.fields[0].field, "existence");
+    assert_eq!(conflict.fields[0].choice, None);
+    let values: Vec<_> = conflict
+        .deleted_asset_draft
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|field| (field.field.as_str(), field.value.clone()))
+        .collect();
+    assert!(values.contains(&("rating", SyncValue::Integer(5))));
+    assert!(values.contains(&("label", SyncValue::Integer(3))));
+    assert!(values.contains(&("keywords", SyncValue::Set(vec!["offline".into()]))));
+
+    let apply = [
+        ("action", "apply"),
+        ("session-id", session.as_str()),
+        ("url", &url),
+    ];
+    assert!(resolve(&mut local, &apply).is_err());
+    assert!(resolve(
+        &mut local,
+        &[
+            ("action", "apply"),
+            ("session-id", "stale-session"),
+            ("url", &url)
+        ]
+    )
+    .is_err());
+    for (session_id, field, choice) in [
+        ("stale-session", "existence", "server"),
+        (&session, "existence", "local"),
+        (&session, "existence", "combined"),
+        (&session, "rating", "server"),
+    ] {
+        assert!(resolve(
+            &mut local,
+            &[
+                ("action", "choose"),
+                ("session-id", session_id),
+                ("key", &key),
+                ("field", field),
+                ("choice", choice),
+            ],
+        )
+        .is_err());
+    }
+    let _ = client::sync_once(&mut local, &UreqTransport::new(), &url);
+    let listed = resolve(&mut local, &[("action", "list")]).unwrap();
+    assert_eq!(listed.session_id.as_deref(), Some(session.as_str()));
+    assert!(!listed.all_choices_made);
+    assert!(local.sync_required().unwrap());
+    let chosen = resolve(
+        &mut local,
+        &[
+            ("action", "choose"),
+            ("session-id", &session),
+            ("key", &key),
+            ("field", "existence"),
+            ("choice", "server"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        chosen.conflicts[0].fields[0].choice,
+        Some(SyncChoice::Server)
     );
-    assert_eq!(std::fs::read(local.path()).unwrap(), before);
-    assert_eq!(local.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    assert!(chosen.all_choices_made);
+
+    // A structurally valid backup of the same catalogue is insufficient if it
+    // lacks the reviewed annotation draft.
+    let modified = Context::open_existing(&backup).unwrap();
+    let mut rating = modified.catalog().annotation(1).unwrap().unwrap();
+    rating.rating = 4;
+    modified.catalog().set_annotation(&rating).unwrap();
+    drop(modified);
+    assert!(resolve(&mut local, &apply).is_err());
+    assert!(local.sync_required().unwrap());
+    assert!(local.catalog().asset_by_uid(&asset.uid).unwrap().is_none());
+    std::fs::write(&backup, &draft).unwrap();
+    assert!(resolve(&mut local, &apply).unwrap().applied);
+    assert!(!local.sync_required().unwrap());
+    assert!(resolve(&mut local, &[("action", "list")])
+        .unwrap()
+        .conflicts
+        .is_empty());
+    assert_eq!(std::fs::read(&backup).unwrap(), draft);
     assert!(server.catalog().asset(asset.id).unwrap().is_none());
     assert!(server.catalog().all_sources().unwrap().is_empty());
-    assert!(new.join("generated.bmp").is_file());
+    assert_eq!(std::fs::read(new.join("generated.bmp")).unwrap(), bmp());
 }
 
 #[test]
@@ -2279,20 +2463,147 @@ fn offline_edit_cannot_overwrite_a_reimported_asset_at_the_same_revision() {
     let replacement = server.catalog().annotation_states().unwrap().remove(0);
     assert_eq!(replacement.revision, original.revision);
 
-    let result = client::sync_once(&mut local, &UreqTransport::new(), &url);
-    assert_eq!(server.catalog().annotation(1).unwrap().unwrap().rating, 3);
-    let error = result.unwrap_err().to_string();
-    assert!(error.contains(&original.uid), "{error}");
-    assert!(
-        error.contains("absent from the server catalogue"),
-        "{error}"
-    );
+    let key = format!("asset:{}", original.uid);
+    let report = sync(&mut local, &url);
+    assert_eq!(report.conflicts, [key.as_str()]);
     assert_ne!(original.uid, replacement.uid);
     // A replica from before the upgrade may still refer to the content hash,
     // or to a hash with a numeric suffix, after its row has been forgotten.
     assert!(!replacement.uid.starts_with("sha256:"));
-    assert_eq!(std::fs::read(local.path()).unwrap(), draft);
-    assert_eq!(local.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    assert_eq!(std::fs::read(report.backup.unwrap()).unwrap(), draft);
+    assert_eq!(
+        local.catalog().annotation_states().unwrap().as_slice(),
+        std::slice::from_ref(&replacement)
+    );
+    let session = resolve(&mut local, &[("action", "list")])
+        .unwrap()
+        .session_id
+        .unwrap();
+    resolve(
+        &mut local,
+        &[
+            ("action", "choose"),
+            ("session-id", &session),
+            ("key", &key),
+            ("field", "existence"),
+            ("choice", "server"),
+        ],
+    )
+    .unwrap();
+    assert!(
+        resolve(
+            &mut local,
+            &[("action", "apply"), ("session-id", &session), ("url", &url)],
+        )
+        .unwrap()
+        .applied
+    );
+    assert!(local
+        .catalog()
+        .asset_by_uid(&original.uid)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        local.catalog().annotation_states().unwrap().as_slice(),
+        std::slice::from_ref(&replacement)
+    );
+    assert_eq!(server.catalog().annotation_states().unwrap(), [replacement]);
+    assert_eq!(std::fs::read(media.join("generated.bmp")).unwrap(), bmp());
+}
+
+#[test]
+fn deleted_asset_and_annotation_conflicts_finish_together_after_an_offline_apply() {
+    let dir = temp_dir("deleted-asset-mixed-conflict");
+    let (server_path, url) = seed(&dir);
+    let mut server = Context::open_existing(&server_path).unwrap();
+    let mut local = replica(&server_path, "mixed.sqlite", &url);
+    command(&mut local, "edit", &[("id", "1"), ("rating", "5")]);
+    command(&mut local, "edit", &[("id", "2"), ("rating", "2")]);
+    command(&mut server, "edit", &[("id", "2"), ("rating", "4")]);
+    for (context, asset) in [(&mut local, "1"), (&mut server, "2")] {
+        command(
+            context,
+            "collection",
+            &[("action", "add"), ("id", "1"), ("asset", asset)],
+        );
+    }
+    server
+        .catalog()
+        .connection()
+        .execute("DELETE FROM asset WHERE uid='one'", [])
+        .unwrap();
+
+    let report = sync(&mut local, &url);
+    assert_eq!(report.conflicts.len(), 3);
+    let backup = report.backup.unwrap();
+    let listed = resolve(&mut local, &[("action", "list")]).unwrap();
+    assert_eq!(listed.total_conflicts, 3);
+    let collection_key = listed
+        .conflicts
+        .iter()
+        .find(|conflict| conflict.display_name == "Manual")
+        .unwrap()
+        .key
+        .clone();
+    let session = listed.session_id.unwrap();
+    let choose = |context: &mut Context, key: &str, field: &str, choice: &str| {
+        resolve(
+            context,
+            &[
+                ("action", "choose"),
+                ("session-id", &session),
+                ("key", key),
+                ("field", field),
+                ("choice", choice),
+            ],
+        )
+        .unwrap()
+    };
+    assert!(!choose(&mut local, "asset:one", "existence", "server").all_choices_made);
+    assert!(!choose(&mut local, "asset:two", "rating", "local").all_choices_made);
+    assert!(choose(&mut local, &collection_key, "members", "local").all_choices_made);
+    assert!(resolve(
+        &mut local,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)]
+    )
+    .is_err());
+    assert_eq!(local.catalog().annotation(2).unwrap().unwrap().rating, 4);
+    assert!(choose(&mut local, &collection_key, "members", "server").all_choices_made);
+    assert!(resolve(
+        &mut local,
+        &[
+            ("action", "apply"),
+            ("session-id", &session),
+            ("url", "http://127.0.0.1:1"),
+        ],
+    )
+    .is_err());
+    assert!(local.sync_required().unwrap());
+    assert_eq!(local.catalog().annotation(2).unwrap().unwrap().rating, 2);
+    assert_eq!(server.catalog().annotation(2).unwrap().unwrap().rating, 4);
+    let local_path = local.path().to_path_buf();
+    drop(local);
+
+    let mut local = Context::open_existing(&local_path).unwrap();
+    let pending = resolve(&mut local, &[("action", "list")]).unwrap();
+    assert_eq!(pending.session_id.as_deref(), Some(session.as_str()));
+    assert!(pending.all_choices_made);
+    assert_eq!(pending.recovery_backup.as_deref(), Some(backup.as_path()));
+    assert!(sync(&mut local, &url).conflicts.is_empty());
+    assert!(!local.sync_required().unwrap());
+    assert!(local.catalog().asset_by_uid("one").unwrap().is_none());
+    assert_eq!(server.catalog().annotation(2).unwrap().unwrap().rating, 2);
+    let manual = local
+        .catalog()
+        .collection_states()
+        .unwrap()
+        .into_iter()
+        .find(|collection| collection.name == "Manual")
+        .unwrap();
+    assert_eq!(manual.members, ["two"]);
+    let backup = Context::open_read_only(backup).unwrap();
+    assert_eq!(backup.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    assert_eq!(backup.catalog().annotation(2).unwrap().unwrap().rating, 2);
 }
 
 struct GetOnly {

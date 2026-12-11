@@ -11,6 +11,7 @@ use icatalog_engine::{
 
 use crate::client::{self, SyncAction, SyncReport};
 use crate::error::SyncError;
+use crate::journal::{self, RecoveryValue};
 use crate::server;
 use crate::transport::UreqTransport;
 
@@ -341,6 +342,11 @@ impl Command for SyncResolve {
                     .ok_or_else(|| {
                         EngineError::BadParam("field is not conflicted for this entity".into())
                     })?;
+                if item.deleted_asset_draft.is_some() && choice != "server" {
+                    return Err(EngineError::BadParam(
+                        "choose Accept server deletion for this asset".into(),
+                    ));
+                }
                 if choice == "combined" && !matches!(value.local, SyncValue::Set(_)) {
                     return Err(EngineError::BadParam(
                         "combined is available only for keyword or manual membership sets".into(),
@@ -447,28 +453,26 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
     let base = params.require("url")?.trim().to_owned();
     validate_base(&base)?;
     let transport = UreqTransport::from_params(params, &base)?;
-    {
+    let deleted_asset_backup = {
         let tx = rusqlite::Transaction::new_unchecked(
             ctx.catalog().connection(),
             rusqlite::TransactionBehavior::Immediate,
         )
         .map_err(icatalog_catalog::CatalogError::from)?;
-        apply_reviewed_conflicts(ctx, params)?;
+        ctx.verify_open_catalogue_path()?;
+        let backup = apply_reviewed_conflicts(ctx, params)?;
         tx.commit().map_err(icatalog_catalog::CatalogError::from)?;
-    }
-    crate::journal::set_phase(ctx, "applied")?;
+        backup
+    };
+    journal::mark_applied(ctx, params.require("session-id")?)?;
     match client::sync_once_with_requirement(ctx, &transport, &base, true) {
         Ok(report) => {
-            if report.conflicts.is_empty() {
-                crate::journal::clear_conflicts(ctx)?;
-                ctx.set_sync_required(false)?;
-            }
             let session = crate::journal::session_id(ctx)?;
             let mut conflicts = journal_conflicts(ctx)?;
             let total = conflicts.len();
             let page_size = 50;
             conflicts.truncate(page_size);
-            Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
+            let mut result = resolve_result(
                 ctx,
                 session.as_deref(),
                 conflicts,
@@ -476,13 +480,20 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
                 0,
                 page_size,
                 total,
-            )?)))
+            )?;
+            if result.applied && deleted_asset_backup.is_some() {
+                result.recovery_backup = deleted_asset_backup;
+            }
+            Ok(Outcome::Sync(SyncOutcome::Resolve(result)))
         }
         Err(error) => Err(error.into()),
     }
 }
 
-fn apply_reviewed_conflicts(ctx: &Context, params: &Params) -> EngineResult<()> {
+fn apply_reviewed_conflicts(
+    ctx: &Context,
+    params: &Params,
+) -> EngineResult<Option<std::path::PathBuf>> {
     validate_action_session(ctx, params)?;
     let phase = crate::journal::recovery_phase(ctx)?;
     if phase.as_deref() == Some("retry") {
@@ -494,7 +505,8 @@ fn apply_reviewed_conflicts(ctx: &Context, params: &Params) -> EngineResult<()> 
             "there are no unresolved sync conflicts".into(),
         ));
     }
-    let resuming = phase.as_deref() == Some("applying");
+    let backup = journal::verify_deleted_asset_backup(ctx, &stored)?;
+    let resuming = matches!(phase.as_deref(), Some("applying" | "applied"));
     let merged = if resuming {
         crate::journal::resolution_records(ctx)?
     } else {
@@ -522,7 +534,18 @@ fn apply_reviewed_conflicts(ctx: &Context, params: &Params) -> EngineResult<()> 
                             conflict.field, item.key
                         ))
                     })?;
-                apply_field_choice(&mut value, &item.local, &conflict.field, choice)?;
+                match &mut value {
+                    RecoveryValue::Change(value) => {
+                        apply_field_choice(value, &item.local, &conflict.field, choice)?;
+                    }
+                    RecoveryValue::DeletedAsset { .. }
+                        if conflict.field == "existence" && choice == "server" => {}
+                    RecoveryValue::DeletedAsset { .. } => {
+                        return Err(EngineError::BadParam(
+                            "choose Accept server deletion for this asset".into(),
+                        ))
+                    }
+                }
             }
             merged.push((item.key.clone(), value));
         }
@@ -540,26 +563,49 @@ fn apply_reviewed_conflicts(ctx: &Context, params: &Params) -> EngineResult<()> 
         ));
     }
     for (item, (key, prepared)) in stored.iter().zip(&merged) {
-        if key != &item.key || key != &prepared.key() {
+        if key != &item.key {
             return Err(EngineError::Internal(
                 "prepared resolution does not match the conflict".into(),
             ));
         }
-        let valid = match active.get(&item.key) {
-            Some(expected) => expected.same_value(&item.server) || expected.same_value(prepared),
-            None => {
+        let valid = match (&item.server, prepared, active.get(&item.key)) {
+            (RecoveryValue::DeletedAsset { .. }, RecoveryValue::DeletedAsset { .. }, None) => {
+                item.server == *prepared
+                    && choice_for(&item.choices, "existence") == Some(SyncChoice::Server)
+            }
+            (RecoveryValue::Change(server), RecoveryValue::Change(prepared), Some(expected)) => {
+                expected.same_value(server) || expected.same_value(prepared)
+            }
+            (RecoveryValue::Change(_), RecoveryValue::Change(prepared), None) => {
                 resuming
                     && matches!(
                         prepared.value,
                         crate::delta::Value::CollectionDeletion { .. }
                     )
             }
+            _ => false,
         };
         if !valid {
             return Err(EngineError::Unsupported(
                 "catalogue changed since the conflict was reviewed; sync again before resolving"
                     .into(),
             ));
+        }
+        if let RecoveryValue::Change(crate::delta::Change {
+            value: crate::delta::Value::Collection(collection),
+            ..
+        }) = prepared
+        {
+            if collection
+                .members
+                .iter()
+                .any(|uid| !active.contains_key(&format!("asset:{uid}")))
+            {
+                return Err(EngineError::Unsupported(format!(
+                    "the chosen members for {} include an asset absent from the catalogue; choose the server membership before applying",
+                    collection.name
+                )));
+            }
         }
     }
     if !resuming {
@@ -572,7 +618,10 @@ fn apply_reviewed_conflicts(ctx: &Context, params: &Params) -> EngineResult<()> 
         )?;
     }
     let now = icatalog_engine::utc_now_iso8601();
-    for (_, change) in &merged {
+    for (_, value) in &merged {
+        let RecoveryValue::Change(change) = value else {
+            continue;
+        };
         if active
             .get(&change.key())
             .is_some_and(|v| v.same_value(change))
@@ -593,7 +642,7 @@ fn apply_reviewed_conflicts(ctx: &Context, params: &Params) -> EngineResult<()> 
             }
         }
     }
-    Ok(())
+    Ok(backup)
 }
 
 fn apply_field_choice(
@@ -772,7 +821,43 @@ pub(crate) fn journal_conflicts(ctx: &Context) -> EngineResult<Vec<SyncConflict>
     for item in stored {
         let mut fields = Vec::new();
         let mut shared = Vec::new();
-        match (&item.local.value, &item.server.value) {
+        let server = match &item.server {
+            RecoveryValue::Change(server) => server,
+            RecoveryValue::DeletedAsset { name } => {
+                let crate::delta::Value::Annotation(local) = &item.local.value else {
+                    return Err(EngineError::Internal("invalid deleted asset draft".into()));
+                };
+                out.push(SyncConflict {
+                    key: item.key,
+                    kind: SyncEntityKind::Asset,
+                    display_name: name.clone(),
+                    fields: vec![SyncFieldConflict {
+                        field: "existence".into(),
+                        local: SyncValue::Text("present".into()),
+                        server: SyncValue::Text("deleted".into()),
+                        choice: choice_for(&item.choices, "existence")
+                            .filter(|choice| *choice == SyncChoice::Server),
+                    }],
+                    shared: Vec::new(),
+                    deleted_asset_draft: Some(vec![
+                        SyncSharedField {
+                            field: "rating".into(),
+                            value: SyncValue::Integer(local.rating),
+                        },
+                        SyncSharedField {
+                            field: "label".into(),
+                            value: SyncValue::Integer(local.label),
+                        },
+                        SyncSharedField {
+                            field: "keywords".into(),
+                            value: SyncValue::Set(local.keywords.clone()),
+                        },
+                    ]),
+                });
+                continue;
+            }
+        };
+        match (&item.local.value, &server.value) {
             (crate::delta::Value::Annotation(local), crate::delta::Value::Annotation(server)) => {
                 for (field, a, b) in [
                     (
@@ -1096,7 +1181,7 @@ pub(crate) fn journal_conflicts(ctx: &Context) -> EngineResult<Vec<SyncConflict>
                 .map(|asset| bounded_display_name(&asset.name))
                 .unwrap_or_else(|| bounded_display_name(&annotation.uid)),
             crate::delta::Value::Collection(collection) => bounded_display_name(&collection.name),
-            crate::delta::Value::CollectionDeletion { .. } => match &item.server.value {
+            crate::delta::Value::CollectionDeletion { .. } => match &server.value {
                 crate::delta::Value::Collection(collection) => {
                     bounded_display_name(&collection.name)
                 }
@@ -1109,6 +1194,7 @@ pub(crate) fn journal_conflicts(ctx: &Context) -> EngineResult<Vec<SyncConflict>
             display_name,
             fields,
             shared,
+            deleted_asset_draft: None,
         });
     }
     Ok(out)

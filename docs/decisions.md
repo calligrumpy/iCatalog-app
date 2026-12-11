@@ -2019,3 +2019,14 @@ verification. It maps behavior to entry points and existing assertions, proposes
 specific regression scenarios and runs relevant checks using disposable data.
 It reports defects and platform gaps to the coordinator, who owns test and fix
 implementation. This does not replace the existing independent review roles.
+
+## D151 — Review offline edits to an asset deleted on the server (2026-12-11)
+
+Record a deleted-asset conflict when the verified server snapshot lacks the UID
+of an asset with pending annotation edits. Save its bounded display name and draft
+in the companion journal and back up the replica before replacement. The CLI and
+desktop expose one explicit choice to accept the server deletion. Apply verifies
+the reviewed UID and backup before completing sync, preserving the backup.
+A reimported asset keeps its independent identity and annotations. The journal
+record is local to the client and older clients reject it during conflict
+inspection. The catalogue schema and sync protocol are unchanged.

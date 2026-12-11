@@ -336,7 +336,15 @@ icatalog sync-resolve Library.icatalog --action choose --session-id SESSION --ke
 icatalog sync-resolve Library.icatalog --action apply --session-id SESSION --url https://nas:8443
 ```
 
-Use `--action choose` for every differing field, with `--choice local`, `server` or `combined`; the combined choice is supported for keyword and manual member sets. Later `list` pages can include the same `--session-id`. Stale session IDs are rejected. `apply` also accepts `--token-file` and `--ca-file`, applies all saved choices transactionally and immediately retries sync. The journal is stored in `<catalogue>.sync-state.sqlite` and remains available after a failed attempt. Conflicts for entities deleted from the server currently stop with local work preserved and cannot be resolved through this workflow. Do not replace the current copy with a stale backup; that can reproduce the same conflict.
+Use `--action choose` for every differing field, with `--choice local`, `server` or `combined` where offered. The combined choice is supported for keyword and manual member sets. Later `list` pages can include the same `--session-id`. Stale session IDs are rejected. `apply` also accepts `--token-file` and `--ca-file`, applies all saved choices transactionally and immediately retries sync. The journal is stored in `<catalogue>.sync-state.sqlite` and remains available after a failed attempt. Replacing the current copy with a stale backup can reproduce the same conflict.
+
+If the server removed an asset you edited offline, review the saved rating,
+label and keywords alongside the backup path. Choose **Accept server deletion**
+and then **Apply choices and sync**. In the CLI, use `--field existence
+--choice server` with the asset key and session ID, then run `apply`.
+The active replica follows the server catalogue and your offline annotations
+remain in the backup. The original media file may still exist. Keep the backup
+and use an updated client until recovery completes.
 
 If you need to map a reported conflict key to a filename or Collection name, these optional read-only queries require the separate `sqlite3` command. Replace `ASSET_UID` with the part after `asset:` or `COLLECTION_UID` with the part after `collection:` in the reported key; replace the backup path too:
 

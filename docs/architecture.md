@@ -319,6 +319,11 @@ can remember token/CA file paths only when the user enables that option; token
 contents are never persisted. Schema migrations and server protocol do not
 change.
 
+D151 records a server-deleted asset in the companion journal with its stable
+key, local draft and bounded display name. The verified server snapshot
+replaces the replica after backup. L3 validates the backup and UID when the
+user accepts deletion, and L4 renders the saved draft and the single choice.
+
 ## 12. Sync transport security (D98)
 
 L3 owns token-file loading, URL validation, TLS configuration and HTTP

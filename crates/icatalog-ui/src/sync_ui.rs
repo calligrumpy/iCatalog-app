@@ -530,7 +530,12 @@ impl App {
             super::spacing::dialog(ui);
                 ui.set_width(650.0);
                 close = super::dialog::header(ui, "Resolve sync conflicts", self.worker.is_none());
-                ui.label("Review each conflict and choose the value to keep. Apply choices and sync sends them to the server.");
+                let selected_conflict = dialog.conflicts.get(dialog.selected_conflict);
+                if selected_conflict.is_some_and(|conflict| conflict.deleted_asset_draft.is_some()) {
+                    ui.label("Review the asset's saved annotations before accepting the server deletion.");
+                } else {
+                    ui.label("Review each conflict and choose the value to keep. Apply choices and sync sends them to the server.");
+                }
                 let url_label = ui.label("Server address");
                 ui.add_enabled_ui(self.worker.is_none(), |ui| {
                     if ui.add(egui::TextEdit::singleline(&mut dialog.url).hint_text("https://nas:8443").desired_width(f32::INFINITY)).labelled_by(url_label.id).changed() {
@@ -566,10 +571,31 @@ impl App {
                             }
                         }
                     });
-                    if let Some(conflict) = dialog.conflicts.get(dialog.selected_conflict) {
+                    if let Some(conflict) = selected_conflict {
                         columns[1].strong(format!("{} · {}", conflict_kind(conflict.kind), conflict.display_name));
                         columns[1].label(format!("Stable ID: {}", conflict.key));
                         egui::ScrollArea::vertical().max_height(220.0).show(&mut columns[1], |ui| {
+                            if let Some(draft) = &conflict.deleted_asset_draft {
+                                ui.label("The server removed this asset from the catalogue. The original media file may still exist.");
+                                ui.strong("Your saved annotations in the recovery backup");
+                                for field in draft {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(&field.field);
+                                        if matches!(&field.value, icatalog_engine::SyncValue::Set(items) if items.is_empty()) {
+                                            ui.label("None");
+                                        } else {
+                                            conflict_value(ui, &field.value, (&conflict.key, &field.field, "draft"), "saved annotation");
+                                        }
+                                    });
+                                }
+                                if let Some(field) = conflict.fields.iter().find(|field| field.field == "existence") {
+                                    let choice = icatalog_engine::SyncChoice::Server;
+                                    if ui.add_enabled(self.worker.is_none(), egui::Button::selectable(field.choice == Some(choice), "Accept server deletion")).clicked() {
+                                        choice_action = Some((conflict.key.clone(), field.field.clone(), choice));
+                                    }
+                                }
+                                return;
+                            }
                             for shared in &conflict.shared {
                                 ui.group(|ui| {
                                     ui.strong(format!("{} · shared value", shared.field));

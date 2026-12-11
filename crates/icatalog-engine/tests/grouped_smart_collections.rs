@@ -295,6 +295,7 @@ fn cli_conflict_details_show_differences_after_a_long_shared_rules_prefix() {
                 choice: None,
             }],
             shared: vec![],
+            deleted_asset_draft: None,
         }],
         applied: false,
         recovery_backup: None,

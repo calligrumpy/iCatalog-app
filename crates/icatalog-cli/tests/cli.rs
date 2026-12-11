@@ -815,3 +815,109 @@ fn clone_initialises_a_client_through_the_cli_without_init_or_a_manual_copy() {
     let nas = icatalog_engine::Context::open(server_path).unwrap();
     assert_eq!(nas.catalog().annotation(1).unwrap().unwrap().rating, 5);
 }
+
+#[test]
+fn cli_reviews_and_accepts_server_asset_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let server_path = dir.path().join("server.icatalog");
+    let mut server = icatalog_engine::Context::open(&server_path).unwrap();
+    icatalog_engine::dispatch(&mut server, "init", &icatalog_engine::Params::new()).unwrap();
+    server
+        .catalog()
+        .connection()
+        .execute_batch(
+            "INSERT INTO asset(uid,name,path) VALUES('deleted','Photo.jpg','/synthetic/Photo.jpg')",
+        )
+        .unwrap();
+    let listener = icatalog_sync::server::bind("127.0.0.1:0").unwrap();
+    let port = listener.server_addr().to_ip().unwrap().port();
+    std::thread::spawn(move || {
+        let _ = icatalog_sync::server::serve_loop(listener, &mut server);
+    });
+    let path = dir.path().join("local.icatalog");
+    let name = path.to_str().unwrap();
+    let url = format!("http://127.0.0.1:{port}");
+    let run = |args: &[&str]| {
+        let output = icatalog(args);
+        assert!(output.status.success(), "{args:?}: {}", s(&output.stderr));
+        s(&output.stdout)
+    };
+    run(&["clone", name, "--url", &url]);
+    run(&[
+        "edit",
+        name,
+        "--id",
+        "1",
+        "--rating",
+        "5",
+        "--label",
+        "3",
+        "--keyword-exact",
+        "offline draft",
+    ]);
+    let canonical = icatalog_engine::Context::open_existing(&server_path).unwrap();
+    canonical.catalog().delete_asset(1).unwrap();
+    run(&["sync", name, "--url", &url]);
+    let list = run(&["sync-resolve", name, "--action", "list"]);
+    let session = list
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("Session: ")
+                .and_then(|value| value.split_whitespace().next())
+        })
+        .unwrap();
+    let show = run(&[
+        "sync-resolve",
+        name,
+        "--action",
+        "show",
+        "--session-id",
+        session,
+        "--key",
+        "asset:deleted",
+    ]);
+    for value in [
+        "Photo.jpg",
+        "rating=5",
+        "label=3",
+        "keywords={offline draft}",
+        "Accept server deletion",
+    ] {
+        assert!(show.contains(value), "{show}");
+    }
+    let backup_path = show
+        .lines()
+        .find_map(|line| line.strip_prefix("Recovery backup: "))
+        .unwrap();
+    run(&[
+        "sync-resolve",
+        name,
+        "--action",
+        "choose",
+        "--session-id",
+        session,
+        "--key",
+        "asset:deleted",
+        "--field",
+        "existence",
+        "--choice",
+        "server",
+    ]);
+    let applied = run(&[
+        "sync-resolve",
+        name,
+        "--action",
+        "apply",
+        "--session-id",
+        session,
+        "--url",
+        &url,
+    ]);
+    assert!(
+        applied.contains("applied and synced successfully"),
+        "{applied}"
+    );
+    let backup = icatalog_engine::Context::open_read_only(backup_path).unwrap();
+    assert_eq!(backup.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    assert!(!run(&["list", name]).contains("Photo.jpg"));
+}

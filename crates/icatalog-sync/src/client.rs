@@ -1,6 +1,7 @@
 //! Push revision-checked user edits, then verify/back up/replace the replica.
 use crate::{
     delta,
+    journal::{self, RecoveryValue, StoredConflict},
     protocol::{CatalogueInfo, PATH_CATALOGUE, PATH_INFO},
     transport::Transport,
     util, Result, SyncError,
@@ -211,6 +212,7 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
             }
             util::verify_catalogue(backup, &current_id)?;
             util::verify_catalogue(&staged, &current_id)?;
+            journal::verify_deleted_asset_backup(ctx, &journal::conflicts(ctx)?)?;
             // Drop the old Context handle without releasing the fresh reservation.
             // The normal replacement path closes this reserved handle immediately
             // before rename, as it does for sync. Keeping a separate SQLite handle
@@ -238,6 +240,7 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
                     "sync recovery backup is not a regular file".into(),
                 ));
             }
+            journal::verify_deleted_asset_backup(ctx, &journal::conflicts(ctx)?)?;
             ctx.adopt_catalogue_reservation(recovery_guard, identity)?;
         }
         Ok(())
@@ -295,6 +298,23 @@ fn sync_locked(
 ) -> Result<SyncReport> {
     ctx.verify_open_catalogue_path()?;
     ctx.require_no_pending_media_operation()?;
+    let recovery = journal::conflicts(ctx)?;
+    if recovery
+        .iter()
+        .any(|item| matches!(item.server, RecoveryValue::DeletedAsset { .. }))
+    {
+        match journal::recovery_phase(ctx)?.as_deref() {
+            Some("applied") => {
+                journal::verify_deleted_asset_backup(ctx, &recovery)?;
+            }
+            // A failed swap can be retried while the original draft is still
+            // present in the active replica.
+            Some("retry") => journal::verify_deleted_asset_drafts(ctx.catalog(), &recovery)?,
+            _ => return Err(SyncError::Protocol(
+                "unresolved deleted asset conflicts are stored; review them with sync-resolve and apply your choices".into(),
+            )),
+        }
+    }
     let row = ctx
         .catalog()
         .catalogue()?
@@ -403,6 +423,19 @@ fn sync_locked(
     // Only owned values escape the scope above; keep the local writer reservation
     // unchanged until Context closes it immediately before atomic replacement.
     let local_changes: BTreeMap<_, _> = changes.into_iter().map(|v| (v.key(), v)).collect();
+    // An upload may succeed just before the server deletes the asset. Review
+    // that absence too if the downloaded snapshot no longer contains its UID.
+    let reported: BTreeSet<_> = conflicts.iter().cloned().collect();
+    conflicts.extend(
+        local_changes
+            .iter()
+            .filter(|(key, local)| {
+                matches!(local.value, delta::Value::Annotation(_))
+                    && !server_current.contains_key(*key)
+                    && !reported.contains(*key)
+            })
+            .map(|(key, _)| key.clone()),
+    );
     let mut durable_conflicts = Vec::new();
     for key in &conflicts {
         let local = local_changes.get(key).ok_or_else(|| {
@@ -410,22 +443,33 @@ fn sync_locked(
                 "server returned a conflict for an edit that was not uploaded".into(),
             )
         })?;
-        let Some(server) = server_current.get(key) else {
-            // A verified snapshot has one annotation state for every asset,
-            // including unrated assets. Missing revision data is rejected
-            // while reading those states, before we reach this check.
-            if let delta::Value::Annotation(annotation) = &local.value {
-                return Err(SyncError::Integrity(format!(
-                    "asset {} has pending annotation edits and is absent from the server catalogue. \
-                     The local catalogue was kept. Save the local edits before replacing the replica.",
-                    annotation.uid
-                )));
+        let server = match (server_current.get(key), &local.value) {
+            (Some(server), _) => RecoveryValue::Change(server.clone()),
+            // A verified snapshot has one annotation state per asset, even
+            // without annotations. Missing revision rows fail snapshot reading.
+            (None, delta::Value::Annotation(annotation)) => {
+                let asset = ctx
+                    .catalog()
+                    .asset_by_uid(&annotation.uid)?
+                    .ok_or_else(|| {
+                        SyncError::Integrity(
+                            "local asset for the annotation draft is missing".into(),
+                        )
+                    })?;
+                RecoveryValue::deleted_asset(&asset.name)
             }
-            return Err(SyncError::Integrity(
-                "conflicting server entity is absent from the downloaded catalogue".into(),
-            ));
+            (None, _) => {
+                return Err(SyncError::Integrity(
+                    "conflicting server entity is absent from the downloaded catalogue".into(),
+                ))
+            }
         };
-        durable_conflicts.push((key.clone(), local.clone(), server.clone()));
+        durable_conflicts.push(StoredConflict {
+            key: key.clone(),
+            local: local.clone(),
+            server,
+            choices: Vec::new(),
+        });
     }
     // No writes were made to the locked local catalogue. Its committed main
     // file is a consistent backup in DELETE journal mode.
@@ -465,6 +509,7 @@ fn sync_locked(
             expected_digest: &expected_digest,
         },
     )?;
+    journal::verify_deleted_asset_backup(ctx, &durable_conflicts)?;
     ctx.replace_catalogue_file(download.temp.path())?;
     util::sync_parent(ctx.path())?;
     let action = if !conflicts.is_empty() {

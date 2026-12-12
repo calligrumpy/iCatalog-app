@@ -132,6 +132,62 @@ fn setting_and_clearing_a_category_reuses_visible_thumbnail_textures() {
 }
 
 #[test]
+fn category_edit_reloads_an_externally_repaired_thumbnail_only() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+        .click();
+    settle(&mut h);
+    let previous_red = h.state().textures[&1].id();
+    let previous_blue = h.state().textures[&2].id();
+    let external = open_catalogue(&fixture.path()).unwrap();
+    let mut repair = external.catalog().thumbnail(2, 256).unwrap().unwrap();
+    repair.asset_id = 1;
+    external.catalog().insert_thumbnail(&repair).unwrap();
+    let before = external.catalog().asset(1).unwrap().unwrap();
+    h.get_by_label("Category Red").click();
+    settle(&mut h);
+    assert_eq!(h.state().textures[&2].id(), previous_blue);
+    assert_ne!(h.state().textures[&1].id(), previous_red);
+    let after = external.catalog().asset(1).unwrap().unwrap();
+    assert_eq!(
+        (after.uid, after.content_hash),
+        (before.uid, before.content_hash)
+    );
+
+    external
+        .catalog()
+        .connection()
+        .execute(
+            "INSERT INTO asset_meta(asset_id,orientation) VALUES(1,6)
+         ON CONFLICT(asset_id) DO UPDATE SET orientation=6",
+            [],
+        )
+        .unwrap();
+    let before_orientation = h.state().textures[&1].id();
+    h.get_by_label("Clear category").click();
+    settle(&mut h);
+    assert_ne!(h.state().textures[&1].id(), before_orientation);
+    assert_eq!(h.state().textures[&2].id(), previous_blue);
+
+    external
+        .catalog()
+        .connection()
+        .execute("DELETE FROM thumbnail WHERE asset_id=1", [])
+        .unwrap();
+    h.get_by_label("Category Red").click();
+    settle(&mut h);
+    assert!(!h.state().textures.contains_key(&1));
+    assert_eq!(h.state().textures[&2].id(), previous_blue);
+
+    external.catalog().insert_thumbnail(&repair).unwrap();
+    h.get_by_label("Clear category").click();
+    settle(&mut h);
+    assert!(h.state().textures.contains_key(&1));
+    assert_eq!(h.state().textures[&2].id(), previous_blue);
+}
+
+#[test]
 fn clearing_a_smart_collection_member_keeps_the_remaining_thumbnail() {
     let fixture = Fixture::new();
     let c = open_catalogue(&fixture.path()).unwrap();
@@ -163,6 +219,54 @@ fn clearing_a_smart_collection_member_keeps_the_remaining_thumbnail() {
     assert_eq!(h.state().assets[0].id, 2);
     assert_eq!(h.state().textures[&2].id(), before);
     assert!(!h.state().textures.contains_key(&1));
+}
+
+#[test]
+fn smart_collection_refresh_keeps_a_remaining_thumbnail_decode_in_flight() {
+    let fixture = Fixture::new();
+    let mut external = open_catalogue(&fixture.path()).unwrap();
+    let collection = external
+        .catalog()
+        .insert_collection("Red category")
+        .unwrap();
+    external
+        .catalog()
+        .set_smart_rules(
+            collection,
+            &icatalog_catalog::SmartRules {
+                label: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    external
+        .catalog()
+        .connection()
+        .execute_batch("INSERT INTO annotation(asset_id,label) VALUES(1,1),(2,1)")
+        .unwrap();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get_by_label("Red category (Smart)").click();
+    settle(&mut h);
+    let thumbnail = external.catalog().thumbnail(2, 256).unwrap().unwrap();
+    let app = h.state_mut();
+    app.textures.remove(&2);
+    let token = app
+        .thumbnail_loader
+        .submit(2, thumbnail.bytes, None)
+        .unwrap();
+    app.thumbnail_tokens.insert(2, token);
+    app.attempted_thumbnails.insert(2);
+    let mut edit = Params::new();
+    edit.set("id", "1").set("label", "0");
+    dispatch_guarded(&mut external, "edit", &edit).unwrap();
+    h.state_mut().refresh();
+    assert_eq!(
+        h.state().assets.iter().map(|a| a.id).collect::<Vec<_>>(),
+        vec![2]
+    );
+    assert_eq!(h.state().thumbnail_tokens.get(&2), Some(&token));
+    settle(&mut h);
+    assert!(h.state().textures.contains_key(&2));
 }
 
 #[test]

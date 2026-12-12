@@ -854,6 +854,8 @@ impl App {
                 if self.catalogue_error.is_none() {
                     self.textures.clear();
                     self.attempted_thumbnails.clear();
+                    self.thumbnail_signatures.clear();
+                    self.thumbnail_tokens.clear();
                     self.thumbnail_loader.invalidate();
                     self.detail_for = None;
                     if let Some(assets) = self.recovery_selected_assets.take() {
@@ -1165,6 +1167,8 @@ impl App {
                 self.apply_media_protection();
                 self.textures.clear();
                 self.attempted_thumbnails.clear();
+                self.thumbnail_signatures.clear();
+                self.thumbnail_tokens.clear();
                 self.thumbnail_loader.invalidate();
                 self.catalogue_error = None;
                 self.dirty = true;
@@ -1391,6 +1395,8 @@ impl App {
         }
         self.textures.clear();
         self.attempted_thumbnails.clear();
+        self.thumbnail_signatures.clear();
+        self.thumbnail_tokens.clear();
         self.thumbnail_loader.invalidate();
         self.detail_for = None;
         self.dirty = true;

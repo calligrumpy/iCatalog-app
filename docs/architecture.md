@@ -192,8 +192,12 @@ The paged asset query supplies the category IDs for Grid markers in the same
 read as the asset rows. List uses its existing annotation cache. The inspector
 uses the same annotation aggregate and edit command as the rating controls.
 After an annotation edit, the browser refreshes category markers and Smart
-Collection membership while reusing loaded thumbnail textures for visible
-assets with the same UID and content hash.
+Collection membership. It reuses loaded thumbnails when the edit's catalogue
+generations account for the refresh and SQLite reports no concurrent writer on
+the edit connection. If another writer intervened, it compares
+the bounded stored thumbnail bytes and decode orientation for cached tiles,
+then reloads only changed renditions. Per-request decoder tokens prevent a
+late result for a removed or replaced tile from overwriting a current image.
 Smart rules and conflict details display category names backed by the existing
 numeric `label` field.
 

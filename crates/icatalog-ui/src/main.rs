@@ -426,6 +426,9 @@ struct App {
     pending_asset_selection: Option<selection::SelectedUids>,
     marquee: Option<selection::Marquee>,
     textures: HashMap<i64, egui::TextureHandle>,
+    thumbnail_signatures: HashMap<i64, Option<(String, Option<i64>)>>,
+    thumbnail_tokens: HashMap<i64, u64>,
+    edit_generations: Option<worker::EditGenerations>,
     thumbnail_loader: thumbnail_loader::Loader,
     preview: preview::Viewer,
     original_open: Option<std::sync::mpsc::Receiver<OriginalResult>>,
@@ -864,6 +867,9 @@ impl App {
             pending_asset_selection: None,
             marquee: None,
             textures: HashMap::new(),
+            thumbnail_signatures: HashMap::new(),
+            thumbnail_tokens: HashMap::new(),
+            edit_generations: None,
             thumbnail_loader: thumbnail_loader::Loader::new(),
             preview: preview::Viewer::default(),
             original_open: None,
@@ -978,6 +984,7 @@ impl App {
     fn refresh(&mut self) {
         if let Err(error) = self.try_refresh() {
             self.status = format!("Cannot refresh catalogue: {error}");
+            self.dirty = true;
         }
     }
 
@@ -992,6 +999,12 @@ impl App {
             }
         }
         let folder_generation = self.ctx.catalog().catalogue()?.map(|row| row.generation);
+        let cache_matches_edit = self.edit_generations.take().is_some_and(|generations| {
+            self.folder_generation == generations.before && folder_generation == generations.after
+        });
+        if !cache_matches_edit {
+            self.validate_thumbnail_cache()?;
+        }
         let folders = self.ctx.catalog().all_folders()?;
         let sources = self.ctx.catalog().all_sources()?;
         let collections = self.ctx.catalog().all_collections()?;
@@ -1072,9 +1085,11 @@ impl App {
             .any(|asset| !unchanged.contains(&asset.id))
         {
             // Pending decodes are keyed by row ID and may belong to replaced assets.
-            self.thumbnail_loader.invalidate();
             self.attempted_thumbnails
-                .retain(|id| unchanged.contains(id) && self.textures.contains_key(id));
+                .retain(|id| unchanged.contains(id));
+            self.thumbnail_tokens.retain(|id, _| unchanged.contains(id));
+            self.thumbnail_signatures
+                .retain(|id, _| unchanged.contains(id));
         }
         if self.detail_for.is_some_and(|id| !unchanged.contains(&id)) {
             self.detail_for = None;
@@ -1110,6 +1125,46 @@ impl App {
         self.marquee = None;
         // keep cached textures only for assets that are still in view
         self.textures.retain(|k, _| unchanged.contains(k));
+        Ok(())
+    }
+
+    fn validate_thumbnail_cache(&mut self) -> icatalog_engine::Result<()> {
+        let ids: Vec<i64> = self.thumbnail_signatures.keys().copied().collect();
+        let connection = self.ctx.catalog().connection();
+        connection
+            .execute_batch("BEGIN DEFERRED")
+            .map_err(icatalog_catalog::CatalogError::from)?;
+        let checked = ids
+            .iter()
+            .map(|id| {
+                let request = self.thumbnail_request_checked(*id)?;
+                Ok((
+                    *id,
+                    request.map(|(bytes, orientation)| {
+                        (icatalog_media::content_hash(&bytes), orientation)
+                    }),
+                ))
+            })
+            .collect::<icatalog_engine::Result<Vec<_>>>();
+        let finished = connection.execute_batch(if checked.is_ok() {
+            "COMMIT"
+        } else {
+            "ROLLBACK"
+        });
+        if let Err(error) = finished {
+            if !connection.is_autocommit() {
+                let _ = connection.execute_batch("ROLLBACK");
+            }
+            return Err(icatalog_catalog::CatalogError::from(error).into());
+        }
+        for (id, signature) in checked? {
+            if self.thumbnail_signatures.get(&id) != Some(&signature) {
+                self.thumbnail_signatures.remove(&id);
+                self.thumbnail_tokens.remove(&id);
+                self.attempted_thumbnails.remove(&id);
+                self.textures.remove(&id);
+            }
+        }
         Ok(())
     }
 
@@ -1553,6 +1608,8 @@ impl App {
                 self.apply_media_protection();
                 self.textures.clear();
                 self.attempted_thumbnails.clear();
+                self.thumbnail_signatures.clear();
+                self.thumbnail_tokens.clear();
                 self.thumbnail_loader.invalidate();
                 self.sync_read_only = true;
                 self.sync_latch_error = None;
@@ -1582,6 +1639,8 @@ impl App {
                 self.apply_media_protection();
                 self.textures.clear();
                 self.attempted_thumbnails.clear();
+                self.thumbnail_signatures.clear();
+                self.thumbnail_tokens.clear();
                 self.thumbnail_loader.invalidate();
                 self.sync_read_only = false;
                 self.sync_latch_error = None;
@@ -1797,6 +1856,7 @@ impl App {
             return;
         };
         let annotation_edit = worker.annotation_edit;
+        self.edit_generations = worker.edit_generations();
         self.worker = None;
         if let Some(draft) = self.pending_keyword.take() {
             if result.is_ok() && self.keyword_input == draft {
@@ -1958,6 +2018,8 @@ impl App {
         if !annotation_edit {
             self.textures.clear();
             self.attempted_thumbnails.clear();
+            self.thumbnail_signatures.clear();
+            self.thumbnail_tokens.clear();
             self.thumbnail_loader.invalidate();
         }
         self.detail_for = None;
@@ -2968,12 +3030,24 @@ impl App {
             }
             return;
         }
-        let Some((bytes, orientation)) = self.thumbnail_request(id) else {
-            self.attempted_thumbnails.insert(id);
-            return;
+        let (bytes, orientation) = match self.thumbnail_request_checked(id) {
+            Ok(Some(request)) => request,
+            Ok(None) => {
+                self.attempted_thumbnails.insert(id);
+                self.thumbnail_signatures.insert(id, None);
+                return;
+            }
+            Err(error) => {
+                self.status = format!("Cannot read thumbnail: {error}");
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                return;
+            }
         };
-        if self.thumbnail_loader.submit(id, bytes, orientation) {
+        let signature = (icatalog_media::content_hash(&bytes), orientation);
+        if let Some(token) = self.thumbnail_loader.submit(id, bytes, orientation) {
             self.attempted_thumbnails.insert(id);
+            self.thumbnail_signatures.insert(id, Some(signature));
+            self.thumbnail_tokens.insert(id, token);
         } else if !self.thumbnail_loader.is_available() {
             self.attempted_thumbnails.insert(id);
             self.status = format!("Cannot start thumbnail decoder; restart {APP_NAME} to retry.");
@@ -2982,34 +3056,38 @@ impl App {
         }
     }
 
+    #[cfg(test)]
     fn thumbnail_request(&self, id: i64) -> Option<(Vec<u8>, Option<i64>)> {
-        let t = self
-            .ctx
-            .catalog()
-            .thumbnail_bounded(
-                id,
-                i64::from(icatalog_media::GRID_LONG_EDGE),
-                thumbnail_loader::MAX_ENCODED_BYTES,
-            )
-            .ok()
-            .flatten()?;
+        self.thumbnail_request_checked(id).ok().flatten()
+    }
+
+    fn thumbnail_request_checked(
+        &self,
+        id: i64,
+    ) -> icatalog_engine::Result<Option<(Vec<u8>, Option<i64>)>> {
+        let t = self.ctx.catalog().thumbnail_bounded(
+            id,
+            i64::from(icatalog_media::GRID_LONG_EDGE),
+            thumbnail_loader::MAX_ENCODED_BYTES,
+        )?;
+        let Some(t) = t else { return Ok(None) };
         let orientation = if t.orientation_applied {
             None
         } else {
             self.ctx
                 .catalog()
-                .asset_meta(id)
-                .ok()?
+                .asset_meta(id)?
                 .and_then(|m| m.orientation)
         };
-        Some((t.bytes, orientation))
+        Ok(Some((t.bytes, orientation)))
     }
 
     fn poll_thumbnails(&mut self, ctx: &egui::Context) {
         for decoded in self.thumbnail_loader.poll() {
-            if !self.attempted_thumbnails.contains(&decoded.id) {
+            if self.thumbnail_tokens.get(&decoded.id) != Some(&decoded.token) {
                 continue;
             }
+            self.thumbnail_tokens.remove(&decoded.id);
             let image = egui::ColorImage::from_rgba_unmultiplied(
                 [decoded.width, decoded.height],
                 &decoded.rgba,
@@ -3729,8 +3807,8 @@ impl eframe::App for App {
             return;
         }
         if self.dirty && self.worker.is_none() {
-            self.refresh();
             self.dirty = false;
+            self.refresh();
         }
         let ctx = ui.ctx().clone();
         self.update_check.show(&ctx);
@@ -4091,6 +4169,10 @@ impl eframe::App for App {
             .retain(|id, _| self.visible_thumbnails.contains(id));
         self.attempted_thumbnails
             .retain(|id| self.visible_thumbnails.contains(id));
+        self.thumbnail_signatures
+            .retain(|id, _| self.visible_thumbnails.contains(id));
+        self.thumbnail_tokens
+            .retain(|id, _| self.visible_thumbnails.contains(id));
         self.list_metadata
             .retain(|id, _| self.visible_thumbnails.contains(id));
         if let Some(params) = edit {

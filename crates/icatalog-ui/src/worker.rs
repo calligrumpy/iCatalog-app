@@ -10,10 +10,17 @@ use std::thread::JoinHandle;
 pub struct Worker {
     handle: Option<JoinHandle<Result<Outcome>>>,
     pub(super) annotation_edit: bool,
+    edit_generations: Arc<Mutex<Option<EditGenerations>>>,
     progress: std::sync::Arc<std::sync::Mutex<Option<icatalog_engine::SyncProgress>>>,
     scan_progress: Arc<Mutex<Option<icatalog_engine::ScanProgress>>>,
     cancel: Arc<AtomicBool>,
     cancellable: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct EditGenerations {
+    pub before: Option<i64>,
+    pub after: Option<i64>,
 }
 
 #[derive(Clone, Default)]
@@ -84,6 +91,7 @@ impl Worker {
             cancel: Arc::new(AtomicBool::new(false)),
             cancellable: false,
             annotation_edit: false,
+            edit_generations: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -108,6 +116,8 @@ impl Worker {
             matches!(id.as_str(), "import" | "update") || source_action == Some("relink");
         let source_inspection = matches!(source_action, Some("list" | "show"));
         let annotation_edit = id == "edit";
+        let edit_generations = Arc::new(Mutex::new(None));
+        let generations_for_thread = Arc::clone(&edit_generations);
         let handle = std::thread::Builder::new()
             .name("icatalog-command".into())
             .spawn(move || {
@@ -132,11 +142,44 @@ impl Worker {
                         scan_progress_sink.store(event);
                     })));
                 }
-                if icatalog_engine::find_command(&id).is_some() {
+                let data_version_before = if annotation_edit {
+                    Some(
+                        context
+                            .catalog()
+                            .connection()
+                            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+                            .map_err(icatalog_catalog::CatalogError::from)?,
+                    )
+                } else {
+                    None
+                };
+                let before = if annotation_edit {
+                    Some(context.catalog().generation()?)
+                } else {
+                    None
+                };
+                let result = if icatalog_engine::find_command(&id).is_some() {
                     dispatch_guarded(&mut context, &id, &params)
                 } else {
                     icatalog_sync::dispatch_guarded(&mut context, &id, &params)
+                };
+                if result.is_ok() {
+                    if let Some(before) = before {
+                        let after = context.catalog().generation()?;
+                        let data_version_after = context
+                            .catalog()
+                            .connection()
+                            .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+                            .map_err(icatalog_catalog::CatalogError::from)?;
+                        if data_version_before == Some(data_version_after) {
+                            *generations_for_thread
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                Some(EditGenerations { before, after });
+                        }
+                    }
                 }
+                result
             })?;
         Ok(Self {
             handle: Some(handle),
@@ -145,11 +188,19 @@ impl Worker {
             cancel,
             cancellable,
             annotation_edit,
+            edit_generations,
         })
     }
 
     pub fn take_latest_progress(&self) -> Option<icatalog_engine::SyncProgress> {
         LatestProgress(self.progress.clone()).take()
+    }
+
+    pub fn edit_generations(&self) -> Option<EditGenerations> {
+        *self
+            .edit_generations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn take_latest_scan_progress(&self) -> Option<icatalog_engine::ScanProgress> {

@@ -7,6 +7,7 @@ const MAX_EDGE: u32 = 1024;
 
 struct Request {
     id: i64,
+    token: u64,
     generation: u64,
     bytes: Vec<u8>,
     orientation: Option<i64>,
@@ -14,6 +15,7 @@ struct Request {
 
 pub(super) struct Decoded {
     pub id: i64,
+    pub token: u64,
     pub generation: u64,
     pub width: usize,
     pub height: usize,
@@ -25,6 +27,7 @@ pub(super) struct Loader {
     results: Receiver<Option<Decoded>>,
     generation: u64,
     pending: usize,
+    next_token: u64,
 }
 
 impl Loader {
@@ -48,30 +51,34 @@ impl Loader {
             results: receiver,
             generation: 0,
             pending: 0,
+            next_token: 0,
         }
     }
 
-    pub fn submit(&mut self, id: i64, bytes: Vec<u8>, orientation: Option<i64>) -> bool {
+    pub fn submit(&mut self, id: i64, bytes: Vec<u8>, orientation: Option<i64>) -> Option<u64> {
         if !self.has_capacity() {
-            return false;
+            return None;
         }
         let Some(sender) = &self.sender else {
-            return false;
+            return None;
         };
+        let token = self.next_token.wrapping_add(1);
         match sender.try_send(Request {
             id,
+            token,
             generation: self.generation,
             bytes,
             orientation,
         }) {
             Ok(()) => {
                 self.pending = self.pending.saturating_add(1);
-                true
+                self.next_token = token;
+                Some(token)
             }
-            Err(TrySendError::Full(_)) => false,
+            Err(TrySendError::Full(_)) => None,
             Err(TrySendError::Disconnected(_)) => {
                 self.sender = None;
-                false
+                None
             }
         }
     }
@@ -126,6 +133,7 @@ fn decode(request: Request) -> Option<Decoded> {
     }
     Some(Decoded {
         id: request.id,
+        token: request.token,
         generation: request.generation,
         width: usize::try_from(image.width).ok()?,
         height: usize::try_from(image.height).ok()?,
@@ -150,10 +158,12 @@ mod tests {
         bmp[26..28].copy_from_slice(&1_u16.to_le_bytes());
         bmp[28..30].copy_from_slice(&24_u16.to_le_bytes());
         bmp[54..57].copy_from_slice(&[30, 20, 10]);
-        assert!(loader.submit(1, bmp.clone(), None));
+        assert!(loader.submit(1, bmp.clone(), None).is_some());
         loader.invalidate();
-        assert!(loader.submit(2, vec![0; MAX_ENCODED_BYTES + 1], None));
-        assert!(loader.submit(3, bmp, None));
+        assert!(loader
+            .submit(2, vec![0; MAX_ENCODED_BYTES + 1], None)
+            .is_some());
+        assert!(loader.submit(3, bmp, None).is_some());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         let mut ready = Vec::new();
         while loader.is_pending() && std::time::Instant::now() < deadline {
@@ -171,10 +181,12 @@ mod tests {
         let mut loader = Loader::new();
         for id in 0..QUEUE_CAPACITY {
             assert!(loader.has_capacity());
-            assert!(loader.submit(id as i64, b"bad image".to_vec(), None));
+            assert!(loader
+                .submit(id as i64, b"bad image".to_vec(), None)
+                .is_some());
         }
         assert!(!loader.has_capacity());
-        assert!(!loader.submit(99, b"bad image".to_vec(), None));
+        assert!(loader.submit(99, b"bad image".to_vec(), None).is_none());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while !loader.has_capacity() && std::time::Instant::now() < deadline {
             loader.poll();

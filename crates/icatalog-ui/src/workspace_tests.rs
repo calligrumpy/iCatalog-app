@@ -270,6 +270,130 @@ fn smart_collection_refresh_keeps_a_remaining_thumbnail_decode_in_flight() {
 }
 
 #[test]
+fn asset_category_menu_sets_and_clears_the_right_click_targets() {
+    for mode in ["Grid", "List"] {
+        let fixture = Fixture::new();
+        let mut ctx = open_catalogue(&fixture.path()).unwrap();
+        dispatch_guarded(&mut ctx, "edit", &edit_params(1, "label", "1")).unwrap();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.get_by_label(mode).click();
+        settle(&mut h);
+        h.state_mut()
+            .workspace
+            .set_visible(Panel::Details, false)
+            .unwrap();
+        settle(&mut h);
+        let categories = || {
+            [1, 2, 3].map(|id| {
+                ctx.catalog()
+                    .annotation(id)
+                    .unwrap()
+                    .map_or(0, |annotation| annotation.label)
+            })
+        };
+
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        h.get(By::new().label("Blue.bmp").role(egui::Role::Button))
+            .click_modifiers(egui::Modifiers {
+                ctrl: true,
+                ..Default::default()
+            });
+        settle(&mut h);
+        open_asset_menu(&mut h, "Red.bmp");
+        open_category_submenu(&mut h);
+        assert!(h.query_by_label("2 assets selected").is_some());
+        assert!(h.query_by_label("Mixed").is_some());
+        h.get_by_label("Category Gray").click();
+        settle(&mut h);
+        assert_eq!(categories(), [10, 10, 0]);
+        assert!(h.query_by_label("Open original").is_none());
+
+        let generation = ctx.catalog().generation().unwrap();
+        open_asset_menu(&mut h, "Blue.bmp");
+        open_category_submenu(&mut h);
+        assert_eq!(
+            h.get_by_label("Category Gray").accesskit_node().toggled(),
+            Some(egui::accesskit::Toggled::True)
+        );
+        h.get_by_label("Category Gray").click();
+        settle(&mut h);
+        assert!(h.query_by_label("Open original").is_none());
+        assert_eq!(ctx.catalog().generation().unwrap(), generation);
+
+        open_asset_menu(&mut h, "Green.bmp");
+        open_category_submenu(&mut h);
+        assert_eq!(h.state().selection.ordered(&h.state().assets), vec![3]);
+        h.get_by_label("Category Teal").click();
+        settle(&mut h);
+        assert_eq!(categories(), [10, 10, 8]);
+        open_asset_menu(&mut h, "Green.bmp");
+        open_category_submenu(&mut h);
+        h.get_by_label("Clear category").click();
+        settle(&mut h);
+        assert_eq!(categories(), [10, 10, 0]);
+
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        h.get(By::new().label("Blue.bmp").role(egui::Role::Button))
+            .click_modifiers(egui::Modifiers {
+                ctrl: true,
+                ..Default::default()
+            });
+        settle(&mut h);
+        open_asset_menu(&mut h, "Blue.bmp");
+        open_category_submenu(&mut h);
+        h.get_by_label("Clear category").click();
+        settle(&mut h);
+        assert_eq!(categories(), [0, 0, 0]);
+
+        h.state_mut().set_read_only(true);
+        settle(&mut h);
+        open_asset_menu(&mut h, "Red.bmp");
+        assert!(h.get_by_label("Category").accesskit_node().is_disabled());
+    }
+}
+
+#[test]
+fn asset_category_menu_rejects_a_replaced_multi_selection_member() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.state_mut()
+        .workspace
+        .set_visible(Panel::Details, false)
+        .unwrap();
+    settle(&mut h);
+    h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+        .click();
+    settle(&mut h);
+    h.get(By::new().label("Blue.bmp").role(egui::Role::Button))
+        .click_modifiers(egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        });
+    settle(&mut h);
+    open_asset_menu(&mut h, "Red.bmp");
+    open_category_submenu(&mut h);
+    ctx.catalog().connection().execute_batch(
+        "DELETE FROM asset WHERE id=2;
+         INSERT INTO asset(id,uid,path,name) VALUES(2,'replacement','/synthetic/Replacement.bmp','Replacement.bmp');"
+    ).unwrap();
+    h.get_by_label("Category Red").click();
+    settle(&mut h);
+    assert!(
+        h.state().status.contains("selected asset changed"),
+        "{}",
+        h.state().status
+    );
+    for id in [1, 2] {
+        assert!(ctx.catalog().annotation(id).unwrap().is_none());
+    }
+}
+
+#[test]
 fn selected_assets_can_share_rating_category_and_keyword_edits() {
     for mode in ["Grid", "List"] {
         let fixture = Fixture::new();

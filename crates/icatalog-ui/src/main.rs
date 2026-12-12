@@ -423,6 +423,7 @@ struct App {
     asset_labels: HashMap<i64, i64>,
     list_metadata: HashMap<i64, Option<list_row::Metadata>>,
     selection: selection::AssetSelection,
+    category_menu: Option<CategoryMenuTarget>,
     pending_asset_selection: Option<selection::SelectedUids>,
     marquee: Option<selection::Marquee>,
     textures: HashMap<i64, egui::TextureHandle>,
@@ -497,6 +498,12 @@ struct App {
     visible_thumbnails: HashSet<i64>,
     #[cfg(target_os = "macos")]
     mac_events: Option<fmv_macos_events::Inbox>,
+}
+
+struct CategoryMenuTarget {
+    widget: egui::Id,
+    ids: Vec<i64>,
+    uids: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -864,6 +871,7 @@ impl App {
             asset_labels: HashMap::new(),
             list_metadata: HashMap::new(),
             selection: selection::AssetSelection::default(),
+            category_menu: None,
             pending_asset_selection: None,
             marquee: None,
             textures: HashMap::new(),
@@ -2787,6 +2795,16 @@ impl App {
         } else if response.secondary_clicked() || asset_drag {
             self.selection.focus(id);
         }
+        if response.secondary_clicked() {
+            let ids = self.selection.ordered(&self.assets);
+            self.category_menu = selected_asset_uids(&self.assets, &ids)
+                .and_then(|uids| serde_json::to_string(&uids).ok())
+                .map(|uids| CategoryMenuTarget {
+                    widget: response.id,
+                    ids,
+                    uids,
+                });
+        }
         if can_edit && asset_drag {
             let ids = self.selection.ordered(&self.assets);
             let Some(uids) = selected_asset_uids(&self.assets, &ids) else {
@@ -2809,6 +2827,7 @@ impl App {
             self.ensure_selection_collection_membership(response.secondary_clicked());
         }
         let mut command = None;
+        let mut category_edit = None;
         response.context_menu(|ui| {
             if ui
                 .add_enabled(self.can_open_preview() && self.original_open.is_none(), egui::Button::new("Open original"))
@@ -2890,6 +2909,27 @@ impl App {
                 self.open_folder_move(selection, None);
                 ui.close();
             }
+            if let Some(target) = self.category_menu.as_ref().filter(|target| target.widget == response.id) {
+                ui.add_enabled_ui(can_edit && !target.ids.is_empty(), |ui| {
+                    let choice = ui.menu_button("Category", |ui| {
+                        if target.ids.len() > 1 {
+                            ui.label(format!("{} assets selected", target.ids.len()));
+                        }
+                        let labels = |id: &i64| self.asset_labels.get(id).copied().unwrap_or_default();
+                        let current = target.ids.first().map(labels).filter(|label| {
+                            target.ids.iter().all(|id| labels(id) == *label)
+                        });
+                        ui.label(category::current_name(current));
+                        category::palette(ui, current)
+                    }).inner.flatten();
+                    if let Some(label) = choice {
+                        let mut params = selection_edit_params(&target.ids, "label", &label.to_string());
+                        params.set("asset-uids", &target.uids);
+                        category_edit = Some(params);
+                        ui.close();
+                    }
+                });
+            }
             ui.add_enabled_ui(can_edit && self.selection_membership_loaded, |ui| {
                 ui.menu_button("Collections", |ui| {
                     if ids.len() > 1 {
@@ -2945,6 +2985,9 @@ impl App {
                 });
             });
         });
+        if let Some(params) = category_edit {
+            self.run_command("edit", &params);
+        }
         command
     }
 

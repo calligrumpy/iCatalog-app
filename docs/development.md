@@ -344,8 +344,10 @@ The **Folders** All and Unassigned buttons fill the sidebar content width (D42).
 
 Selecting a folder shows assets in that folder and all its descendants in both grid and list (D43). Collapsed branches are included, and a folder with no direct assets can still show its descendants' assets. Search applies within the whole selected subtree. Expanding/collapsing a branch does not change the asset view or selection; selecting a child narrows the view to that child's subtree. All, Unassigned, devices and Collections keep their existing scopes. Browsing uses stored catalogue relationships and works without accessing original media.
 
-In Details → Annotations, select a color swatch for one item or the current
-selection. The selected category is named, and items with different categories
+Choose a color swatch in Details → Annotations or in the **Category** submenu
+of an item's right-click menu in Grid or List. Right-click a selected item to
+edit the whole selection, or right-click an unselected item to edit it alone.
+The selected category is named, and items with different categories
 show Mixed. The slashed swatch at the start of the palette clears the entire
 selection. Grid and List thumbnails show the assigned color, and hovering
 over the marker shows its name. Choose

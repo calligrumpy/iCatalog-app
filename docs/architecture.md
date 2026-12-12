@@ -190,7 +190,9 @@ The UI-only `formatting::file_size` helper (D52) is shared by List rows and the 
 The desktop category palette (D152) shows the names shared by the catalogue.
 The paged asset query supplies the category IDs for Grid markers in the same
 read as the asset rows. List uses its existing annotation cache. The inspector
-uses the same annotation aggregate and edit command as the rating controls.
+and asset context menu share the palette and edit command. The context menu
+captures the selected asset identities when it opens and passes them to the
+engine for validation when a choice is applied.
 After an annotation edit, the browser refreshes category markers and Smart
 Collection membership. It reuses loaded thumbnails when the edit's catalogue
 generations account for the refresh and SQLite reports no concurrent writer on

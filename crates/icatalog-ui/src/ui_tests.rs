@@ -1390,6 +1390,12 @@ fn open_asset_menu(h: &mut Harness<'_, App>, name: &str) {
     h.run_steps(3);
 }
 
+fn open_category_submenu(h: &mut Harness<'_, App>) {
+    h.get(By::new().label("Category").role(egui::Role::Button))
+        .click();
+    h.run_steps(2);
+}
+
 fn open_collection_submenu(h: &mut Harness<'_, App>) {
     h.get(
         By::new()
@@ -3174,6 +3180,14 @@ fn visual_snapshots() {
     collections.event(egui::Event::PointerGone);
     collections.run();
     collections.snapshot("catalogue-collection-menu");
+    results.extend(collections.take_snapshot_results());
+    collections.key_press(egui::Key::Escape);
+    settle(&mut collections);
+    open_asset_menu(&mut collections, "Red.bmp");
+    open_category_submenu(&mut collections);
+    collections.event(egui::Event::PointerGone);
+    collections.run();
+    collections.snapshot("catalogue-category-menu");
     results.extend(collections.take_snapshot_results());
     collections.key_press(egui::Key::Escape);
     settle(&mut collections);

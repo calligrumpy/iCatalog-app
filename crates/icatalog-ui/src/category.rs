@@ -23,11 +23,19 @@ fn color(label: i64) -> Option<Color32> {
 pub fn editor(ui: &mut egui::Ui, current: Option<i64>) -> Option<i64> {
     ui.horizontal_wrapped(|ui| {
         ui.label("Category");
-        ui.label(match current {
-            Some(label) => category_name(label).unwrap_or("Unknown"),
-            None => "Mixed",
-        });
+        ui.label(current_name(current));
     });
+    palette(ui, current).filter(|&label| current != Some(label))
+}
+
+pub fn current_name(current: Option<i64>) -> &'static str {
+    match current {
+        Some(label) => category_name(label).unwrap_or("Unknown"),
+        None => "Mixed",
+    }
+}
+
+pub fn palette(ui: &mut egui::Ui, current: Option<i64>) -> Option<i64> {
     let mut change = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
@@ -70,7 +78,7 @@ pub fn editor(ui: &mut egui::Ui, current: Option<i64>) -> Option<i64> {
                     egui::StrokeKind::Inside,
                 );
             }
-            if response.clicked() && !chosen {
+            if response.clicked() {
                 change = Some(label);
             }
         }

@@ -21,11 +21,11 @@ fn color(label: i64) -> Option<Color32> {
 }
 
 pub fn editor(ui: &mut egui::Ui, current: Option<i64>) -> Option<i64> {
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Category");
+    crate::fieldset::show(ui, "Category", |ui| {
         ui.label(current_name(current));
-    });
-    palette(ui, current).filter(|&label| current != Some(label))
+        palette(ui, current, 1.5).filter(|&label| current != Some(label))
+    })
+    .inner
 }
 
 pub fn current_name(current: Option<i64>) -> &'static str {
@@ -35,10 +35,10 @@ pub fn current_name(current: Option<i64>) -> &'static str {
     }
 }
 
-pub fn palette(ui: &mut egui::Ui, current: Option<i64>) -> Option<i64> {
+pub fn palette(ui: &mut egui::Ui, current: Option<i64>, spacing: f32) -> Option<i64> {
     let mut change = None;
     ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.spacing_mut().item_spacing.x = spacing;
         for (label, name) in (0..=MAX_LABEL).zip(CATEGORY_NAMES) {
             let chosen = current == Some(label);
             let button = egui::Button::selectable(chosen, "").min_size(egui::vec2(23.0, 23.0));

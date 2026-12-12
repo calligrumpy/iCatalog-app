@@ -2396,8 +2396,9 @@ fn rejected_keyword_edit_preserves_the_draft() {
     )
     .click();
     settle(&mut h);
-    h.get_by_label("Keyword").click();
-    h.get_by_label("Keyword").type_text("unfinished keyword");
+    h.get_by_label("Add keyword").click();
+    h.get_by_label("Add keyword")
+        .type_text("unfinished keyword");
     let context = open_catalogue(&fixture.path()).unwrap();
     context
         .catalog()
@@ -2665,8 +2666,8 @@ fn interaction_edit_search_and_reopen() {
     }
     h.get_by_label("Category Teal").click();
     settle(&mut h);
-    h.get_by_label("Keyword").click();
-    h.get_by_label("Keyword").type_text("Favourite");
+    h.get_by_label("Add keyword").click();
+    h.get_by_label("Add keyword").type_text("Favourite");
     h.run_steps(2);
     h.get_by_label("Add").click();
     settle(&mut h);

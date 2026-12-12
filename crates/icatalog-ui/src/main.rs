@@ -2920,7 +2920,7 @@ impl App {
                             target.ids.iter().all(|id| labels(id) == *label)
                         });
                         ui.label(category::current_name(current));
-                        category::palette(ui, current)
+                        category::palette(ui, current, 3.0)
                     }).inner.flatten();
                     if let Some(label) = choice {
                         let mut params = selection_edit_params(&target.ids, "label", &label.to_string());
@@ -3356,24 +3356,18 @@ impl App {
                     &label.to_string(),
                 ));
             }
-            ui.horizontal_wrapped(|ui| {
-                let keyword_label = ui.label("Keyword");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.keyword_input)
-                        .hint_text("add to selection")
-                        .desired_width(150.0),
-                )
-                .labelled_by(keyword_label.id);
-                if ui.button("Add").clicked() {
-                    let name = self.keyword_input.trim().to_owned();
-                    if !name.is_empty() {
+            fieldset::show(ui, "Keywords", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(name) =
+                        keyword_entry(ui, &mut self.keyword_input, "add to selection")
+                    {
                         edit = Some(selection_edit_params(
                             &self.selection.ordered(&self.assets),
                             "keyword-exact",
                             &name,
                         ));
                     }
-                }
+                });
             });
             ui.label(
                 "Drag the selection onto a collection, or right-click for collection actions.",
@@ -3502,35 +3496,38 @@ impl App {
         if let Some(label) = category::editor(ui, Some(label)) {
             edit = Some(edit_params(id, "label", &label.to_string()));
         }
-        ui.horizontal_wrapped(|ui| {
-            let keyword_label = ui.label("Keyword");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.keyword_input)
-                    .hint_text("add")
-                    .desired_width(150.0),
-            )
-            .labelled_by(keyword_label.id);
-            if ui.button("Add").clicked() {
-                let name = self.keyword_input.trim().to_owned();
-                if !name.is_empty() {
+        fieldset::show(ui, "Keywords", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(name) = keyword_entry(ui, &mut self.keyword_input, "add") {
                     edit = Some(edit_params(id, "keyword-exact", &name));
                 }
-            }
-            if !self.keywords.is_empty() && ui.button("Clear all").clicked() {
-                edit = Some(edit_params(id, "clear-keywords", "true"));
-            }
-        });
-        let keywords = self.keywords.clone();
-        for kw in &keywords {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(kw);
-                if ui.small_button("remove").clicked() {
-                    edit = Some(edit_params(id, "remove-keyword-exact", kw));
+                if !self.keywords.is_empty() && ui.button("Clear all").clicked() {
+                    edit = Some(edit_params(id, "clear-keywords", "true"));
                 }
             });
-        }
+            for keyword in &self.keywords {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(keyword);
+                    if ui.small_button("remove").clicked() {
+                        edit = Some(edit_params(id, "remove-keyword-exact", keyword));
+                    }
+                });
+            }
+        });
         edit
     }
+}
+
+fn keyword_entry(ui: &mut egui::Ui, input: &mut String, hint: &'static str) -> Option<String> {
+    let response = ui.add(
+        egui::TextEdit::singleline(input)
+            .hint_text(hint)
+            .desired_width(150.0),
+    );
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_label("Add keyword"));
+    let name = input.trim();
+    (ui.button("Add").clicked() && !name.is_empty()).then(|| name.to_owned())
 }
 
 /// A monochrome sparkle from the already-bundled symbol fonts.

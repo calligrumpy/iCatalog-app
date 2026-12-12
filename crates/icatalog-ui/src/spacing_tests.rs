@@ -195,6 +195,14 @@ fn inspector_rows_have_room_and_scrolled_annotations_still_save() {
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
         for scale in [1.0, 1.5, 2.0] {
             let mut h = fixture.harness_with_display([800.0, 480.0], scale, theme);
+            h.state_mut()
+                .workspace
+                .apply_all([craft_ui::docking::Action::ResizeColumn {
+                    panel: workspace::Panel::Details,
+                    width: 250.0,
+                }])
+                .unwrap();
+            settle(&mut h);
             h.get(
                 By::new()
                     .label("Red.bmp")
@@ -216,17 +224,29 @@ fn inspector_rows_have_room_and_scrolled_annotations_still_save() {
             assert!(h.get_by_label("Add").rect().bottom() > 450.0);
             h.get_by_label("Add").scroll_to_me();
             settle(&mut h);
-            for label in ["Keyword", "Add"] {
-                let rect = h.get_by_label(label).rect();
+            let category = h.get(By::new().label("Category").role(egui::Role::Group));
+            let keywords = h.get(By::new().label("Keywords").role(egui::Role::Group));
+            assert!(category.rect().bottom() < keywords.rect().top());
+            let first = category.get_by_label("Clear category").rect();
+            let last = category.get_by_label("Category Gray").rect();
+            assert!(
+                last.top() > first.top(),
+                "swatches should wrap at this width"
+            );
+            assert_within_inspector(&h, first);
+            assert_within_inspector(&h, last);
+            for label in ["Add keyword", "Add"] {
+                let rect = keywords.get_by_label(label).rect();
                 assert!(
                     rect.top() >= 0.0 && rect.bottom() < 450.0,
                     "{label}: {rect:?}"
                 );
+                assert!(keywords.rect().contains_rect(rect));
                 assert_within_inspector(&h, rect);
             }
-            h.get_by_label("Keyword").click();
+            h.get_by_label("Add keyword").click();
             let keyword = format!("Spacious {theme:?} {scale}");
-            h.get_by_label("Keyword").type_text(&keyword);
+            h.get_by_label("Add keyword").type_text(&keyword);
             h.run_steps(2);
             h.get_by_label("Add").click();
             settle(&mut h);

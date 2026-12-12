@@ -409,6 +409,11 @@ fn selected_assets_can_share_rating_category_and_keyword_edits() {
         settle(&mut h);
         assert!(h.query_by_label("2 assets selected").is_some());
         assert_eq!(h.query_all(By::new().label("Mixed")).count(), 2);
+        let category = h.get(By::new().label("Category").role(egui::Role::Group));
+        let keywords = h.get(By::new().label("Keywords").role(egui::Role::Group));
+        assert!(category.query_by_label("Mixed").is_some());
+        assert!(keywords.query_by_label("Add keyword").is_some());
+        assert!(category.rect().bottom() < keywords.rect().top());
 
         h.get_by_label("Rating 4").click();
         settle(&mut h);
@@ -435,7 +440,9 @@ fn selected_assets_can_share_rating_category_and_keyword_edits() {
         }
         let clear = h.get_by_label("Clear category").rect().center();
         let red = h.get_by_label("Category Red").rect().center();
+        let gray = h.get_by_label("Category Gray").rect().center();
         assert!(clear.x < red.x && clear.y == red.y);
+        assert!(red.x < gray.x && red.y == gray.y);
         h.get_by_label("Clear category").click();
         settle(&mut h);
         for id in [1, 2] {

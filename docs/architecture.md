@@ -187,7 +187,9 @@ The shared UI-only `middle_ellipsis::label` component (D51) fits a single line t
 
 The UI-only `formatting::file_size` helper (D52) is shared by List rows and the Details inspector. It formats stored byte counts with binary units and keeps unknown/invalid values explicit. This is display formatting; stored sizes and command output are unchanged.
 
-The desktop category palette (D152) shows the names shared by the catalogue.
+The Details inspector uses separate Category and Keywords fieldsets for both
+single and multiple selections. The desktop category palette (D152) shows
+the names shared by the catalogue.
 The paged asset query supplies the category IDs for Grid markers in the same
 read as the asset rows. List uses its existing annotation cache. The inspector
 and asset context menu share the palette and edit command. The context menu

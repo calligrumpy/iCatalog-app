@@ -1,6 +1,6 @@
 use super::{is_initialised, require_catalogue};
 use crate::{Command, Context, EngineError, Outcome, ParamSpec, Params, Result};
-use icatalog_catalog::Annotation;
+use icatalog_catalog::{Annotation, MAX_LABEL};
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,7 +11,7 @@ impl Command for Edit {
         "edit"
     }
     fn label(&self) -> &'static str {
-        "Edit assets' keywords, rating and label"
+        "Edit assets' keywords, rating and category"
     }
     fn params(&self) -> &'static [ParamSpec] {
         &[
@@ -43,7 +43,7 @@ impl Command for Edit {
                 name: "label",
                 required: false,
                 positional: false,
-                doc: "set label 0-7",
+                doc: "set color category 1-10, or clear it with 0",
             },
             ParamSpec {
                 name: "keyword",
@@ -91,7 +91,7 @@ impl Command for Edit {
             .transpose()?;
         let label = params
             .get("label")
-            .map(|v| bounded(v, "label", 7))
+            .map(|v| bounded(v, "label", MAX_LABEL))
             .transpose()?;
         let mut add_names = names(params.get("keyword"), "--keyword")?;
         let mut remove_names = names(params.get("remove-keyword"), "--remove-keyword")?;

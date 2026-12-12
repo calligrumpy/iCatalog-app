@@ -1,6 +1,6 @@
 # iCatalog SQLite schema
 
-Purpose: catalogue schema and migrations. Status vocabulary: **Decided** (owner decision or golden rule), **Proposed** (designed here), **Open** (unresolved). Migrations v1 through v10 are **implemented** in `crates/icatalog-catalog` (EXISTS, tested); the Rust model and CRUD cover every table below.
+Purpose: catalogue schema and migrations. Status vocabulary: **Decided** (owner decision or golden rule), **Proposed** (designed here), **Open** (unresolved). Migrations v1 through v11 are **implemented** in `crates/icatalog-catalog` (EXISTS, tested); the Rust model and CRUD cover every table below.
 
 ## 1. Basis
 
@@ -17,7 +17,7 @@ filename or SQLite header alone is not a catalogue identity check.
 
 - Versioned, **forward-only**, each migration in a single transaction.
 - A `schema_migrations` table records applied versions; it is created in code (not in a migration file) before migrations run.
-- Migrations: `v1.sql` (catalogue, folder, asset, thumbnail, metadata_raw, asset_meta, collection, collection_asset) `v2.sql` (keyword, asset_keyword, annotation, `find` indexes), `v3.sql` (`asset.missing` + index, D14), `v4.sql` (`source`, `folder.source_id`/`folder.path`, D21), `v5.sql` (`source.device_id`/`device_label`, D21), `v6.sql` (`smart_collection` typed rules and membership guards, D35), `v7.sql` (stable Collection UIDs, transactional revisions/generations, replica baseline and previews, D20/D44), `v8.sql` (inclusive maximum rating and ordered rating bounds, D57), `v9.sql` (grouped All/Any rules, D117), and `v10.sql` (Collection deletion tombstones and replica deletion, D125). `foreign_keys` is ON for every connection.
+- Migrations: `v1.sql` (catalogue, folder, asset, thumbnail, metadata_raw, asset_meta, collection, collection_asset) `v2.sql` (keyword, asset_keyword, annotation, `find` indexes), `v3.sql` (`asset.missing` + index, D14), `v4.sql` (`source`, `folder.source_id`/`folder.path`, D21), `v5.sql` (`source.device_id`/`device_label`, D21), `v6.sql` (`smart_collection` typed rules and membership guards, D35), `v7.sql` (stable Collection UIDs, transactional revisions/generations, replica baseline and previews, D20/D44), `v8.sql` (inclusive maximum rating and ordered rating bounds, D57), `v9.sql` (grouped All/Any rules, D117), `v10.sql` (Collection deletion tombstones and replica deletion, D125), and `v11.sql` (ten color categories, D152). `foreign_keys` is ON for every connection.
 - A catalogue with a newer schema version than the app knows is refused with an actionable error before migrations write.
 - Every migration has a round-trip test on synthetic data; a never-panic test feeds corrupt or truncated files.
 - Back up before migrating a user catalogue (**Open**: exact mechanism).
@@ -155,9 +155,9 @@ CREATE TABLE smart_rule_node (
   kind INTEGER NOT NULL,    -- 0 = All, 1 = Any, 2 = predicate
   field TEXT,               -- existing hyphenated CLI field name, for predicates
   text_value TEXT,          -- string predicate value, at most 1024 bytes
-  int_value INTEGER,        -- rating 0..5 or label 0..7
+  int_value INTEGER,        -- rating 0..5 or category ID 0..10
   PRIMARY KEY(collection_id, ordinal)
-  -- v9.sql enforces root/kind/typed-value/parent constraints with CHECKs.
+  -- v11.sql enforces root/kind/typed-value/parent constraints with CHECKs.
 );
 -- Triggers reject manual membership insert/update for smart collections and
 -- adding rules to collections that already hold manual members.
@@ -176,7 +176,7 @@ CREATE TABLE asset_keyword (
 CREATE TABLE annotation (
   asset_id INTEGER PRIMARY KEY REFERENCES asset(id) ON DELETE CASCADE,
   rating   INTEGER NOT NULL DEFAULT 0 CHECK (rating >= 0 AND rating <= 5),
-  label    INTEGER NOT NULL DEFAULT 0 CHECK (label >= 0 AND label <= 7),
+  label    INTEGER NOT NULL DEFAULT 0 CHECK (label >= 0 AND label <= 10),
   caption TEXT, headline TEXT, creator TEXT, copyright TEXT,
   updated_utc TEXT
 );
@@ -194,7 +194,16 @@ CREATE INDEX idx_annotation_label ON annotation(label);
 
 `AssetQuery` and `find` treat an absent annotation row as rating 0 and label 0. A minimum rating of 0 includes every asset; an exact label of 0 includes both explicitly unlabelled assets and assets without annotations. Smart Collection rules use the same zero defaults.
 
-### v8 additions (D57, retained through v10)
+### v11 color categories (D152)
+
+An asset has one category ID from 1 through 10 or 0 for None. The existing
+`annotation.label` and Smart rule `label` predicate store those IDs. The migration
+copies annotation and rule rows before installing the replacement tables'
+revision, generation and replica text triggers. It preserves indexes, foreign
+keys, IDs, category assignments, server-owned text, revisions and replica
+baseline bytes. The schema update advances generation once.
+
+### v8 additions (D57)
 
 In v8, `smart_collection.max_rating` is optional and inclusive; v9 retains this predicate as a typed node. The at-least-one-rule constraint includes it, allowing maximum-only rules; a cross-field constraint rejects inverted bounds. Because SQLite cannot replace those table constraints in place, v8 rebuilds the rules table inside the migration transaction, copies every existing rule with NULL maximum, and recreates its membership/revision/generation triggers. Collection UIDs, revisions, manual membership and replica baseline bytes remain unchanged. The schema update advances catalogue generation once. Failed migration rolls back the entire rebuild and can be retried; reopening an upgraded catalogue is idempotent.
 
@@ -265,7 +274,7 @@ User-annotation tables (D11) and `find` indexes are done (migration v2). Still *
 
 Manual Collections (D25) use the existing v1 tables without a migration. Collection ids identify albums; display names may repeat. Membership is many-to-many, adding/removing a member is idempotent, and removing membership preserves the asset and its source/folder. `AssetQuery::collection_id` composes with other filters and paging. `collection_ids` (D28) matches membership in any listed collection using EXISTS, so overlapping albums produce no duplicate assets before paging. An empty list matches nothing; an absent list adds no restriction. Both fields, when set, are ANDed, as with all other filters. To bound query allocations and SQLite parameters, the list accepts at most 32,000 ids; larger lists return an InvalidQuery error. This is a query API change without a migration. `all_collections` orders by name then id; `asset_collection_ids` returns membership for a selected asset. Smart Collection rules originated in v6 (D35) and use grouped nodes in v9 (D117); the same queries evaluate them live, including counts and mixed collection unions.
 
-`SmartRules` supports bounded typed All/Any expressions (D117), with existing flat fields retained as an alternative compatibility representation. `SmartExpr` groups contain child expressions; `SmartPredicate` covers the existing fields. Repeated fields are allowed. A collection with no `smart_collection` row is manual. Rules retain ASCII-case-insensitive format alternatives (D109: comma/semicolon/space separators, optional leading dots, JPG/JPE → JPEG and TIF → TIFF), inclusive local capture dates, case-insensitive camera/lens and filename/path substrings, inclusive rating bounds, exact label and exact keyword. Missing metadata cannot satisfy its predicate; missing annotations have rating/label zero.
+`SmartRules` supports bounded typed All/Any expressions (D117), with existing flat fields retained as an alternative compatibility representation. `SmartExpr` groups contain child expressions; `SmartPredicate` covers the existing fields. Repeated fields are allowed. A collection with no `smart_collection` row is manual. Rules retain ASCII-case-insensitive format alternatives (D109: comma/semicolon/space separators, optional leading dots, JPG/JPE → JPEG and TIF → TIFF), inclusive local capture dates, case-insensitive camera/lens and filename/path substrings, inclusive rating bounds, exact label and exact keyword. Missing metadata cannot satisfy its predicate. Missing annotations have rating and category ID zero.
 
 Expressions require a nonempty group root and are bounded to 128 total nodes, eight group levels, 64 KiB encoded input, and 1024 UTF-8 bytes per string without control characters. Rust validates dates, numeric types/ranges, and structure. Legacy field input still checks ordered ranges; grouped bounds are independent predicates, allowing alternatives such as rating ≥ 4 OR rating ≤ 2. Grouped expressions that exactly fit valid legacy fields canonicalize into that representation. No raw SQL or membership is stored.
 

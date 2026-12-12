@@ -346,7 +346,7 @@ fn bad_actions_rules_and_failed_creation_leave_no_partial_collection() {
         ("text", "\0"),
         ("min-rating", "NaN"),
         ("min-rating", "6"),
-        ("label", "8"),
+        ("label", "11"),
         ("captured-from", "2023-02-29"),
         ("captured-to", "\u{202e}"),
     ] {

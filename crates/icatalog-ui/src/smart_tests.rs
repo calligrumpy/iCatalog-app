@@ -315,11 +315,30 @@ fn unsaved_rules_preview_updates_counts_summary_and_validation_without_writes() 
         .query_by_label("Camera contains \"Sony\" AND Rating is at least 4 out of 5")
         .is_some());
     replace_rule(&mut h, "Camera Contains", "");
-    replace_rule(&mut h, "Label Number", "8");
+    add_smart_rule(&mut h, "Category");
     settle(&mut h);
     assert!(h.query_by_label("Preview unavailable").is_some());
-    assert!(h.query_by_label("0 matching items").is_none());
-    replace_rule(&mut h, "Label Number", "");
+    h.get_by_label("Category").click();
+    settle(&mut h);
+    h.get_by_label("Gray").scroll_to_me();
+    h.run_steps(5);
+    h.get_by_label("Gray").click();
+    settle(&mut h);
+    let mut selected = Params::new();
+    h.state()
+        .create_collection
+        .as_ref()
+        .unwrap()
+        .rules
+        .apply(&mut selected);
+    let selected =
+        icatalog_catalog::SmartRules::from_json(selected.get("rules-json").unwrap()).unwrap();
+    assert_eq!(selected.label, Some(10));
+    assert!(h.query_by_label("0 matching items").is_some());
+    assert!(h
+        .query_by_label("Rating is at least 4 out of 5 AND Category is Gray")
+        .is_some());
+    remove_smart_rule(&mut h, "Category");
     replace_rule(&mut h, "Minimum Rating", "5");
     settle(&mut h);
     assert!(h.query_by_label("1 matching item").is_some());
@@ -471,7 +490,7 @@ fn smart_rules_fit_a_narrow_window_and_all_fields_remain_reachable() {
         "Lens Contains",
         "Minimum Rating",
         "Maximum Rating",
-        "Label Number",
+        "Category",
         "Keyword",
         "Filename or Path Contains",
     ] {

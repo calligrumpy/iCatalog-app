@@ -14,6 +14,7 @@
 
 mod appearance;
 mod applications;
+mod category;
 mod dates;
 mod dialog;
 mod dock_ui;
@@ -419,6 +420,7 @@ struct App {
     recent: recent::Controller,
     original_picker_asset: Option<(i64, String)>,
     settings_dialog: Option<settings::Dialog>,
+    asset_labels: HashMap<i64, i64>,
     list_metadata: HashMap<i64, Option<list_row::Metadata>>,
     selection: selection::AssetSelection,
     pending_asset_selection: Option<selection::SelectedUids>,
@@ -856,6 +858,7 @@ impl App {
             folder_dialog: None,
             media_operation_pending: false,
             protect_launch: false,
+            asset_labels: HashMap::new(),
             list_metadata: HashMap::new(),
             selection: selection::AssetSelection::default(),
             pending_asset_selection: None,
@@ -1050,15 +1053,17 @@ impl App {
             .pending_asset_selection
             .take()
             .unwrap_or_else(|| self.selection.capture_uids(&self.assets));
-        let previous_uids: HashMap<i64, &str> = self
+        let previous_media: HashMap<_, _> = self
             .assets
             .iter()
-            .map(|asset| (asset.id, asset.uid.as_str()))
+            .map(|asset| (asset.id, (&asset.uid, &asset.content_hash)))
             .collect();
         let unchanged: HashSet<i64> = result
             .assets
             .iter()
-            .filter(|asset| previous_uids.get(&asset.id) == Some(&asset.uid.as_str()))
+            .filter(|asset| {
+                previous_media.get(&asset.id) == Some(&(&asset.uid, &asset.content_hash))
+            })
             .map(|asset| asset.id)
             .collect();
         if self
@@ -1068,7 +1073,8 @@ impl App {
         {
             // Pending decodes are keyed by row ID and may belong to replaced assets.
             self.thumbnail_loader.invalidate();
-            self.attempted_thumbnails.clear();
+            self.attempted_thumbnails
+                .retain(|id| unchanged.contains(id) && self.textures.contains_key(id));
         }
         if self.detail_for.is_some_and(|id| !unchanged.contains(&id)) {
             self.detail_for = None;
@@ -1079,6 +1085,7 @@ impl App {
         self.collections = collections;
         self.collection_counts = collection_counts;
         self.assets = result.assets;
+        self.asset_labels = result.labels;
         self.asset_total = result.total;
         if scope_changed || page != self.loaded_asset_page {
             self.reset_asset_scroll = true;
@@ -1783,9 +1790,13 @@ impl App {
         {
             self.sync_progress = Some(progress);
         }
-        let Some(result) = self.worker.as_mut().and_then(worker::Worker::poll) else {
+        let Some(worker) = self.worker.as_mut() else {
             return;
         };
+        let Some(result) = worker.poll() else {
+            return;
+        };
+        let annotation_edit = worker.annotation_edit;
         self.worker = None;
         if let Some(draft) = self.pending_keyword.take() {
             if result.is_ok() && self.keyword_input == draft {
@@ -1944,9 +1955,11 @@ impl App {
             Err(error) => error.to_string(),
         };
         self.dirty = true;
-        self.textures.clear();
-        self.attempted_thumbnails.clear();
-        self.thumbnail_loader.invalidate();
+        if !annotation_edit {
+            self.textures.clear();
+            self.attempted_thumbnails.clear();
+            self.thumbnail_loader.invalidate();
+        }
         self.detail_for = None;
         self.multi_detail_for = None;
         self.multi_annotation = None;
@@ -3066,13 +3079,16 @@ impl App {
                                 &name,
                             )
                         });
-                        draw_tile(
+                        let thumbnail = draw_tile(
                             ui,
                             rect,
                             self.textures.get(&id),
                             &name,
                             self.selection.ids.contains(&id),
                         );
+                        if let Some(&label) = self.asset_labels.get(&id) {
+                            category::marker(ui, thumbnail, &response, label);
+                        }
                         if let Some(params) = self.asset_interactions(&response, id, &name) {
                             command = Some(params);
                         }
@@ -3212,31 +3228,13 @@ impl App {
                     ));
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Label");
-                for label in 0..=7 {
-                    let selected = summary.label == Some(label);
-                    let response = ui.selectable_label(selected, label.to_string());
-                    response.widget_info(|| {
-                        egui::WidgetInfo::selected(
-                            egui::Role::Button,
-                            ui.is_enabled(),
-                            selected,
-                            format!("Label {label}"),
-                        )
-                    });
-                    if response.clicked() && !selected {
-                        edit = Some(selection_edit_params(
-                            &self.selection.ordered(&self.assets),
-                            "label",
-                            &label.to_string(),
-                        ));
-                    }
-                }
-                if summary.label.is_none() {
-                    ui.label("Mixed");
-                }
-            });
+            if let Some(label) = category::editor(ui, summary.label) {
+                edit = Some(selection_edit_params(
+                    &self.selection.ordered(&self.assets),
+                    "label",
+                    &label.to_string(),
+                ));
+            }
             ui.horizontal_wrapped(|ui| {
                 let keyword_label = ui.label("Keyword");
                 ui.add(
@@ -3380,23 +3378,9 @@ impl App {
                 }
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Label");
-            for l in 0..=7 {
-                let response = ui.selectable_label(label == l, l.to_string());
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::Role::Button,
-                        ui.is_enabled(),
-                        label == l,
-                        format!("Label {l}"),
-                    )
-                });
-                if response.clicked() && label != l {
-                    edit = Some(edit_params(id, "label", &l.to_string()));
-                }
-            }
-        });
+        if let Some(label) = category::editor(ui, Some(label)) {
+            edit = Some(edit_params(id, "label", &label.to_string()));
+        }
         ui.horizontal_wrapped(|ui| {
             let keyword_label = ui.label("Keyword");
             ui.add(
@@ -3511,7 +3495,7 @@ fn draw_tile(
     tex: Option<&egui::TextureHandle>,
     name: &str,
     selected: bool,
-) {
+) -> egui::Rect {
     ui.painter().rect_filled(
         rect,
         3.0,
@@ -3570,6 +3554,7 @@ fn draw_tile(
             egui::StrokeKind::Inside,
         );
     }
+    img_rect
 }
 
 fn selected_asset_uids(assets: &[icatalog_catalog::Asset], ids: &[i64]) -> Option<Vec<String>> {

@@ -8,8 +8,8 @@
 
 ## Features
 
-- **Organise and find media.** Import directories into a source and folder tree, browse thumbnails or a list, search by name and path, and filter by metadata, ratings, labels, keywords and Collections. Rescan with **Update** when files change.
-- **Keep your edits in the catalogue.** Add ratings, colour labels and keywords without changing the original files. Manual Collections group chosen assets; Smart Collections use nested All/Any rules and show a live match preview.
+- **Organise and find media.** Import directories into a source and folder tree, browse thumbnails or a list, search by name and path, and filter by metadata, ratings, categories, keywords and Collections. Rescan with **Update** when files change.
+- **Keep your edits in the catalogue.** Add ratings, one of ten color categories and keywords without changing the original files. Manual Collections group chosen assets; Smart Collections use nested All/Any rules and show a live match preview.
 - **Browse useful previews.** iCatalog stores grid thumbnails and can generate larger JPEG previews. It supports common raster formats, camera RAW previews and selected creative documents; [the media support guide](docs/media-support.md) lists the exact coverage and limits.
 - **Work locally or with a NAS.** A standalone catalogue needs no server. For a shared library, each computer has a local SQLite copy, while an optional NAS service supplies catalogue updates and receives annotation and Collection edits. Sync is explicit and reports conflicts for recovery.
 - **Use the desktop or CLI.** The native egui app provides browsing, editing, Collection controls and sync dialogs. The `icatalog` CLI supports the same catalogue actions and can run headlessly on a NAS.
@@ -36,7 +36,7 @@ To see the installed version and check for a newer iCatalog release, choose **iC
 
 ## Sync between computers
 
-Run `icatalog serve` against an existing catalogue on the machine that can access the original media. Use `icatalog clone` to create a local replica, then sync explicitly from the desktop app or CLI. Replicas send ratings, labels, keywords and Collection edits; media files are never uploaded. A failed transfer preserves local work, and conflicts have an explicit recovery flow.
+Run `icatalog serve` against an existing catalogue on the machine that can access the original media. Use `icatalog clone` to create a local replica, then sync explicitly from the desktop app or CLI. Replicas send ratings, categories, keywords and Collection edits; media files are never uploaded. A failed transfer preserves local work, and conflicts have an explicit recovery flow.
 
 Start with the [sync user guide](docs/sync-user-guide.md) for server setup, HTTPS and token options, cloning, everyday use and recovery. The [NAS Docker guide](docs/nas-docker.md) and [systemd guide](docs/nas-service.md) cover deployment.
 

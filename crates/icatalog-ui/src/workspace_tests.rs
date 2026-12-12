@@ -100,7 +100,73 @@ fn newly_selected_asset_and_inspector_annotations_match_on_the_release_frame() {
 }
 
 #[test]
-fn selected_assets_can_share_rating_label_and_keyword_edits() {
+fn setting_and_clearing_a_category_reuses_visible_thumbnail_textures() {
+    for mode in ["Grid", "List"] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.get_by_label(mode).click();
+        settle(&mut h);
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        let textures = |app: &App| [1, 2, 3].map(|id| app.textures[&id].id());
+        let before = textures(h.state());
+        for (swatch, marker) in [
+            ("Category Red", Some("Category Red")),
+            ("Clear category", None),
+        ] {
+            h.get_by_label(swatch).click();
+            settle(&mut h);
+            assert_eq!(textures(h.state()), before, "{mode}: {swatch}");
+            for (name, expected) in [("Red.bmp", marker), ("Blue.bmp", None), ("Green.bmp", None)] {
+                assert_eq!(
+                    h.get(By::new().label(name).role(egui::Role::Button))
+                        .accesskit_node()
+                        .description()
+                        .as_deref(),
+                    expected
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn clearing_a_smart_collection_member_keeps_the_remaining_thumbnail() {
+    let fixture = Fixture::new();
+    let c = open_catalogue(&fixture.path()).unwrap();
+    let collection = c.catalog().insert_collection("Red category").unwrap();
+    c.catalog()
+        .set_smart_rules(
+            collection,
+            &icatalog_catalog::SmartRules {
+                label: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    c.catalog()
+        .connection()
+        .execute_batch("INSERT INTO annotation(asset_id,label) VALUES(1,1),(2,1)")
+        .unwrap();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get_by_label("Red category (Smart)").click();
+    settle(&mut h);
+    h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+        .click();
+    settle(&mut h);
+    let before = h.state().textures[&2].id();
+    h.get_by_label("Clear category").click();
+    settle(&mut h);
+    assert_eq!(h.state().asset_total, 1);
+    assert_eq!(h.state().collection_counts[&collection], 1);
+    assert_eq!(h.state().assets[0].id, 2);
+    assert_eq!(h.state().textures[&2].id(), before);
+    assert!(!h.state().textures.contains_key(&1));
+}
+
+#[test]
+fn selected_assets_can_share_rating_category_and_keyword_edits() {
     for mode in ["Grid", "List"] {
         let fixture = Fixture::new();
         let mut ctx = open_catalogue(&fixture.path()).unwrap();
@@ -118,7 +184,7 @@ fn selected_assets_can_share_rating_label_and_keyword_edits() {
 
         h.get_by_label("Rating 4").click();
         settle(&mut h);
-        h.get_by_label("Label 6").click();
+        h.get_by_label("Category Gray").click();
         settle(&mut h);
         h.state_mut().keyword_input = "one, two".into();
         h.run();
@@ -128,7 +194,7 @@ fn selected_assets_can_share_rating_label_and_keyword_edits() {
 
         for id in [1, 2] {
             let annotation = ctx.catalog().annotation(id).unwrap().unwrap();
-            assert_eq!((annotation.rating, annotation.label), (4, 6));
+            assert_eq!((annotation.rating, annotation.label), (4, 10));
             assert!(
                 ctx.catalog()
                     .asset_keywords(id)
@@ -139,6 +205,19 @@ fn selected_assets_can_share_rating_label_and_keyword_edits() {
                 h.state().status
             );
         }
+        let clear = h.get_by_label("Clear category").rect().center();
+        let red = h.get_by_label("Category Red").rect().center();
+        assert!(clear.x < red.x && clear.y == red.y);
+        h.get_by_label("Clear category").click();
+        settle(&mut h);
+        for id in [1, 2] {
+            assert_eq!(ctx.catalog().annotation(id).unwrap().unwrap().label, 0);
+        }
+        assert!(h.query_by_label("None").is_some());
+        let generation = ctx.catalog().generation().unwrap();
+        h.get_by_label("Clear category").click();
+        settle(&mut h);
+        assert_eq!(ctx.catalog().generation().unwrap(), generation);
     }
 }
 

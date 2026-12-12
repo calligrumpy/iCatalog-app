@@ -1494,12 +1494,12 @@ fn conflict_fields_can_be_chosen_independently_and_applied_with_sync() {
     command(
         &mut a,
         "edit",
-        &[("id", "1"), ("rating", "5"), ("label", "7")],
+        &[("id", "1"), ("rating", "5"), ("label", "10")],
     );
     command(
         &mut b,
         "edit",
-        &[("id", "1"), ("rating", "2"), ("label", "3")],
+        &[("id", "1"), ("rating", "2"), ("label", "8")],
     );
     sync(&mut a, &url);
     let report = sync(&mut b, &url);
@@ -1561,7 +1561,27 @@ fn conflict_fields_can_be_chosen_independently_and_applied_with_sync() {
         ))
     ));
     assert_eq!(b.catalog().annotation(1).unwrap().unwrap().rating, 2);
-    assert_eq!(b.catalog().annotation(1).unwrap().unwrap().label, 7);
+    assert_eq!(b.catalog().annotation(1).unwrap().unwrap().label, 10);
+    command(
+        &mut b,
+        "collection",
+        &[
+            ("action", "create-smart"),
+            ("name", "Gray"),
+            ("label", "10"),
+        ],
+    );
+    assert!(sync(&mut b, &url).conflicts.is_empty());
+    assert!(sync(&mut a, &url).conflicts.is_empty());
+    let gray = a
+        .catalog()
+        .all_collections()
+        .unwrap()
+        .into_iter()
+        .find(|collection| collection.name == "Gray")
+        .unwrap();
+    assert_eq!(gray.rules.unwrap().label, Some(10));
+    assert_eq!(a.catalog().collection_assets(gray.id).unwrap(), vec![1]);
     assert!(!b.sync_required().unwrap());
     assert!(
         matches!(sync_command(&mut b,"sync-resolve",&[("action","list")]),icatalog_engine::Outcome::Sync(icatalog_engine::SyncOutcome::Resolve(ref r)) if r.conflicts.is_empty())

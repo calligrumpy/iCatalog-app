@@ -35,7 +35,7 @@ impl Command for Find {
                 name: "label",
                 required: false,
                 positional: false,
-                doc: "exact label 0-7; zero includes assets without annotations",
+                doc: "exact color category 1-10; 0 finds items without a category",
             },
             ParamSpec {
                 name: "limit",

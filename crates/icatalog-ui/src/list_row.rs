@@ -95,10 +95,8 @@ pub fn draw(
     let available = (inner.right() - x - 32.0).max(1.0);
     let widths = [available * 0.42, available * 0.32, available * 0.26];
     let meta = metadata.and_then(|m| m.meta.as_ref());
-    let rating = metadata
-        .and_then(|m| m.annotation.as_ref())
-        .map_or(0, |a| a.rating)
-        .clamp(0, 5);
+    let annotation = metadata.and_then(|m| m.annotation.as_ref());
+    let rating = annotation.map_or(0, |a| a.rating).clamp(0, 5);
     let captured = dates.captured(meta.and_then(|m| m.captured_local.as_deref()));
     let filename = vec![
         asset.name.clone(),
@@ -224,5 +222,8 @@ pub fn draw(
             y1: f64::from(visible.bottom()),
         });
     });
+    if let Some(annotation) = annotation {
+        crate::category::marker(ui, thumb, &response, annotation.label);
+    }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

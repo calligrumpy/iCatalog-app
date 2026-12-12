@@ -1,5 +1,7 @@
 //! Filtered asset queries and aggregate statistics.
 
+use std::collections::HashMap;
+
 use rusqlite::types::Value;
 
 use crate::{asset_from_row, Asset, Catalog, Result};
@@ -60,6 +62,8 @@ pub struct CatalogStats {
 #[derive(Debug, Clone)]
 pub struct AssetPage {
     pub assets: Vec<Asset>,
+    /// Assigned category IDs keyed by asset ID. Uncategorised assets are omitted.
+    pub labels: HashMap<i64, i64>,
     pub total: i64,
 }
 
@@ -168,6 +172,32 @@ fn asset_filter(q: &AssetQuery) -> Result<(String, Vec<Value>)> {
     Ok((where_sql, args))
 }
 
+const ASSET_COLUMNS: &str = "id, uid, folder_id, path, path_raw, name, name_raw, format, file_size, width, height, color_space, mtime, content_hash, missing";
+
+fn asset_select(q: &AssetQuery, columns: &str) -> Result<(String, Vec<Value>)> {
+    let (where_sql, mut args) = asset_filter(q)?;
+    let mut sql = format!("SELECT {columns} FROM asset {where_sql} ORDER BY id");
+    let limit = q.limit.filter(|n| *n >= 0);
+    let offset = q.offset.filter(|o| *o > 0);
+    match (limit, offset) {
+        (Some(n), Some(o)) => {
+            sql.push_str(" LIMIT ? OFFSET ?");
+            args.push(Value::Integer(n));
+            args.push(Value::Integer(o));
+        }
+        (Some(n), None) => {
+            sql.push_str(" LIMIT ?");
+            args.push(Value::Integer(n));
+        }
+        (None, Some(o)) => {
+            sql.push_str(" LIMIT -1 OFFSET ?");
+            args.push(Value::Integer(o));
+        }
+        (None, None) => {}
+    }
+    Ok((sql, args))
+}
+
 impl Catalog {
     /// Count assets matching the same predicates as [`Self::query_assets`].
     /// The query's row limit and offset do not affect this count.
@@ -193,35 +223,33 @@ impl Catalog {
         let mut page_query = q.clone();
         page_query.offset = Some(offset);
         page_query.limit = Some(limit);
-        let assets = self.query_assets(&page_query)?;
-        Ok(AssetPage { assets, total })
+        let columns = format!(
+            "{ASSET_COLUMNS}, (SELECT label FROM annotation WHERE asset_id=asset.id) AS category"
+        );
+        let (sql, args) = asset_select(&page_query, &columns)?;
+        let mut stmt = self.connection().prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), |row| {
+            Ok((asset_from_row(row)?, row.get::<_, Option<i64>>("category")?))
+        })?;
+        let mut assets = Vec::new();
+        let mut labels = HashMap::new();
+        for row in rows {
+            let (asset, label) = row?;
+            if let Some(label) = label.filter(|&label| label != 0) {
+                labels.insert(asset.id, label);
+            }
+            assets.push(asset);
+        }
+        Ok(AssetPage {
+            assets,
+            labels,
+            total,
+        })
     }
 
     /// List assets matching all set filters, ordered by id.
     pub fn query_assets(&self, q: &AssetQuery) -> Result<Vec<Asset>> {
-        let (where_sql, mut args) = asset_filter(q)?;
-        let mut sql = format!(
-            "SELECT id, uid, folder_id, path, path_raw, name, name_raw, format, file_size, width, height, color_space, mtime, content_hash, missing FROM asset {where_sql}"
-        );
-        sql.push_str(" ORDER BY id");
-        let limit = q.limit.filter(|n| *n >= 0);
-        let offset = q.offset.filter(|o| *o > 0);
-        match (limit, offset) {
-            (Some(n), Some(o)) => {
-                sql.push_str(" LIMIT ? OFFSET ?");
-                args.push(Value::Integer(n));
-                args.push(Value::Integer(o));
-            }
-            (Some(n), None) => {
-                sql.push_str(" LIMIT ?");
-                args.push(Value::Integer(n));
-            }
-            (None, Some(o)) => {
-                sql.push_str(" LIMIT -1 OFFSET ?");
-                args.push(Value::Integer(o));
-            }
-            (None, None) => {}
-        }
+        let (sql, args) = asset_select(q, ASSET_COLUMNS)?;
         let mut stmt = self.connection().prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), asset_from_row)?;
         let mut out = Vec::new();
@@ -660,6 +688,6 @@ mod tests {
         assert_eq!(s.keywords, 1);
         assert_eq!(s.thumbnails, 1);
         assert_eq!(s.generation, c.generation().unwrap());
-        assert_eq!(s.schema_version, 10);
+        assert_eq!(s.schema_version, 11);
     }
 }

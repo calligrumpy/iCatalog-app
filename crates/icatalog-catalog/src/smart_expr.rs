@@ -153,7 +153,10 @@ impl SmartPredicate {
             Self::Lens(v) => format!("Lens contains {v:?}"),
             Self::MinRating(v) => format!("Rating is at least {v} out of 5"),
             Self::MaxRating(v) => format!("Rating is at most {v} out of 5"),
-            Self::Label(v) => format!("Label is {v}"),
+            Self::Label(v) => format!(
+                "Category is {}",
+                crate::category_name(*v).unwrap_or("Unknown")
+            ),
             Self::Keyword(v) => format!("Keyword is {v:?}"),
             Self::Text(v) => format!("Filename or path contains {v:?}"),
         }

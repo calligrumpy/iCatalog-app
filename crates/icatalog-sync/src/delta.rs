@@ -556,7 +556,7 @@ pub fn validate(changes: &[Change]) -> Result<()> {
             Value::Annotation(a) => {
                 if !valid_uid(&a.uid)
                     || !(0..=5).contains(&a.rating)
-                    || !(0..=7).contains(&a.label)
+                    || !(0..=icatalog_catalog::MAX_LABEL).contains(&a.label)
                     || a.keywords.len() > MAX_SYNC_ROWS
                     || !sorted_unique(&a.keywords)
                     || a.keywords

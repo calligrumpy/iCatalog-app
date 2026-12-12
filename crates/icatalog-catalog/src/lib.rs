@@ -17,6 +17,8 @@ use rusqlite::{params, Connection, OpenFlags};
 
 mod annotation;
 pub use annotation::AnnotationSelection;
+mod category;
+pub use category::{category_name, CATEGORY_NAMES, MAX_LABEL};
 mod folder;
 mod metadata;
 mod model;
@@ -62,6 +64,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("v8.sql"),
     include_str!("v9.sql"),
     include_str!("v10.sql"),
+    include_str!("v11.sql"),
 ];
 
 /// Errors from opening, migrating or querying a catalogue.
@@ -671,6 +674,87 @@ mod tests {
         assert_eq!(n, latest_version());
         drop(c);
         let _ = std::fs::remove_file(&dir);
+    }
+
+    #[test]
+    fn v11_preserves_existing_categories_and_replica_state() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_utc TEXT NOT NULL);",
+        )
+        .unwrap();
+        for (index, sql) in MIGRATIONS.iter().take(10).enumerate() {
+            conn.execute_batch(sql).unwrap();
+            conn.execute("INSERT INTO schema_migrations VALUES (?1,'t')", [index + 1])
+                .unwrap();
+        }
+        conn.execute_batch(
+            "INSERT INTO catalogue VALUES('test',0,'t',10);
+             INSERT INTO asset(id,uid,path,name) VALUES(1,'a','/a','a');
+             INSERT INTO annotation VALUES(1,4,7,'caption','headline','creator','copyright','t');
+             INSERT INTO collection(id,uid,name) VALUES(1,'c','Pink');
+             INSERT INTO smart_collection VALUES(1);
+             INSERT INTO smart_rule_node VALUES(1,0,NULL,0,NULL,NULL,NULL),(1,1,0,2,'label',NULL,7);
+             INSERT INTO replica_base VALUES(1,12,X'0102');",
+        )
+        .unwrap();
+        let generation = |conn: &Connection| {
+            conn.query_row("SELECT generation FROM catalogue", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        let states = |conn: &Connection| {
+            conn.prepare("SELECT revision FROM sync_revision ORDER BY kind")
+                .unwrap()
+                .query_map([], |row| row.get::<_, i64>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        let before = generation(&conn);
+        let revisions = states(&conn);
+        let c = Catalog::from_conn(conn, true).unwrap();
+        assert_eq!(generation(c.connection()), before + 1);
+        assert_eq!(states(c.connection()), revisions);
+        assert_eq!(c.replica_base().unwrap(), Some((12, vec![1, 2])));
+        assert_eq!(c.collection_assets(1).unwrap(), vec![1]);
+        let old = c.annotation(1).unwrap().unwrap();
+        assert_eq!((old.rating, old.label), (4, 7));
+        assert_eq!(old.caption.as_deref(), Some("caption"));
+        assert_eq!(old.updated_utc.as_deref(), Some("t"));
+        let mut edited = old.clone();
+        edited.label = 11;
+        assert!(c.set_annotation(&edited).is_err());
+        edited.label = 10;
+        c.set_annotation(&edited).unwrap();
+        assert_eq!(c.annotation(1).unwrap().unwrap(), edited);
+        assert!(c.collection_assets(1).unwrap().is_empty());
+        c.connection()
+            .execute(
+                "UPDATE smart_rule_node SET int_value=10 WHERE ordinal=1",
+                [],
+            )
+            .unwrap();
+        assert_eq!(c.collection_assets(1).unwrap(), vec![1]);
+        assert!(c
+            .connection()
+            .execute(
+                "UPDATE smart_rule_node SET int_value=11 WHERE ordinal=1",
+                []
+            )
+            .is_err());
+        assert_eq!(generation(c.connection()), before + 3);
+        assert_eq!(
+            states(c.connection()),
+            revisions
+                .into_iter()
+                .map(|revision| revision + 1)
+                .collect::<Vec<_>>()
+        );
+        edited.caption = None;
+        assert!(c.set_annotation(&edited).is_err());
     }
 
     #[test]

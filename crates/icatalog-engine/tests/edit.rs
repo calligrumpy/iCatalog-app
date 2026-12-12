@@ -255,7 +255,7 @@ fn validation() {
         ("rating", "6"),
         ("rating", "-1"),
         ("rating", "abc"),
-        ("label", "8"),
+        ("label", "11"),
         ("label", "-2"),
         ("id", "9999"),
         ("id", "abc"),

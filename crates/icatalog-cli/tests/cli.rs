@@ -492,7 +492,7 @@ fn end_to_end() {
 }
 
 #[test]
-fn find_zero_rating_and_label_include_unannotated_assets() {
+fn find_supports_all_category_ids_including_unannotated_assets() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("catalogue.sqlite");
     let p = path.to_str().unwrap();
@@ -514,6 +514,15 @@ fn find_zero_rating_and_label_include_unannotated_assets() {
     assert!(rating.status.success(), "{}", s(&rating.stderr));
     for name in ["RatedPhoto", "ZeroPhoto", "MissingPhoto"] {
         assert!(s(&rating.stdout).contains(name));
+    }
+    for category in ["8", "9", "10"] {
+        let edited = icatalog(&["edit", p, "--id", "1", "--label", category]);
+        assert!(edited.status.success(), "{}", s(&edited.stderr));
+        let matched = icatalog(&["find", p, "Photo", "--label", category]);
+        assert!(matched.status.success(), "{}", s(&matched.stderr));
+        let output = s(&matched.stdout);
+        assert!(output.contains("RatedPhoto"));
+        assert!(!output.contains("ZeroPhoto") && !output.contains("MissingPhoto"));
     }
     let label = icatalog(&["find", p, "Photo", "--label", "0"]);
     assert!(label.status.success(), "{}", s(&label.stderr));

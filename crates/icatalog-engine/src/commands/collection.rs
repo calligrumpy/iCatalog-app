@@ -109,7 +109,7 @@ impl Command for Collection {
                 name: "label",
                 required: false,
                 positional: false,
-                doc: "Smart Collection: exact label 0-7 (absent annotations count as zero)",
+                doc: "Smart Collection: exact color category 1-10; 0 matches items without a category",
             },
             ParamSpec {
                 name: "keyword",

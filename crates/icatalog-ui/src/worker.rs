@@ -9,6 +9,7 @@ use std::thread::JoinHandle;
 
 pub struct Worker {
     handle: Option<JoinHandle<Result<Outcome>>>,
+    pub(super) annotation_edit: bool,
     progress: std::sync::Arc<std::sync::Mutex<Option<icatalog_engine::SyncProgress>>>,
     scan_progress: Arc<Mutex<Option<icatalog_engine::ScanProgress>>>,
     cancel: Arc<AtomicBool>,
@@ -82,6 +83,7 @@ impl Worker {
             scan_progress: LatestScanProgress::default().0,
             cancel: Arc::new(AtomicBool::new(false)),
             cancellable: false,
+            annotation_edit: false,
         }
     }
 
@@ -105,6 +107,7 @@ impl Worker {
         let cancellable =
             matches!(id.as_str(), "import" | "update") || source_action == Some("relink");
         let source_inspection = matches!(source_action, Some("list" | "show"));
+        let annotation_edit = id == "edit";
         let handle = std::thread::Builder::new()
             .name("icatalog-command".into())
             .spawn(move || {
@@ -141,6 +144,7 @@ impl Worker {
             scan_progress: scan_progress.0,
             cancel,
             cancellable,
+            annotation_edit,
         })
     }
 

@@ -1,12 +1,16 @@
 # Using iCatalog sync
 
-Use sync to share a catalogue between computers while keeping a local copy on each one. One machine—usually your NAS—holds the main catalogue and original media. Other computers browse their local copies and send back ratings, labels, keywords and Collection edits.
+Use sync to share a catalogue between computers while keeping a local copy on each one. One machine—usually your NAS—holds the main catalogue and original media. Other computers browse their local copies and send back ratings, categories, keywords and Collection edits.
 
 Sync is available in the desktop app through **File → Connect to Server…** and **File → Sync…**, as well as the CLI. Opening a catalogue does not sync automatically. When using the CLI to sync, close the desktop app first and reopen it afterward; desktop sync refreshes the open catalogue itself.
 
 ## Before you start
 
 Multiple-format Smart Collection rules (D109) keep their existing text representation. Update every client and the server before using format lists or extension aliases; older builds retain that text but match it as one literal format and can show different membership. No schema or protocol migration is involved.
+
+Ten color categories require schema v11 (D152). Upgrade iCatalog on the server
+and every client before syncing an upgraded catalogue. Existing assignments
+carry over. The new colors are Teal, Brown and Gray.
 
 Grouped AND/OR Smart Collections require schema-v9 support (D117). Update iCatalog on the server and every client before syncing upgraded catalogues. Existing collections retain their original AND meaning. Older applications refuse the newer catalogue, and older servers reject unsupported grouped-rule uploads while preserving the client draft. When grouped rules conflict, choose the complete local or server **Rules** expression; Name remains a separate choice. Expand **Full rules** when a preview is shortened to inspect every condition before choosing. Read-only browsing of older recovery backups remains available without migrating the backup file.
 
@@ -180,7 +184,7 @@ This backup-first setup applies to manual copies. A catalogue created by `clone`
 ## Everyday use
 
 1. Open your local catalogue and choose **File → Sync… → Sync now** to fetch the latest catalogue. The server address is filled in after your first desktop connection or sync attempt; CLI-created replicas need the address entered once.
-2. Close the results dialog. Browse, rate, label, add/remove keywords, and create or edit manual and Smart Collections.
+2. Close the results dialog. Browse, rate, assign categories, add or remove keywords, and create or edit manual and Smart Collections.
 3. Choose **File → Sync… → Sync now** again to send your edits and receive the latest server state. The current view and inspector refresh automatically.
 
 The dialog shows the command result, backup paths and any conflict keys in selectable, scrollable text. An offline result says `sync deferred`; it does not mean your edits reached the server. Wait for an operation to finish before closing the app. There is no cancellation during transfer or automatic startup/background sync.
@@ -256,7 +260,7 @@ initialise a replacement file (D75).
 
 | Change | Where to make it |
 |---|---|
-| Rating, label, keywords | Any established client copy or the server, including photos with captions or credits; those text fields are preserved |
+| Rating, category, keywords | Any established client copy or the server, including photos with captions or credits; those text fields are preserved |
 | Collection creation, rename, Smart rules, manual membership | Any established client copy or the server |
 | Import new media, rescan files, refresh extracted metadata | Server |
 | Generate larger previews or change their storage mode | Server |
@@ -304,7 +308,7 @@ Uploads contain user edits, but refreshing a catalogue currently downloads the w
 
 After cloning, or the first successful sync of a manual copy, your local catalogue remains usable without the server. You can browse stored thumbnails and metadata and edit annotations and Collections. Run the same sync command when connected again; pending edits survive closing and reopening the app.
 
-Two clients can work independently offline. Edits to different assets or Collections normally both succeed. Changes to the same asset's rating/label/keyword set can conflict, even when the two people changed different fields. Name, rules and membership changes within one Collection are also treated as one unit for conflict detection.
+Two clients can work independently offline. Edits to different assets or Collections normally both succeed. Changes to the same asset's rating, category or keyword set can conflict, even when the two people changed different fields. Name, rules and membership changes within one Collection are also treated as one unit for conflict detection.
 
 You can delete a Collection while offline. Its assets and other Collections
 remain. On the next explicit sync, deletion succeeds if the server Collection
@@ -339,7 +343,7 @@ icatalog sync-resolve Library.icatalog --action apply --session-id SESSION --url
 Use `--action choose` for every differing field, with `--choice local`, `server` or `combined` where offered. The combined choice is supported for keyword and manual member sets. Later `list` pages can include the same `--session-id`. Stale session IDs are rejected. `apply` also accepts `--token-file` and `--ca-file`, applies all saved choices transactionally and immediately retries sync. The journal is stored in `<catalogue>.sync-state.sqlite` and remains available after a failed attempt. Replacing the current copy with a stale backup can reproduce the same conflict.
 
 If the server removed an asset you edited offline, review the saved rating,
-label and keywords alongside the backup path. Choose **Accept server deletion**
+category and keywords alongside the backup path. Choose **Accept server deletion**
 and then **Apply choices and sync**. In the CLI, use `--field existence
 --choice server` with the asset key and session ID, then run `apply`.
 The active replica follows the server catalogue and your offline annotations

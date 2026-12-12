@@ -580,11 +580,11 @@ impl App {
                                 ui.strong("Your saved annotations in the recovery backup");
                                 for field in draft {
                                     ui.horizontal_wrapped(|ui| {
-                                        ui.label(&field.field);
+                                        ui.label(conflict_field_caption(&field.field));
                                         if matches!(&field.value, icatalog_engine::SyncValue::Set(items) if items.is_empty()) {
                                             ui.label("None");
                                         } else {
-                                            conflict_value(ui, &field.value, (&conflict.key, &field.field, "draft"), "saved annotation");
+                                            conflict_value(ui, &field.field, &field.value, (&conflict.key, &field.field, "draft"), "saved annotation");
                                         }
                                     });
                                 }
@@ -598,24 +598,25 @@ impl App {
                             }
                             for shared in &conflict.shared {
                                 ui.group(|ui| {
-                                    ui.strong(format!("{} · shared value", shared.field));
-                                    conflict_value(ui, &shared.value, (&conflict.key, &shared.field, "shared"), "shared value");
+                                    ui.strong(format!("{} · shared value", conflict_field_caption(&shared.field)));
+                                    conflict_value(ui, &shared.field, &shared.value, (&conflict.key, &shared.field, "shared"), "shared value");
                                 });
                             }
                             for field in &conflict.fields {
                                 ui.group(|ui| {
-                                    ui.strong(&field.field);
+                                    let caption = conflict_field_caption(&field.field);
+                                    ui.strong(caption);
                                     ui.label("Your saved edits");
-                                    conflict_value(ui, &field.local, (&conflict.key, &field.field, "local"), "your saved edits");
+                                    conflict_value(ui, &field.field, &field.local, (&conflict.key, &field.field, "local"), "your saved edits");
                                     ui.label("Server version from the last sync");
-                                    conflict_value(ui, &field.server, (&conflict.key, &field.field, "server"), "server version");
+                                    conflict_value(ui, &field.field, &field.server, (&conflict.key, &field.field, "server"), "server version");
                                     let current = field.choice;
                                     ui.horizontal_wrapped(|ui| {
                                         let is_collection_deletion = conflict.kind == icatalog_engine::SyncEntityKind::Collection
                                             && field.field == "existence";
                                         for (label, choice) in [
-                                            (if is_collection_deletion { "Delete Collection and server changes".to_owned() } else { format!("Keep your saved edits for {}", field.field) }, icatalog_engine::SyncChoice::Local),
-                                            (if is_collection_deletion { "Keep server Collection".to_owned() } else { format!("Keep server version for {}", field.field) }, icatalog_engine::SyncChoice::Server),
+                                            (if is_collection_deletion { "Delete Collection and server changes".to_owned() } else { format!("Keep your saved edits for {caption}") }, icatalog_engine::SyncChoice::Local),
+                                            (if is_collection_deletion { "Keep server Collection".to_owned() } else { format!("Keep server version for {caption}") }, icatalog_engine::SyncChoice::Server),
                                         ] {
                                             if ui.add_enabled(self.worker.is_none(), egui::Button::selectable(current == Some(choice), label)).clicked() {
                                                 choice_action = Some((conflict.key.clone(), field.field.clone(), choice));
@@ -1493,13 +1494,29 @@ fn value_label(value: &icatalog_engine::SyncValue) -> String {
     }
 }
 
+fn conflict_field_caption(field: &str) -> &str {
+    match field {
+        "label" => "category",
+        _ => field,
+    }
+}
+
 fn conflict_value(
     ui: &mut egui::Ui,
+    field: &str,
     value: &icatalog_engine::SyncValue,
     id: impl std::hash::Hash + std::fmt::Debug,
     source: &str,
 ) {
-    ui.add(egui::Label::new(value_label(value)).wrap());
+    let text = match (field, value) {
+        ("label", icatalog_engine::SyncValue::Integer(value)) => {
+            icatalog_catalog::category_name(*value)
+                .unwrap_or("Unknown")
+                .to_owned()
+        }
+        _ => value_label(value),
+    };
+    ui.add(egui::Label::new(text).wrap());
     if let icatalog_engine::SyncValue::Rules(rules) = value {
         if rules.summary.chars().count() > MAX_RENDERED_CONFLICT_VALUE_CHARS {
             egui::CollapsingHeader::new(format!("Full rules — {source}"))
@@ -1559,6 +1576,7 @@ mod tests {
                     ui.columns(2, |columns| {
                         conflict_value(
                             &mut columns[0],
+                            "rules",
                             &icatalog_engine::SyncValue::Rules(icatalog_engine::SyncRules {
                                 summary: local.clone(),
                             }),
@@ -1567,6 +1585,7 @@ mod tests {
                         );
                         conflict_value(
                             &mut columns[1],
+                            "rules",
                             &icatalog_engine::SyncValue::Rules(icatalog_engine::SyncRules {
                                 summary: server.clone(),
                             }),

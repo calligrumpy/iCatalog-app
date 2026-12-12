@@ -19,9 +19,13 @@ fn jpeg(w: u32, h: u32, seed: u8) -> Vec<u8> {
 
 /// JPEG with an APP1 XMP segment inserted after SOI.
 fn jpeg_xmp(seed: u8) -> Vec<u8> {
+    jpeg_with_xmp(seed, XMP)
+}
+
+fn jpeg_with_xmp(seed: u8, xmp: &str) -> Vec<u8> {
     let j = jpeg(24, 16, seed);
     let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
-    payload.extend_from_slice(XMP.as_bytes());
+    payload.extend_from_slice(xmp.as_bytes());
     let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
     out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
     out.extend_from_slice(&payload);
@@ -227,7 +231,8 @@ fn raw_unknown_dimensions_are_null_never_preview() {
 #[test]
 fn jpeg_xmp_stored_and_seeded() {
     let (mut ctx, dir, base) = setup("jpg");
-    std::fs::write(dir.join("a.jpg"), jpeg_xmp(7)).unwrap();
+    let xmp = XMP.replace(">Red<", ">Grey<");
+    std::fs::write(dir.join("a.jpg"), jpeg_with_xmp(7, &xmp)).unwrap();
     go(&mut ctx, "import", &dir);
     let id = only_asset(&ctx);
     let t = ctx
@@ -240,7 +245,8 @@ fn jpeg_xmp_stored_and_seeded() {
     assert_eq!(asset[0].format.as_deref(), Some("jpeg"));
     assert_eq!((asset[0].width, asset[0].height), (Some(24), Some(16)));
     assert_eq!(xmp_rows(&ctx, id), 1);
-    assert_eq!(ctx.catalog().annotation(id).unwrap().unwrap().rating, 3);
+    let annotation = ctx.catalog().annotation(id).unwrap().unwrap();
+    assert_eq!((annotation.rating, annotation.label), (3, 10));
     assert_eq!(kws(&ctx, id), ["cat", "dog"]);
     drop(ctx);
     let _ = std::fs::remove_dir_all(&base);

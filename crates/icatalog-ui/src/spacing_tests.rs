@@ -259,7 +259,7 @@ fn padded_collection_dialogs_fit_and_keep_label_value_columns_separate() {
                 "Lens Contains",
                 "Minimum Rating",
                 "Maximum Rating",
-                "Label Number",
+                "Category",
                 "Keyword",
                 "Filename or Path Contains",
             ] {

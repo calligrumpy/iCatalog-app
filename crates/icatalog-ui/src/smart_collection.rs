@@ -67,7 +67,7 @@ impl Field {
             Self::Lens => "Lens Contains",
             Self::MinRating => "Minimum Rating",
             Self::MaxRating => "Maximum Rating",
-            Self::Label => "Label Number",
+            Self::Label => "Category",
             Self::Keyword => "Keyword",
             Self::Text => "Filename or Path Contains",
         }
@@ -94,7 +94,7 @@ impl Field {
             Self::CapturedFrom | Self::CapturedTo => "YYYY-MM-DD (inclusive)",
             Self::Camera => "Camera make or model",
             Self::Lens => "Lens name",
-            Self::Label => "0–7",
+            Self::Label => "Choose a category",
             Self::Keyword => "Exact keyword name",
             Self::Text => "Filename or path contains",
             Self::MinRating | Self::MaxRating => "",
@@ -394,6 +394,21 @@ impl DraftNode {
                     if *field != before { text.clear(); *rating = None; }
                     if matches!(field, Field::MinRating | Field::MaxRating) {
                         super::rating::editor(ui, rating, field.caption());
+                    } else if *field == Field::Label {
+                        let current = text.parse().ok().and_then(icatalog_catalog::category_name);
+                        let response = egui::ComboBox::from_id_salt("category")
+                            .selected_text(current.unwrap_or_else(|| field.hint()))
+                            .width(180.0)
+                            .show_ui(ui, |ui| {
+                                for (id, name) in icatalog_catalog::CATEGORY_NAMES.iter().enumerate() {
+                                    if ui.selectable_label(current == Some(name), *name).clicked() {
+                                        *text = id.to_string();
+                                    }
+                                }
+                            }).response;
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), field.caption())
+                        });
                     } else {
                         let response = ui.add(egui::TextEdit::singleline(text)
                             .hint_text(field.hint()).char_limit(1024).desired_width(180.0));

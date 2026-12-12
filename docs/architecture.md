@@ -187,6 +187,16 @@ The shared UI-only `middle_ellipsis::label` component (D51) fits a single line t
 
 The UI-only `formatting::file_size` helper (D52) is shared by List rows and the Details inspector. It formats stored byte counts with binary units and keeps unknown/invalid values explicit. This is display formatting; stored sizes and command output are unchanged.
 
+The desktop category palette (D152) shows the names shared by the catalogue.
+The paged asset query supplies the category IDs for Grid markers in the same
+read as the asset rows. List uses its existing annotation cache. The inspector
+uses the same annotation aggregate and edit command as the rating controls.
+After an annotation edit, the browser refreshes category markers and Smart
+Collection membership while reusing loaded thumbnail textures for visible
+assets with the same UID and content hash.
+Smart rules and conflict details display category names backed by the existing
+numeric `label` field.
+
 The UI-only `rating` module (D56) shares five-star display/editing across List, Details and Smart rule forms. List calls its display-only variant inside the existing selectable/draggable row; Details and Create/Edit Rules call its editor with five accessible 24-point star buttons in a labelled Group. The editor returns a changed response and updates only local `Option<i64>` view state: Details maps clearing to rating 0 and dispatches `edit`; Smart rule inputs preserve None versus Some(0) and serialize through existing collection commands/previews. Disabled parent UIs suppress edits. D56 added no engine command, dependency or schema change. D57 adds Maximum Rating to the same shared rule form and existing collection commands. The L1 model validates inclusive optional 0–5 bounds (and their ordering for legacy field input); D117 grouped bounds are independent predicates. All live queries/previews share the same matcher. Schema v8 rebuilds the rules table to permit maximum-only rules, preserving existing rules, Collection identities/revisions, membership and replica baseline bytes. D117 replaces the fixed form with scrollable rule/group rows; Name, preview and actions remain outside the scroll area at 800×600.
 
 The same UI-only formatting module exposes `exposure_time` for Details (D55). It trims decimal seconds to two fractional places, or two significant digits below 0.01 seconds, removing trailing zeros. Nonfinite/nonpositive values show —. It shortens the decimal representation without input-derived indexing, float-to-integer casts or multiplication overflow; stored exposure metadata stays unchanged.

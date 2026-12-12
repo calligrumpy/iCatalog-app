@@ -2030,3 +2030,20 @@ the reviewed UID and backup before completing sync, preserving the backup.
 A reimported asset keeps its independent identity and annotations. The journal
 record is local to the client and older clients reject it during conflict
 inspection. The catalogue schema and sync protocol are unchanged.
+
+## D152 — Ten color categories for assets (2026-12-11)
+
+Rename the desktop Label control to Category and show ten fixed named color
+swatches preceded by a slashed clear swatch. Each asset can have one active
+color. Grid and List show an assigned color marker. Details applies edits through the existing
+single- or multi-asset edit command, and Smart rules choose a category by name.
+
+Preserve labels 1–7 as Red, Orange, Yellow, Green, Blue, Purple and Pink based
+on the existing XMP mapping. Add Teal, Brown and Gray at IDs 8–10. Zero remains
+uncategorised. Embedded XMP uses the expanded palette for newly imported
+assets, including Grey as an alias for Gray.
+
+Use schema v11 to extend the annotation and rule constraints, preserving
+existing data, revisions and baselines. Keep the CLI option, JSON predicate
+and sync field named `label` with their existing numeric representation.
+Upgrade server and clients together.

@@ -107,8 +107,8 @@ fn recover(ctx: &mut Context) {
     assert!(
         matches!(result, Outcome::Sync(SyncOutcome::Resolve(ref result)) if result.recovered && !result.recovery_pending)
     );
-    assert_eq!(ctx.catalog().schema_version().unwrap(), 10);
-    assert_eq!(ctx.catalog().generation().unwrap(), Some(11));
+    assert_eq!(ctx.catalog().schema_version().unwrap(), 11);
+    assert_eq!(ctx.catalog().generation().unwrap(), Some(12));
     assert_eq!(ctx.catalog().replica_base().unwrap().unwrap().0, 9);
     assert!(!ctx.migrations_deferred());
     assert!(!ctx.sync_required().unwrap());

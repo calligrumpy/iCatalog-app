@@ -1,7 +1,7 @@
 //! Bounded Smart Collection rules and legacy AND-field compatibility.
 pub use crate::smart_expr::{SmartExpr, SmartPredicate};
 pub(crate) use crate::smart_storage::{membership_sql, SMART_MATCH};
-use crate::{CatalogError, Result};
+use crate::{CatalogError, Result, MAX_LABEL};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SmartRules {
@@ -67,10 +67,10 @@ impl SmartRules {
         }
         if self.min_rating.is_some_and(|v| !(0..=5).contains(&v))
             || self.max_rating.is_some_and(|v| !(0..=5).contains(&v))
-            || self.label.is_some_and(|v| !(0..=7).contains(&v))
+            || self.label.is_some_and(|v| !(0..=MAX_LABEL).contains(&v))
         {
             return Err(CatalogError::InvalidQuery(
-                "rating must be 0-5 and label must be 0-7",
+                "rating must be 0-5 and category must be 0-10",
             ));
         }
         if matches!((self.min_rating, self.max_rating), (Some(min), Some(max)) if min > max) {

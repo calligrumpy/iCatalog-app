@@ -2654,7 +2654,10 @@ fn interaction_edit_search_and_reopen() {
     assert_eq!(h.state().selection.primary, Some(1));
     h.get_by_label("Rating 5").click();
     settle(&mut h);
-    h.get_by_label("Label 3").click();
+    for name in icatalog_catalog::CATEGORY_NAMES.iter().skip(1) {
+        assert!(h.query_by_label(&format!("Category {name}")).is_some());
+    }
+    h.get_by_label("Category Teal").click();
     settle(&mut h);
     h.get_by_label("Keyword").click();
     h.get_by_label("Keyword").type_text("Favourite");
@@ -2664,7 +2667,14 @@ fn interaction_edit_search_and_reopen() {
     let reopened = open_catalogue(&fixture.path()).unwrap();
     let annotation = reopened.catalog().annotation(1).unwrap().unwrap();
     assert_eq!(annotation.rating, 5);
-    assert_eq!(annotation.label, 3);
+    assert_eq!(annotation.label, 8);
+    assert_eq!(
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some("Category Teal")
+    );
     assert_eq!(
         reopened.catalog().asset_keywords(1).unwrap()[0].name,
         "Favourite"
@@ -2675,6 +2685,13 @@ fn interaction_edit_search_and_reopen() {
     h.get_by_label("List").click();
     settle(&mut h);
     assert_eq!(h.state().view_mode, ViewMode::List);
+    assert_eq!(
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .accesskit_node()
+            .description()
+            .as_deref(),
+        Some("Category Teal")
+    );
 }
 
 #[test]
@@ -3251,6 +3268,11 @@ fn visual_snapshots() {
             "UPDATE asset SET path=?1 WHERE id=1",
             ["/synthetic/Photos/a long folder name/旅行の写真/another long folder/Red.bmp"],
         )
+        .unwrap();
+    path_ctx
+        .catalog()
+        .connection()
+        .execute("INSERT INTO annotation(asset_id,label) VALUES(1,8)", [])
         .unwrap();
     for (name, theme) in [
         ("catalogue-inspector-path", egui::Theme::Dark),

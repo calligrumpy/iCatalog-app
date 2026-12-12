@@ -912,12 +912,12 @@ fn migrations_apply_once_and_idempotent() {
     {
         let c = Catalog::open(&p).unwrap();
         c.insert_catalogue("mig", "2026-11-11T00:00:00Z").unwrap();
-        assert_eq!(c.schema_version().unwrap(), 10);
-        assert_eq!(count(&c, "schema_migrations"), 10);
+        assert_eq!(c.schema_version().unwrap(), 11);
+        assert_eq!(count(&c, "schema_migrations"), 11);
     }
     let c = Catalog::open(&p).unwrap();
-    assert_eq!(c.schema_version().unwrap(), 10);
-    assert_eq!(count(&c, "schema_migrations"), 10);
+    assert_eq!(c.schema_version().unwrap(), 11);
+    assert_eq!(count(&c, "schema_migrations"), 11);
     drop(c);
     let _ = std::fs::remove_file(&p);
 }
@@ -946,7 +946,7 @@ fn invalid_and_newer_versions_refused() {
         c.insert_catalogue("newer", "2026-11-11T00:00:00Z").unwrap();
         c.connection()
             .execute(
-                "INSERT INTO schema_migrations (version, applied_utc) VALUES (11, 'x')",
+                "INSERT INTO schema_migrations (version, applied_utc) VALUES (12, 'x')",
                 [],
             )
             .unwrap();
@@ -957,14 +957,14 @@ fn invalid_and_newer_versions_refused() {
     assert!(matches!(
         error,
         CatalogError::NewerSchema {
-            found: 11,
-            supported: 10
+            found: 12,
+            supported: 11
         }
     ));
     assert_eq!(
         error.to_string(),
         format!(
-            "catalogue schema version 11 is newer than supported version 10; update {}",
+            "catalogue schema version 12 is newer than supported version 11; update {}",
             icatalog_catalog::APP_NAME
         )
     );

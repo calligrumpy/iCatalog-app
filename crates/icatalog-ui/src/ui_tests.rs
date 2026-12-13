@@ -2541,6 +2541,157 @@ fn open_with_menu_targets_clicked_asset_in_grid_and_list() {
     }
 }
 
+fn navigate_to(h: &mut Harness<'_, App>, key: egui::Key, label: &str, role: egui::Role) {
+    for _ in 0..100 {
+        if h.query(By::new().label(label).role(role))
+            .is_some_and(|node| node.is_focused())
+        {
+            return;
+        }
+        h.key_press(key);
+        h.run_steps(3);
+    }
+    panic!("{key:?} did not reach {label}");
+}
+
+#[test]
+fn keyboard_collection_membership_from_grid_and_list_returns_focus_to_the_asset() {
+    use egui::{Key, Role};
+    for mode in [ViewMode::Grid, ViewMode::List] {
+        let fixture = Fixture::new();
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        let album = ctx.catalog().insert_collection("Album").unwrap();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.state_mut().view_mode = mode;
+        settle(&mut h);
+        navigate_to(&mut h, Key::Tab, "Blue.bmp", Role::Button);
+        h.key_press(Key::Enter);
+        settle(&mut h);
+        assert_eq!(h.state().selection.primary, Some(2));
+        navigate_to(&mut h, Key::Tab, "Rating 4", Role::Button);
+        h.key_press(Key::Num4);
+        settle(&mut h);
+        assert_eq!(ctx.catalog().annotation(2).unwrap().unwrap().rating, 4);
+        navigate_to(&mut h, Key::Tab, "Blue.bmp", Role::Button);
+        for expected in [vec![2], vec![]] {
+            h.key_press_modifiers(egui::Modifiers::SHIFT, Key::F10);
+            h.run_steps(4);
+            navigate_to(&mut h, Key::ArrowDown, "Collections", Role::Button);
+            h.key_press(Key::ArrowRight);
+            h.run_steps(4);
+            assert!(h
+                .get(By::new().label("Album").role(Role::CheckBox))
+                .is_focused());
+            h.key_press(Key::Space);
+            settle(&mut h);
+            assert_eq!(ctx.catalog().collection_assets(album).unwrap(), expected);
+            assert!(h
+                .get(By::new().label("Blue.bmp").role(Role::Button))
+                .is_focused());
+        }
+        h.key_press(Key::Menu);
+        h.run_steps(4);
+        assert!(h.query_by_label("Open original").is_some());
+        h.key_press(Key::Escape);
+        settle(&mut h);
+        assert!(h.query_by_label("Open original").is_none());
+        assert!(h
+            .get(By::new().label("Blue.bmp").role(Role::Button))
+            .is_focused());
+    }
+}
+
+#[test]
+fn keyboard_removal_from_the_current_collection_keeps_focus_in_the_browser() {
+    use egui::{Key, Role};
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    for i in 0..18 {
+        ctx.catalog()
+            .insert_collection(&format!("Album {i:02}"))
+            .unwrap();
+    }
+    let album = ctx.catalog().insert_collection("Trips").unwrap();
+    for id in [1, 2] {
+        ctx.catalog().add_to_collection(album, id).unwrap();
+    }
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.state_mut()
+        .select_collection(album, egui::Modifiers::NONE);
+    settle(&mut h);
+    navigate_to(&mut h, Key::Tab, "Red.bmp", Role::Button);
+    for remaining in [vec![2], vec![]] {
+        h.key_press(Key::Menu);
+        h.run_steps(4);
+        navigate_to(&mut h, Key::ArrowDown, "Collections", Role::Button);
+        h.key_press(Key::ArrowRight);
+        h.run_steps(4);
+        let first = h
+            .get(By::new().label("Album 00").role(Role::CheckBox))
+            .rect();
+        navigate_to(&mut h, Key::ArrowDown, "Trips", Role::CheckBox);
+        h.run_steps(20);
+        let last = h.get(By::new().label("Trips").role(Role::CheckBox)).rect();
+        assert!(
+            last.center().y <= first.top() + 240.0,
+            "last album should scroll into view"
+        );
+        h.key_press(Key::Space);
+        settle(&mut h);
+        assert_eq!(ctx.catalog().collection_assets(album).unwrap(), remaining);
+        if remaining.is_empty() {
+            assert!(h.get_by_label("Search name or path").is_focused());
+        } else {
+            assert!(h
+                .get(By::new().label("Blue.bmp").role(Role::Button))
+                .is_focused());
+        }
+    }
+}
+
+#[test]
+fn assistive_context_menu_targets_the_requested_asset_and_rejects_a_replacement() {
+    use egui::{accesskit, Key, Role};
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let album = ctx.catalog().insert_collection("Album").unwrap();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let asset = h.get(By::new().label("Blue.bmp").role(Role::Button));
+    assert!(asset
+        .accesskit_node()
+        .data()
+        .supports_action(accesskit::Action::ShowContextMenu));
+    let (target_node, target_tree) = asset.accesskit_node().locate();
+    h.event(egui::Event::AccessKitActionRequest(
+        accesskit::ActionRequest {
+            action: accesskit::Action::ShowContextMenu,
+            target_node,
+            target_tree,
+            data: None,
+        },
+    ));
+    h.run_steps(4);
+    assert_eq!(h.state().selection.primary, Some(2));
+    navigate_to(&mut h, Key::ArrowDown, "Collections", Role::Button);
+    h.key_press(Key::ArrowRight);
+    h.run_steps(4);
+    assert!(h
+        .get(By::new().label("Album").role(Role::CheckBox))
+        .is_focused());
+    ctx.catalog().connection().execute_batch(
+        "DELETE FROM asset WHERE id=2;
+         INSERT INTO asset(id,uid,path,name) VALUES(2,'replacement','/synthetic/New.bmp','New.bmp');"
+    ).unwrap();
+    h.key_press(Key::Space);
+    settle(&mut h);
+    assert!(
+        h.state().status.contains("selected asset changed"),
+        "{}",
+        h.state().status
+    );
+    assert!(ctx.catalog().collection_assets(album).unwrap().is_empty());
+}
+
 #[test]
 fn interaction_context_menu_targets_clicked_asset_and_removes_from_active_collection() {
     for mode in ["Grid", "List"] {

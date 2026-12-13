@@ -164,7 +164,7 @@ macOS double-click timing follows the system preference (D39), with a 500 ms fal
 
 Double-clicking a normal Collection opens Rename with its name focused and selected (D41); Smart Collections open Edit Rules. Both keep the current selection stable (D40/D41). A plain click on an already solely selected Collection waits for the double-click interval before deselecting; another click/action cancels that pending toggle. New selections and modifiers remain immediate. Opening either dialog is blocked during a pending command or another modal.
 
-Asset selections support ranges, toggles and rectangle selection with wheel scrolling. Their Collections context submenu uses cached tri-state membership checkboxes (D29), and each sidebar collection shows a member count with space reserved beside its truncated name (D30).
+Asset selections support ranges, toggles and rectangle selection with wheel scrolling. Shift+F10, the Menu key or the AccessKit context-menu action opens the focused or requested asset’s menu in Grid and List (D154). Its Collections submenu uses cached tri-state membership checkboxes (D29), and each sidebar collection shows a member count with space reserved beside its truncated name (D30).
 
 Touchscreen swipes over Grid tiles and List rows scroll their browser area (D130/D131). Native batched input primes touch targets before the pointer press; swipes through gaps do not start rectangle selection. A stationary touch tap selects an asset. Mouse asset dragging remains available, including immediately after touch release. Headless regressions cover these transitions; physical touchscreen qualification remains open.
 

@@ -44,7 +44,7 @@ pub fn draw(
 ) -> egui::Response {
     // Reserve a trailing gutter for rectangle selection and the vertical scrollbar.
     let width = (ui.available_width() - 24.0).max(MIN_WIDTH - 24.0);
-    let (id, rect) = ui.allocate_space(egui::vec2(width, HEIGHT));
+    let (_, rect) = ui.allocate_space(egui::vec2(width, HEIGHT));
     let hovered = ui.rect_contains_pointer(rect);
     let visuals = if hovered {
         ui.visuals().widgets.hovered
@@ -207,7 +207,7 @@ pub fn draw(
     } else {
         egui::Sense::click_and_drag()
     };
-    let response = ui.interact(rect, id, sense);
+    let response = ui.interact(rect, super::asset_widget_id(&asset.uid), sense);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, &asset.name)
     });

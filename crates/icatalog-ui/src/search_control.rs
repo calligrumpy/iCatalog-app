@@ -1,6 +1,10 @@
 //! Joined search input and submit button; the caller owns filtering.
 use eframe::egui;
 
+pub fn field_id() -> egui::Id {
+    egui::Id::unique("browser_search_input")
+}
+
 pub fn show(ui: &mut egui::Ui, search: &mut String) -> bool {
     let height = ui.spacing().interact_size.y.max(24.0);
     let width = ui.available_width().min(254.0);
@@ -11,7 +15,7 @@ pub fn show(ui: &mut egui::Ui, search: &mut String) -> bool {
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let id = ui.make_persistent_id("search_input");
+                let id = field_id();
                 // Resolve the normal egui field frame, including its current
                 // hover/focus state, then join its right corners to the button.
                 let mut frame = ui

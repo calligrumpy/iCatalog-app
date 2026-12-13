@@ -361,6 +361,15 @@ The **Collections** section below the folder tree lists albums and opens a **New
 
 In the grid or list, Ctrl/⌘-click toggles assets, Shift-click selects a range, and dragging from empty space selects a rectangle. The mouse wheel scrolls while rectangle selection is active. Selected assets can be dragged together onto a collection in the sidebar (D27). The target highlights while hovered; dropping adds membership and preserves the assets' folders and other collections. Escape or dropping elsewhere cancels. Right-click an asset for a **Collections** submenu (D29) with a checkbox for each collection. The checkbox summarizes membership across the selected assets: checked for all, unchecked for none, indeterminate for some. Clicking unchecked adds all selected assets; clicking checked removes them; clicking indeterminate adds only the missing assets. Right-clicking an already selected asset preserves the selection; right-clicking an unselected asset targets that asset alone. Both gestures use the `collection` engine command on the same background worker as annotation edits. Drag/drop and menu writes disable while a command is running or the creation modal is open; errors appear in the status bar. Reopen the context menu to retry a failed membership read.
 
+**Keyboard access to Collections.** In Grid or List, Tab to the photo and press
+Shift+F10 or the Menu key. Use Up/Down to reach **Collections**, press Right to
+enter the submenu, then use Up/Down and Space to toggle a manual Collection.
+Escape dismisses the menu. Opening it on a selected photo keeps the group
+selection. If removing the photo takes it out of the current view, focus moves
+to the next photo, the previous photo at the end of the list, or the search
+field when the view is empty. Assistive technology can also request the asset’s
+context menu through AccessKit.
+
 ## 5. Debugging tricks
 
 Thumbnail orientation (D31): import/update apply the asset's EXIF orientation, including mirror transforms, to stored JPEGs. Existing thumbnails with `orientation_applied = false` are oriented from `asset_meta.orientation` when displayed in the grid or details panel; originals can be offline and no re-import is required. Already oriented thumbnails are never transformed twice. Missing/invalid orientation leaves pixels unchanged. Asset dimensions remain the source dimensions. A changed file that loses EXIF clears stale extracted metadata during update, preserving user annotations.

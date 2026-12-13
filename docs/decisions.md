@@ -2059,3 +2059,11 @@ workflows. It traces keyboard reachability and focus, inspects AccessKit semanti
 and records screen-reader feedback when exercised. Findings identify the evidence
 for each barrier and the steps or platforms still unverified. The `native_ui` role
 continues to own accessible implementation and fixes.
+
+## D154 — Keyboard access to asset menus (2026-12-13)
+
+Use the existing Grid and List asset menu for keyboard and AccessKit requests.
+Shift+F10 and the Menu key open it at the focused photo. Reuse the selection
+and membership commands used by the pointer menu. After toggling membership,
+restore focus by asset UID. If the photo leaves the filtered view, focus its
+neighbour or the search field when the view is empty.

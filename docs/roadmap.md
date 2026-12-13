@@ -43,6 +43,8 @@ Smart Collections (D35/D117) are implemented in the catalogue, engine/CLI and de
 
 Smart Collection previews (D37) show a live catalogue-wide match count and readable grouped AND/OR summary in Create/Edit Rules before saving. The same read-only preview is available through `collection preview-smart`. Background previews debounce typing, discard stale results and report invalid rules/read errors; long summaries scroll while fields and buttons remain visible in 800×600 windows. Preview remains read-only; D117 adds the grouped storage and sync representation.
 
+Grid and List asset menus support keyboard and AccessKit activation, including toggling manual Collection membership (D154).
+
 All collections can be renamed (D36) through `collection rename` or the sidebar's right-click Rename… modal. Renaming preserves ids, membership, rules, counts and active selections; failures retain the entered name for retry. No schema change.
 
 Smart Collection names and rules can be edited together (D38) through the shared editor and optional `set-rules --name`. Double-clicking a Smart Collection selects it and opens Edit Rules; Save/Enter commits both changes atomically. Invalid input/failures retain the draft; pending commands block opening another editor. Normal Collections open Rename on double-click (D41). macOS double-click timing follows the system preference with a 500 ms fallback (D39); slower-click and batched-input regressions supplement the original fast-click tests.

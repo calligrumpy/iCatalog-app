@@ -423,7 +423,7 @@ struct App {
     asset_labels: HashMap<i64, i64>,
     list_metadata: HashMap<i64, Option<list_row::Metadata>>,
     selection: selection::AssetSelection,
-    category_menu: Option<CategoryMenuTarget>,
+    asset_menu: Option<AssetMenuTarget>,
     pending_asset_selection: Option<selection::SelectedUids>,
     marquee: Option<selection::Marquee>,
     textures: HashMap<i64, egui::TextureHandle>,
@@ -500,7 +500,8 @@ struct App {
     mac_events: Option<fmv_macos_events::Inbox>,
 }
 
-struct CategoryMenuTarget {
+struct AssetMenuTarget {
+    keyboard: bool,
     widget: egui::Id,
     ids: Vec<i64>,
     uids: String,
@@ -871,7 +872,7 @@ impl App {
             asset_labels: HashMap::new(),
             list_metadata: HashMap::new(),
             selection: selection::AssetSelection::default(),
-            category_menu: None,
+            asset_menu: None,
             pending_asset_selection: None,
             marquee: None,
             textures: HashMap::new(),
@@ -993,6 +994,35 @@ impl App {
         if let Err(error) = self.try_refresh() {
             self.status = format!("Cannot refresh catalogue: {error}");
             self.dirty = true;
+        }
+    }
+
+    fn refresh_browser(&mut self, ctx: &egui::Context) {
+        // A membership change can remove the focused asset from the current filter.
+        let focused_asset = self
+            .asset_menu
+            .as_ref()
+            .filter(|target| target.keyboard && ctx.memory(|m| m.has_focus(target.widget)))
+            .and_then(|target| {
+                self.assets
+                    .iter()
+                    .position(|a| asset_widget_id(&a.uid) == target.widget)
+                    .map(|index| (index, target.widget))
+            });
+        self.refresh();
+        if let Some((index, old_widget)) = focused_asset {
+            if !self
+                .assets
+                .iter()
+                .any(|a| asset_widget_id(&a.uid) == old_widget)
+            {
+                let next = self
+                    .assets
+                    .get(index)
+                    .or_else(|| self.assets.last())
+                    .map_or_else(search_control::field_id, |a| asset_widget_id(&a.uid));
+                ctx.memory_mut(|m| m.request_focus(next));
+            }
         }
     }
 
@@ -2772,6 +2802,7 @@ impl App {
 
     fn asset_interactions(
         &mut self,
+        ui: &egui::Ui,
         response: &egui::Response,
         id: i64,
         name: &str,
@@ -2780,6 +2811,9 @@ impl App {
         if response.double_clicked() && response.ctx.input(|input| input.modifiers.is_none()) {
             self.open_preview(id);
         }
+        let ctx = &response.ctx;
+        let keyboard_open = asset_menu_requested(ui, response);
+        let open_menu = keyboard_open || response.secondary_clicked();
         // egui may pick the nearest widget when a press lands in a narrow gap.
         // An asset drag must start inside its cell; gaps belong to rectangle selection.
         let asset_drag = self.marquee.is_none()
@@ -2792,14 +2826,15 @@ impl App {
         if response.clicked() {
             self.selection
                 .click(id, &self.assets, response.ctx.input(|i| i.modifiers));
-        } else if response.secondary_clicked() || asset_drag {
+        } else if open_menu || asset_drag {
             self.selection.focus(id);
         }
-        if response.secondary_clicked() {
+        if open_menu {
             let ids = self.selection.ordered(&self.assets);
-            self.category_menu = selected_asset_uids(&self.assets, &ids)
+            self.asset_menu = selected_asset_uids(&self.assets, &ids)
                 .and_then(|uids| serde_json::to_string(&uids).ok())
-                .map(|uids| CategoryMenuTarget {
+                .map(|uids| AssetMenuTarget {
+                    keyboard: keyboard_open,
                     widget: response.id,
                     ids,
                     uids,
@@ -2822,18 +2857,35 @@ impl App {
                 },
             });
         }
-        if response.secondary_clicked() || response.context_menu_opened() {
+        if open_menu || response.context_menu_opened() {
             self.ensure_detail();
-            self.ensure_selection_collection_membership(response.secondary_clicked());
+            self.ensure_selection_collection_membership(open_menu);
         }
         let mut command = None;
         let mut category_edit = None;
-        response.context_menu(|ui| {
-            if ui
+        let keyboard_menu = self
+            .asset_menu
+            .as_ref()
+            .is_some_and(|target| target.widget == response.id && target.keyboard);
+        let mut popup = egui::Popup::context_menu(response);
+        if keyboard_menu {
+            popup = popup.anchor(response);
+            if keyboard_open {
+                egui::Popup::open_id(ctx, egui::Popup::default_response_id(response));
+            }
+        }
+        let shown = popup.show(|ui| {
+            let open_original = ui
                 .add_enabled(self.can_open_preview() && self.original_open.is_none(), egui::Button::new("Open original"))
-                .on_hover_text("Open the original file in its default application, if accessible on this computer")
-                .clicked()
-            {
+                .on_hover_text("Open the original file in its default application, if accessible on this computer");
+            if keyboard_open {
+                if self.can_open_preview() && self.original_open.is_none() {
+                    open_original.request_focus();
+                } else {
+                    response.request_focus();
+                }
+            }
+            if open_original.clicked() {
                 if let Some(asset) = self.assets.iter().find(|asset| asset.id == id) {
                     self.open_original(id, asset.uid.clone(), OriginalTarget::Default, ui.ctx().clone());
                 }
@@ -2909,7 +2961,7 @@ impl App {
                 self.open_folder_move(selection, None);
                 ui.close();
             }
-            if let Some(target) = self.category_menu.as_ref().filter(|target| target.widget == response.id) {
+            if let Some(target) = self.asset_menu.as_ref().filter(|target| target.widget == response.id) {
                 ui.add_enabled_ui(can_edit && !target.ids.is_empty(), |ui| {
                     let choice = ui.menu_button("Category", |ui| {
                         if target.ids.len() > 1 {
@@ -2952,14 +3004,16 @@ impl App {
                                 let checked = !ids.is_empty() && member_count == ids.len();
                                 let indeterminate = member_count > 0 && member_count < ids.len();
                                 let mut value = checked;
-                                if ui
+                                let checkbox = ui
                                     .add(
                                         egui::Checkbox::new(&mut value, &collection.name)
                                             .indeterminate(indeterminate),
                                     )
-                                    .on_hover_text(format!("Collection {}", collection.id))
-                                    .clicked()
-                                {
+                                    .on_hover_text(format!("Collection {}", collection.id));
+                                if checkbox.gained_focus() {
+                                    checkbox.scroll_to_me(None);
+                                }
+                                if checkbox.clicked() {
                                     let (action, target_ids) = if checked {
                                         ("remove", ids.clone())
                                     } else if indeterminate {
@@ -2976,8 +3030,16 @@ impl App {
                                     } else {
                                         ("add", ids.clone())
                                     };
-                                    command =
-                                        Some(collection_params(action, collection.id, &target_ids));
+                                    let current_uids = selected_asset_uids(&self.assets, &ids)
+                                        .and_then(|uids| serde_json::to_string(&uids).ok());
+                                    if self.asset_menu.as_ref().is_some_and(|target| {
+                                        target.widget == response.id && target.ids == ids
+                                            && current_uids.as_ref() == Some(&target.uids)
+                                    }) {
+                                        command = Some(collection_params(action, collection.id, &target_ids));
+                                    } else {
+                                        self.status = "Selected assets changed; reopen the menu.".into();
+                                    }
                                     ui.close();
                                 }
                             }
@@ -2985,6 +3047,14 @@ impl App {
                 });
             });
         });
+        if keyboard_menu && shown.is_some() {
+            if command.is_some() {
+                egui::Popup::close_id(ctx, egui::Popup::default_response_id(response));
+            }
+            if !response.context_menu_opened() && !ctx.input(|i| i.pointer.any_click()) {
+                response.request_focus();
+            }
+        }
         if let Some(params) = category_edit {
             self.run_command("edit", &params);
         }
@@ -3037,7 +3107,7 @@ impl App {
                     origin.get_or_insert(
                         response.rect.min - egui::vec2(0.0, index as f32 * (height + spacing.y)),
                     );
-                    if let Some(params) = self.asset_interactions(&response, id, &name) {
+                    if let Some(params) = self.asset_interactions(ui, &response, id, &name) {
                         command = Some(params);
                     }
                 }
@@ -3176,14 +3246,15 @@ impl App {
                             continue;
                         };
                         let (id, name) = (asset.id, asset.name.clone());
+                        let widget_id = asset_widget_id(&asset.uid);
                         self.ensure_texture(ui.ctx(), id);
                         let sense = if interaction::is_touch(ui) {
                             egui::Sense::click()
                         } else {
                             egui::Sense::click_and_drag()
                         };
-                        let (rect, response) =
-                            ui.allocate_exact_size(egui::vec2(tile, height), sense);
+                        let (_, rect) = ui.allocate_space(egui::vec2(tile, height));
+                        let response = ui.interact(rect, widget_id, sense);
                         rects.push(rect);
                         origin.get_or_insert(
                             rect.min
@@ -3210,7 +3281,7 @@ impl App {
                         if let Some(&label) = self.asset_labels.get(&id) {
                             category::marker(ui, thumbnail, &response, label);
                         }
-                        if let Some(params) = self.asset_interactions(&response, id, &name) {
+                        if let Some(params) = self.asset_interactions(ui, &response, id, &name) {
                             command = Some(params);
                         }
                         response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -3675,6 +3746,41 @@ fn draw_tile(
     img_rect
 }
 
+/// Advertise the asset menu and handle non-pointer requests at the asset itself.
+fn asset_menu_requested(ui: &egui::Ui, response: &egui::Response) -> bool {
+    let ctx = &response.ctx;
+    ctx.accesskit_node_builder(response.id, |node| {
+        node.set_has_popup(egui::accesskit::HasPopup::Menu);
+        node.set_keyboard_shortcut("Shift+F10");
+        node.add_action(egui::accesskit::Action::ShowContextMenu);
+    });
+    let focused = response.has_focus();
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    if focused {
+        ui.painter().rect_stroke(
+            response.rect.intersect(ui.clip_rect()).shrink(2.0),
+            3.0,
+            egui::Stroke::new(2.0, ui.visuals().strong_text_color()),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response.enabled()
+        && ctx.memory(|m| m.allows_interaction(response.layer_id))
+        && ctx.input_mut(|input| {
+            input
+                .has_accesskit_action_request(response.id, egui::accesskit::Action::ShowContextMenu)
+                || (focused
+                    && (input.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)
+                        || input.consume_key(egui::Modifiers::NONE, egui::Key::Menu)))
+        })
+}
+
+fn asset_widget_id(uid: &str) -> egui::Id {
+    egui::Id::unique(("browser_asset", uid))
+}
+
 fn selected_asset_uids(assets: &[icatalog_catalog::Asset], ids: &[i64]) -> Option<Vec<String>> {
     let by_id: HashMap<_, _> = assets.iter().map(|asset| (asset.id, &asset.uid)).collect();
     ids.iter()
@@ -3848,7 +3954,7 @@ impl eframe::App for App {
         }
         if self.dirty && self.worker.is_none() {
             self.dirty = false;
-            self.refresh();
+            self.refresh_browser(ui.ctx());
         }
         let ctx = ui.ctx().clone();
         self.update_check.show(&ctx);

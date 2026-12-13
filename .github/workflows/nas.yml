@@ -17,6 +17,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: nas-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   musl:
     strategy:
@@ -48,14 +52,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y musl-tools binutils
           rustup target add "$RUST_TARGET"
-      - uses: actions/setup-go@v6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: inputs.source_ref == '' && (github.event_name == 'push' || github.event_name == 'pull_request')
         with:
-          go-version: '1.25.10'
-          cache: false
-      - name: Install Task
-        run: |
-          go install github.com/go-task/task/v3/cmd/task@v3.53.1
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          # Native compiler and linker flags are set inside the build script.
+          key: nas-${{ matrix.target }}-${{ hashFiles('packaging/build-nas.sh') }}
+          cache-bin: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Run tests with the pinned application's packaging
         run: |
           if [[ -f packaging/build-nas.sh ]]; then
@@ -70,6 +73,8 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
           git restore --source=FETCH_HEAD -- packaging Taskfile.yml
+      - name: Install Task
+        run: bash packaging/install-ci-task.sh
       - run: task nas:build -- "$RUST_TARGET"
       - run: task release:package -- "$RUST_TARGET"
       - run: bash packaging/test-nas.sh "$RUST_TARGET"
@@ -84,3 +89,6 @@ jobs:
           path: target/release-assets/*.tar.gz
           if-no-files-found: error
           retention-days: 14
+      - name: Verify Docker image and Compose lifecycle
+        if: inputs.source_ref == '' && (github.event_name == 'push' || github.event_name == 'pull_request')
+        run: bash packaging/docker/test-ci.sh "$RUST_TARGET"

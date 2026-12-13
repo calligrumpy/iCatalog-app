@@ -2091,3 +2091,14 @@ their dependencies in the dev profile. Tests inherit the same settings and can
 reuse dependency artifacts. In two clean macOS ARM64 CLI builds with the same
 lockfile and cached sources, elapsed time fell from 110 to 88 seconds. Developers
 can opt a dependency back into full symbols when debugging its internals.
+
+## D158 — Reuse dependency builds and native CLIs in GitHub Actions (2026-12-13)
+
+Install checksum-pinned Task release binaries on hosted runners. Cache compiled
+Rust dependencies for each UI runner and native NAS target. PRs can restore
+caches and successful main pushes populate them. Each PR revision runs the
+full matrix and supersedes the previous in-progress revision. Run Docker and
+Compose checks with the native CLI already built by each NAS job on PRs and
+main pushes. Keep the manual Docker workflow available. The Windows workspace
+gate also checks ZIP file association, alongside the Rust hard-link and archive
+tests already covered by the suite.

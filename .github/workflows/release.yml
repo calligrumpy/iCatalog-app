@@ -96,16 +96,6 @@ jobs:
           dotnet tool install wix --version 5.0.2 --tool-path "$env:RUNNER_TEMP\wix"
           "$env:RUNNER_TEMP\wix" >> $env:GITHUB_PATH
           'DOTNET_ROLL_FORWARD=Major' >> $env:GITHUB_ENV
-      - name: Set up Go for Task
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.25.10'
-          cache: false
-      - name: Build and install Task
-        shell: bash
-        run: |
-          go install github.com/go-task/task/v3/cmd/task@v3.53.1
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Test migrations, media, commands, archive packaging and sync recovery
         shell: bash
         run: cargo test --locked -p icatalog-catalog -p icatalog-media -p icatalog-engine -p icatalog-cli -p icatalog-sync --target "$RUST_TARGET"
@@ -117,6 +107,9 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
           git restore --source=FETCH_HEAD -- packaging Taskfile.yml
+      - name: Install Task
+        shell: bash
+        run: bash packaging/install-ci-task.sh
       - name: Check current upload contract
         if: runner.os == 'Linux'
         run: bash packaging/test-upload.sh

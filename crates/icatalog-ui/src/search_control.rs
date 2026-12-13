@@ -13,7 +13,7 @@ pub fn show(ui: &mut egui::Ui, search: &mut String) -> bool {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 let id = ui.make_persistent_id("search_input");
                 // Resolve the normal egui field frame, including its current
-                // hover/focus state, then join its right corners to Go.
+                // hover/focus state, then join its right corners to the button.
                 let mut frame = ui
                     .widget_style::<egui::widget_style::TextEditStyle>(id, &Default::default())
                     .atom_layout
@@ -84,17 +84,28 @@ pub fn show(ui: &mut egui::Ui, search: &mut String) -> bool {
                         submit = true;
                     }
                 }
-                submit |= ui
-                    .add_sized(
-                        egui::vec2(34.0, height),
-                        egui::Button::new("Go").corner_radius(egui::CornerRadius {
-                            nw: 0,
-                            sw: 0,
-                            ne: 3,
-                            se: 3,
-                        }),
-                    )
-                    .clicked();
+                let button = ui.add_sized(
+                    egui::vec2(34.0, height),
+                    egui::Button::new(()).corner_radius(egui::CornerRadius {
+                        nw: 0,
+                        sw: 0,
+                        ne: 3,
+                        se: 3,
+                    }),
+                );
+                button.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, button.enabled(), "Search")
+                });
+                let center = button.rect.center();
+                let color = ui.style().interact(&button).fg_stroke.color;
+                let stroke = egui::Stroke::new(1.5, color);
+                ui.painter()
+                    .circle_stroke(center - egui::vec2(1.5, 1.5), 4.5, stroke);
+                ui.painter().line_segment(
+                    [center + egui::vec2(1.7, 1.7), center + egui::vec2(6.0, 6.0)],
+                    stroke,
+                );
+                submit |= button.on_hover_text("Search").clicked();
             },
         );
     });

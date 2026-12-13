@@ -9,11 +9,12 @@ fn joined_search_controls_fit_and_submit_clear_with_pointer_and_keyboard() {
                 let mut h = fixture.harness_with_display(size, scale, theme);
                 assert!(h.query_by_label("Clear search").is_none());
                 let field = h.get_by_label("Search name or path").rect();
-                let go = h.get_by_label("Go").rect();
-                assert!((field.right() - go.left()).abs() < 1.0);
-                assert!((field.top() - go.top()).abs() < 1.0);
-                assert!((field.bottom() - go.bottom()).abs() < 1.0);
-                assert!(h.ctx.viewport_rect().contains_rect(field.union(go)));
+                let search_button = By::new().label("Search").role(egui::Role::Button);
+                let button = h.get(search_button.clone()).rect();
+                assert!((field.right() - button.left()).abs() < 1.0);
+                assert!((field.top() - button.top()).abs() < 1.0);
+                assert!((field.bottom() - button.bottom()).abs() < 1.0);
+                assert!(h.ctx.viewport_rect().contains_rect(field.union(button)));
                 h.get_by_label("Search name or path").click();
                 h.get_by_label("Search name or path").type_text("Blue");
                 settle(&mut h);
@@ -32,7 +33,7 @@ fn joined_search_controls_fit_and_submit_clear_with_pointer_and_keyboard() {
                     h.output().platform_output.cursor_icon,
                     egui::CursorIcon::Text
                 );
-                h.get_by_label("Go").click();
+                h.get(search_button.clone()).click();
                 settle(&mut h);
                 assert_eq!(h.state().assets.len(), 1);
                 assert_eq!(h.state().assets[0].name, "Blue.bmp");
@@ -53,12 +54,22 @@ fn joined_search_controls_fit_and_submit_clear_with_pointer_and_keyboard() {
                 settle(&mut h);
                 assert!(h.state().search.is_empty());
                 assert_eq!(h.state().assets.len(), 3);
+                h.event(egui::Event::Text("Green".into()));
+                h.run();
+                h.get(search_button.clone()).focus();
+                h.run_steps(2);
+                h.key_press(egui::Key::Space);
+                settle(&mut h);
+                assert_eq!(h.state().assets.len(), 1);
+                assert_eq!(h.state().assets[0].name, "Green.bmp");
+                h.get_by_label("Clear search").click();
+                settle(&mut h);
                 h.event(egui::Event::Text(
                     "a long folder/path with enough text to scroll horizontally".into(),
                 ));
                 settle(&mut h);
                 assert_eq!(h.get_by_label("Search name or path").rect(), field);
-                assert_eq!(h.get_by_label("Go").rect(), go);
+                assert_eq!(h.get(search_button).rect(), button);
                 assert!(field.contains_rect(h.get_by_label("Clear search").rect()));
                 h.get_by_label("Clear search").click();
                 settle(&mut h);

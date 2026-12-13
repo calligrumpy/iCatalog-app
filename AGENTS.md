@@ -266,10 +266,11 @@ test directory. Layout never enters catalogue/sync state. Detached OS windows an
 named workspace presets are not implemented. Tests and settings paths are in
 `docs/development.md`.
 
-D115 joins browser search and Go with matching height and adjacent edges. A
-Clear search cross appears inside nonempty fields; it clears within the current
-scope and returns typing focus. Enter/Go submission and narrow toolbar overflow
-are preserved. The UI-only search_control helper adds no query logic.
+D115 joins the browser search field and the magnifying-glass Search button with
+matching height and adjacent edges. Enter submits from the field, and the Search
+button can be activated by keyboard. The Clear search cross in nonempty fields
+clears within the current scope and returns typing focus. Narrow panes keep the
+joined control on its own row.
 
 
 D117 adds grouped Smart Collections: Add Rule/Add Group, All (AND)/Any (OR),

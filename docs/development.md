@@ -648,11 +648,12 @@ respond to Enter/Space without changing selection. Selecting a collapsed device
 reopens it. Branch and leaf labels align at each level; long names retain full-name
 hover text. Checks cover both themes at 1×/1.5×/2× and reviewed folder screenshots.
 
-Browser search (D115) joins the field directly to Go. Enter or Go submits; the
-in-field cross appears for nonempty text, shows a pointer cursor on hover, and
-clears the query while keeping the
-current folder/Collection scope. Clearing returns focus to the field. Narrow
-panes keep this joined control on its own toolbar row.
+Browser search (D115) joins the field directly to a magnifying-glass Search
+button. Press Enter in the field, click Search, or focus Search and press
+Enter or Space to submit. The in-field cross appears for nonempty text and
+shows a pointer cursor on hover. Clearing keeps the current folder/Collection
+scope and returns focus to the field. Narrow panes keep this joined control on
+its own toolbar row.
 
 
 ## Current platform qualification (D121)

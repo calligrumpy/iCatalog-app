@@ -1492,6 +1492,10 @@ screenshots were inspected, including filled-search dark/light views;
 `task ui:visual` passed with unchanged tolerances. Both native macOS smoke tests
 passed. No Windows/Linux native runtime or wasm qualification is claimed.
 
+2026-12-13 update: The submit button displays a painted magnifying glass.
+It exposes Search as its accessible name and tooltip, and keeps the joined
+frame and keyboard activation of the egui button.
+
 
 ## D116 — Collection type icons (2026-11-27)
 

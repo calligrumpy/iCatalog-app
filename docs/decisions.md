@@ -2102,3 +2102,11 @@ Compose checks with the native CLI already built by each NAS job on PRs and
 main pushes. Keep the manual Docker workflow available. The Windows workspace
 gate also checks ZIP file association, alongside the Rust hard-link and archive
 tests already covered by the suite.
+
+## D159 — Explicitly release the desktop settings lock (2026-12-13)
+
+Release the lock when the settings save ends, before dropping its file
+descriptor. A concurrent Unix child can inherit the open file description
+until exec. An explicit unlock lets the next save proceed after the first
+save finishes, even while a duplicate descriptor remains open. A save still
+fails promptly if another writer holds the lock.

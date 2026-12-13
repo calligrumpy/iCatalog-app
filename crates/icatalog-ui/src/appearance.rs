@@ -108,9 +108,7 @@ impl Controller {
             (|| {
                 let parent = path.parent().ok_or("desktop settings path has no parent")?;
                 std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-                let lock_path = path.with_extension("lock");
-                let lock = open_settings_lock(&lock_path)?;
-                lock.try_lock().map_err(|error| error.to_string())?;
+                let _lock = SettingsLock::acquire(&path.with_extension("lock"))?;
                 match read_settings(path) {
                     Ok(Some(current)) => settings = current,
                     Ok(None) => {}
@@ -159,6 +157,24 @@ impl Controller {
             Preference::Light => egui::ThemePreference::Light,
             Preference::Dark => egui::ThemePreference::Dark,
         });
+    }
+}
+
+struct SettingsLock(std::fs::File);
+
+impl SettingsLock {
+    fn acquire(path: &Path) -> Result<Self, String> {
+        let file = open_settings_lock(path)?;
+        file.try_lock().map_err(|error| error.to_string())?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for SettingsLock {
+    fn drop(&mut self) {
+        // A concurrent fork may retain the open file description until exec.
+        // Release the lock before closing our descriptor.
+        let _ = self.0.unlock();
     }
 }
 
@@ -387,6 +403,23 @@ mod tests {
         lock.unlock()?;
         controller.set(Preference::Dark)?;
         assert_eq!(Controller::load(path).preference(), Preference::Dark);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_lock_releases_while_a_duplicate_descriptor_is_open(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("settings.json");
+        let lock = SettingsLock::acquire(&path.with_extension("lock"))?;
+        let inherited = lock.0.try_clone()?;
+        let mut controller = Controller::load(path.clone());
+        assert!(controller.set(Preference::Dark).is_err());
+        drop(lock);
+        controller.set(Preference::Dark)?;
+        assert_eq!(Controller::load(path).preference(), Preference::Dark);
+        drop(inherited);
         Ok(())
     }
 

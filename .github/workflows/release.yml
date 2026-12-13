@@ -112,7 +112,9 @@ jobs:
         run: bash packaging/install-ci-task.sh
       - name: Check current upload contract
         if: runner.os == 'Linux'
-        run: bash packaging/test-upload.sh
+        run: |
+          bash packaging/test-upload.sh
+          bash packaging/test-publish.sh
       - name: Check MSI version ordering
         if: runner.os == 'Windows'
         shell: pwsh
@@ -201,6 +203,7 @@ jobs:
           docker run --rm -v "$PWD:/work:ro" -w /work "$IMAGE" bash packaging/test-linux-install.sh "$FORMAT"
 
   publish:
+    name: Upload release assets
     if: inputs.release_tag != ''
     needs: [build, linux-install, nas]
     runs-on: ubuntu-22.04
@@ -223,3 +226,7 @@ jobs:
           RECOVERY: ${{ inputs.recovery }}
         run: |
           bash packaging/upload-release.sh "$RELEASE_TAG" "$RECOVERY" assets
+          if [[ "$RECOVERY" != true ]]; then
+            printf 'Assets are attached to the draft. Publish it with `task release:publish -- %s`.\n' \
+              "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          fi

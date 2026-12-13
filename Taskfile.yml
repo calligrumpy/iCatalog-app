@@ -208,10 +208,16 @@ tasks:
         platforms: [windows]
 
   release:test:
-    desc: Test release versions, archives, package metadata and NAS service commands
+    desc: Test release versions, publication checks, archives, package metadata and NAS service commands
     cmds:
       - cargo test --locked -p icatalog-cli --test release_packaging
       - cargo test --locked -p icatalog-cli --test nas_service
+      - bash packaging/test-publish.sh
+
+  release:publish:
+    desc: Verify and publish an existing GitHub release draft (pass a tag and optionally --check)
+    cmds:
+      - bash packaging/publish-release.sh {{.CLI_ARGS}}
 
   nas:build:
     desc: Build a static release CLI on native Linux (e.g. -- aarch64-unknown-linux-musl)

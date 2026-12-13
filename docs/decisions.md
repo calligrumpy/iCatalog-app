@@ -2110,3 +2110,12 @@ descriptor. A concurrent Unix child can inherit the open file description
 until exec. An explicit unlock lets the next save proceed after the first
 save finishes, even while a duplicate descriptor remains open. A save still
 fails promptly if another writer holds the lock.
+
+## D160 — Publish the verified GitHub release draft by ID
+
+The alpha.4 tag had a draft with all ten packages and a separate published
+release with only GitHub's source archives. Attach the verified packages to the
+published entry for alpha.4. For future tags, use `task release:publish` to
+verify a unique draft, its channel and the uploaded SHA-256 manifest against
+GitHub's asset digests. Publish that draft by ID and resolve the tag afterward
+to confirm GitHub serves that release.

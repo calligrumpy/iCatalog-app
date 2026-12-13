@@ -112,6 +112,16 @@ Preview cache tests use small synthetic images, while the two resize and
 orientation workflows still start with 2400×1200 originals. Unix archive tests
 use fast gzip compression and exercise the compiled CLI after extraction.
 
+Creative-document tests share two executables to avoid linking the media stack
+once per format. To run one format, pass its module name as a test filter.
+For example, `cargo test -p icatalog-media --test craft reb::` runs the Rebelle
+decoder tests, and `cargo test -p icatalog-engine --test craft_import reb::`
+runs its import, update and offline-preview workflow.
+
+`task ui:visual` and `task ui:visual:update` select the UI test binary with the
+same workspace features as `task test`. Running screenshot comparisons after
+the workspace gate can therefore reuse the compiled binary.
+
 ## 2b. Codex development agents (D59)
 
 Ten project-scoped roles EXIST in `.codex/agents/`: `legacy_format`, `media_formats`,
@@ -390,7 +400,7 @@ context menu through AccessKit.
 
 Thumbnail orientation (D31): import/update apply the asset's EXIF orientation, including mirror transforms, to stored JPEGs. Existing thumbnails with `orientation_applied = false` are oriented from `asset_meta.orientation` when displayed in the grid or details panel; originals can be offline and no re-import is required. Already oriented thumbnails are never transformed twice. Missing/invalid orientation leaves pixels unchanged. Asset dimensions remain the source dimensions. A changed file that loses EXIF clears stale extracted metadata during update, preserving user annotations.
 
-- **Debug builds and breakpoints (Decided):** `cargo build`/`cargo run` use the dev profile (symbols, `debug_assertions`, no optimisation), so an ordinary debugger attaches with no extra flags. There is no in-process inspector like a browser's devtools; you drive a debugger instead.
+- **Debug builds and breakpoints.** `cargo build`, `cargo run` and the default test profile keep full debug information for all workspace crates, including `ivc`. These builds remain unoptimised with debug assertions enabled. Third-party dependencies use line tables for source locations in backtraces. For a session that needs local variables or parameters inside a dependency, enable full debug information for that crate, for example `cargo --config 'profile.dev.package.egui.debug="full"' run -p icatalog-ui`. Cargo rebuilds the affected artifacts. [Cargo profile overrides](https://doc.rust-lang.org/cargo/reference/profiles.html#overrides)
 - **VS Code (recommended):** install the CodeLLDB extension (`vadimcn.vscode-lldb`, recommended in `.vscode/extensions.json`). `.vscode/launch.json` (committed) provides: *Debug icatalog-ui (GUI)*, *Debug icatalog CLI (edit)*, *Debug engine tests*, *Debug edit integration tests* and *Attach to icatalog-ui*. Pick one, set a breakpoint (e.g. in `crates/icatalog-engine/src/commands/edit.rs`) and press F5. Edit the `args` in the config to point at your catalogue. `dbg!(x)` and `eprintln!` work as console-style output and appear in the Debug Console.
 - **Terminal:** `rust-lldb target/debug/icatalog-ui -- catalogue.sqlite`, then `breakpoint set --file edit.rs --line <n>` (or by symbol), `run`, `bt`, `frame variable`. `rust-gdb` is the same for gdb users.
 - **GUI workers (D23/D25):** import/update/edit/collection run on a background thread. A busy indicator is shown; further edits and window close wait for completion. Debugger breakpoints may suspend all threads. There is no per-file progress or cancellation yet. Grid/list rendering visits visible rows, and thumbnails are cached only for those rows and the selection. All matching asset rows are still queried together.

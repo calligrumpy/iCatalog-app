@@ -1,5 +1,11 @@
 //! Synthetic document integration: shared import/update/preview and failure preservation.
 #![cfg(test)]
+
+mod clip;
+mod procreate;
+mod ptg;
+mod reb;
+
 use icatalog_engine::{dispatch, Context, Outcome, Params};
 
 fn psd(value: u8) -> Vec<u8> {

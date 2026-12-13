@@ -3,6 +3,10 @@ resolver = "2"
 members = ["ivc-file-research/crates/ivc", "crates/*"]
 exclude = ["vendor/tiny_http"]
 
+# Keep full debugger information for workspace code and source lines for dependencies.
+[profile.dev.package."*"]
+debug = "line-tables-only"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

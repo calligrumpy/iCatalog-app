@@ -2083,3 +2083,11 @@ Build the workspace once with Cargo, run the unit and integration suites
 concurrently through Task, then run doctests after both suites pass. A warm
 macOS ARM64 run took 70 seconds and matched the ordinary Cargo run's 55 test
 binaries, five doctest targets and passed and ignored test names.
+
+## D157 — Keep line-level dependency symbols in development builds (2026-12-13)
+
+Keep full debug information for the workspace crates and emit line tables for
+their dependencies in the dev profile. Tests inherit the same settings and can
+reuse dependency artifacts. In two clean macOS ARM64 CLI builds with the same
+lockfile and cached sources, elapsed time fell from 110 to 88 seconds. Developers
+can opt a dependency back into full symbols when debugging its internals.

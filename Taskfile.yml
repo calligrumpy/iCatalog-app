@@ -119,12 +119,12 @@ tasks:
   ui:visual:
     desc: Compare deterministic UI screenshots against reviewed baselines
     cmds:
-      - env UPDATE_SNAPSHOTS=false cargo test -p icatalog-ui --bin icatalog-ui ui_tests::visual_snapshots -- --ignored --nocapture
+      - env UPDATE_SNAPSHOTS=false cargo test --workspace --bin icatalog-ui ui_tests::visual_snapshots -- --ignored --nocapture
 
   ui:visual:update:
     desc: Regenerate UI screenshot baselines for explicit visual review
     cmds:
-      - env UPDATE_SNAPSHOTS=true cargo test -p icatalog-ui --bin icatalog-ui ui_tests::visual_snapshots -- --ignored --nocapture
+      - env UPDATE_SNAPSHOTS=true cargo test --workspace --bin icatalog-ui ui_tests::visual_snapshots -- --ignored --nocapture
 
   ui:smoke:
     desc: Native macOS menus/Settings shortcut, workspace reset, picker cancellation, rescan and Command-Q (requires desktop permissions)
@@ -183,8 +183,7 @@ tasks:
   test:http:
     desc: Test the patched HTTP dependency's bounded readers, TLS parsing and early rejection
     cmds:
-      - cargo test --manifest-path vendor/tiny_http/Cargo.toml --locked --features ssl-rustls --lib
-      - cargo test --manifest-path vendor/tiny_http/Cargo.toml --locked --features ssl-rustls --test early-rejection
+      - cargo test --manifest-path vendor/tiny_http/Cargo.toml --locked --features ssl-rustls --lib --test early-rejection
 
   test:scale:
     desc: Validate 10,000 generated images, catalogue pulls and annotation-delta sync

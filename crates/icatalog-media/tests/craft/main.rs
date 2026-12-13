@@ -1,5 +1,11 @@
 //! Synthetic files only: no camera files, artwork or personal metadata.
 #![cfg(test)]
+
+mod clip;
+mod procreate;
+mod ptg;
+mod reb;
+
 use icatalog_media::{prepare_media, prepare_media_with_orientation};
 use std::io::Cursor;
 

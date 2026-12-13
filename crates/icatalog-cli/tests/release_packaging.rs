@@ -216,6 +216,18 @@ fn unix_packaging_rejects_unsupported_targets_and_missing_binaries() {
 }
 
 #[cfg(unix)]
+fn package_unix(target: &str) -> Command {
+    let mut package = Command::new("bash");
+    package
+        .args(["packaging/package-unix.sh", target])
+        // Exercise the real gzip archive format at the fastest level with
+        // either BSD tar's built-in writer or GNU tar's gzip subprocess.
+        .env("TAR_WRITER_OPTIONS", "gzip:compression-level=1")
+        .env("GZIP", "-1");
+    package
+}
+
+#[cfg(unix)]
 #[test]
 fn nas_archives_contain_an_executable_cli_and_notices_for_each_target() {
     let scratch = tempfile::tempdir().unwrap();
@@ -227,9 +239,8 @@ fn nas_archives_contain_an_executable_cli_and_notices_for_each_target() {
     std::fs::copy(env!("CARGO_BIN_EXE_icatalog"), binaries.join("icatalog")).unwrap();
     for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"] {
         success(
-            Command::new("bash")
+            package_unix(target)
                 .current_dir(root())
-                .args(["packaging/package-unix.sh", target])
                 .env("ICATALOG_RELEASE_BINARY_DIR", &binaries)
                 .env("ICATALOG_RELEASE_OUTPUT_DIR", &assets)
                 .output()
@@ -427,21 +438,24 @@ fn desktop_archive_contains_both_executables_and_a_working_cli() {
     let extracted = scratch.path().join("extracted");
     std::fs::create_dir_all(&binaries).unwrap();
     std::fs::create_dir_all(&extracted).unwrap();
-    // Real CLI bytes stand in for both binaries: package tests need no GUI/display.
-    for name in ["icatalog", "icatalog-ui"] {
-        std::fs::copy(
-            env!("CARGO_BIN_EXE_icatalog"),
-            binaries.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
-        )
-        .unwrap();
-    }
+    // The small native test executable stands in for the GUI during packaging
+    // and signing. The extracted CLI exercises real catalogue operations.
+    let suffix = std::env::consts::EXE_SUFFIX;
+    std::fs::copy(
+        env!("CARGO_BIN_EXE_icatalog"),
+        binaries.join(format!("icatalog{suffix}")),
+    )
+    .unwrap();
+    std::fs::copy(
+        std::env::current_exe().unwrap(),
+        binaries.join(format!("icatalog-ui{suffix}")),
+    )
+    .unwrap();
 
     #[cfg(target_os = "macos")]
     let (mut package, archive, cli, ui) = {
-        let mut package = Command::new("bash");
-        package.args(["packaging/package-unix.sh", "aarch64-apple-darwin"]);
         (
-            package,
+            package_unix("aarch64-apple-darwin"),
             assets.join(format!(
                 "icatalog-{}-macos-arm64.tar.gz",
                 env!("CARGO_PKG_VERSION")

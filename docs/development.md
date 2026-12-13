@@ -103,6 +103,15 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task docker:build -- <musl-triple> [image]`: package a verified static CLI into a local image; requires Docker/Podman and `readelf`.
 - `task docker:test -- [image]`: disposable container permissions, preview, clone/edit/sync and restart checks; `ICATALOG_TEST_COMPOSE=1` also exercises Docker Compose. See [NAS Docker setup](nas-docker.md).
 
+To measure test execution locally, run `task test` once to build, then time a
+second run. Cargo reports elapsed time for each test binary. The Rust test
+harness runs independent tests within each binary in parallel. The maximum-rating
+UI workflow has a separate test for each theme and display scale. The shared UI
+fixture copies a migrated, empty SQLite schema and initializes a fresh catalogue ID.
+Preview cache tests use small synthetic images, while the two resize and
+orientation workflows still start with 2400×1200 originals. Unix archive tests
+use fast gzip compression and exercise the compiled CLI after extraction.
+
 ## 2b. Codex development agents (D59)
 
 Ten project-scoped roles EXIST in `.codex/agents/`: `legacy_format`, `media_formats`,

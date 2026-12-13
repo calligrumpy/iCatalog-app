@@ -96,14 +96,18 @@ fn add_smart_rule(h: &mut Harness<'_, App>, caption: &str) {
     h.run_steps(4);
     h.get_by_label("Add Rule").click();
     h.run_steps(3);
-    let index = (1..=128)
-        .filter(|index| {
-            h.query_by_label(&format!("Field for rule 1.{index}"))
-                .is_some()
-        })
-        .last()
-        .unwrap();
     if caption != "Format" {
+        let index = h
+            .get_all_by_label_contains("Field for rule 1.")
+            .filter_map(|node| {
+                let label = node.accesskit_node().label()?;
+                label
+                    .strip_prefix("Field for rule 1.")?
+                    .parse::<usize>()
+                    .ok()
+            })
+            .max()
+            .unwrap();
         h.get_by_label(&format!("Field for rule 1.{index}")).click();
         h.run_steps(2);
         h.get_by_label(&format!("Use {caption}")).scroll_to_me();
@@ -278,18 +282,29 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let ctx = open_catalogue(&dir.path().join("fixture.sqlite")).unwrap();
-        ctx.catalog()
-            .connection()
-            .execute_batch(
-                "INSERT INTO folder(id,name) VALUES (1,'Photos'),(2,'Other');
+        // Run migrations once per test binary. Each fixture initializes its own
+        // catalogue identity and owns all subsequent writes, locks and sidecars.
+        static EMPTY_SCHEMA: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("schema.sqlite");
+            drop(icatalog_catalog::Catalog::open(&path).unwrap());
+            std::fs::read(path).unwrap()
+        });
+        let fixture = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        let path = fixture.path();
+        std::fs::write(&path, EMPTY_SCHEMA.as_slice()).unwrap();
+        let ctx = open_catalogue(&path).unwrap();
+        let tx = ctx.catalog().connection().unchecked_transaction().unwrap();
+        tx.execute_batch(
+            "INSERT INTO folder(id,name) VALUES (1,'Photos'),(2,'Other');
              INSERT INTO asset(id,uid,path,name,folder_id,width,height,format) VALUES
              (1,'red','/synthetic/Photos/Red.bmp','Red.bmp',1,64,32,'BMP'),
              (2,'blue','/synthetic/Photos/Blue.bmp','Blue.bmp',1,64,32,'BMP'),
              (3,'green','/synthetic/Other/Green.bmp','Green.bmp',2,64,32,'BMP');",
-            )
-            .unwrap();
+        )
+        .unwrap();
         for (id, color) in [(1, [40, 50, 220]), (2, [220, 70, 40]), (3, [40, 170, 50])] {
             let thumbnail = icatalog_media::thumbnail_jpeg(&bmp(color), 256).unwrap();
             ctx.catalog()
@@ -307,7 +322,8 @@ impl Fixture {
                 })
                 .unwrap();
         }
-        Self { dir }
+        tx.commit().unwrap();
+        fixture
     }
     fn path(&self) -> PathBuf {
         self.dir.path().join("fixture.sqlite")
@@ -341,6 +357,21 @@ impl Fixture {
                 app
             })
     }
+}
+
+#[test]
+fn fixtures_have_independent_catalogue_identities_and_contents() {
+    let first = Fixture::new();
+    let first_ctx = open_catalogue(&first.path()).unwrap();
+    let id = first_ctx.catalog().insert_collection("First only").unwrap();
+
+    let second = Fixture::new();
+    let second_ctx = open_catalogue(&second.path()).unwrap();
+    assert_ne!(
+        first_ctx.catalog().catalogue().unwrap().unwrap().id,
+        second_ctx.catalog().catalogue().unwrap().unwrap().id,
+    );
+    assert!(second_ctx.catalog().collection(id).unwrap().is_none());
 }
 
 #[test]

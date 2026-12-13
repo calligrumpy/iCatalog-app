@@ -11,7 +11,7 @@ fn view(c: &mut Context, id: &str) -> icatalog_engine::Result<icatalog_engine::O
 
 #[test]
 fn viewer_reads_oriented_pixels_without_originals_or_writes_even_when_sync_required() {
-    let (root, mut c) = fixture("viewer-read-only");
+    let (root, mut c) = fixture_with_dimensions("viewer-read-only", 2400, 1200);
     c.catalog().connection().execute("INSERT INTO asset_meta(asset_id,orientation) VALUES(1,6) ON CONFLICT(asset_id) DO UPDATE SET orientation=6", []).unwrap();
     command(&mut c, "generate").unwrap();
     std::fs::remove_dir_all(root.join("media")).unwrap();
@@ -169,10 +169,13 @@ fn command(c: &mut Context, action: &str) -> icatalog_engine::Result<icatalog_en
     icatalog_engine::dispatch(c, "previews", &p)
 }
 fn fixture(name: &str) -> (PathBuf, Context) {
+    fixture_with_dimensions(name, 64, 32)
+}
+fn fixture_with_dimensions(name: &str, width: u32, height: u32) -> (PathBuf, Context) {
     let root = dir(name);
     let media = root.join("media");
     std::fs::create_dir(&media).unwrap();
-    image::RgbImage::from_fn(2400, 1200, |x, y| {
+    image::RgbImage::from_fn(width, height, |x, y| {
         image::Rgb([(x % 251) as u8, (y % 251) as u8, 80])
     })
     .save(media.join("generated.png"))
@@ -363,7 +366,7 @@ fn scan_skips_verified_cache_from_an_earlier_catalogue_alias() {
 }
 #[test]
 fn generated_oriented_previews_convert_and_remain_portable_without_original_media() {
-    let (root, mut c) = fixture("portable");
+    let (root, mut c) = fixture_with_dimensions("portable", 2400, 1200);
     c.catalog()
         .connection()
         .execute("INSERT INTO asset_meta(asset_id,orientation) VALUES(1,6) ON CONFLICT(asset_id) DO UPDATE SET orientation=6", [])

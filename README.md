@@ -58,15 +58,9 @@ cargo run -p icatalog-cli -- --help
 cargo run -p icatalog-ui
 ```
 
-The desktop app opens its Home screen without creating a catalogue. To check a change before submitting it, run:
+The desktop app opens its Home screen without creating a catalogue. Run `task test` for the workspace tests or `task ci` for the full pre-submission gate. Both run unit and integration tests concurrently, followed by doctests. The full gate also checks formatting, Clippy and the patched HTTP dependency.
 
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-```
-
-[go-task](https://taskfile.dev) is optional for everyday work; `task ui:run` and `task cli:run -- <args>` are run shortcuts, while `task ci` runs the full local gate, including the patched HTTP dependency tests. Read the [development guide](docs/development.md) for focused tests, debugging and platform notes, and [`AGENTS.md`](AGENTS.md) for architecture and contribution rules. The optional `samples/` media submodule is only needed for [corpus tests](docs/media-corpus.md).
+[go-task](https://taskfile.dev) is optional for everyday work. You can run the workspace tests directly with `cargo test --workspace`. Task also provides the `task ui:run` and `task cli:run -- <args>` launch shortcuts. Read the [development guide](docs/development.md) for focused tests, debugging and platform notes, and [`AGENTS.md`](AGENTS.md) for architecture and contribution rules. The optional `samples/` media submodule is only needed for [corpus tests](docs/media-corpus.md).
 
 ## Under the hood
 

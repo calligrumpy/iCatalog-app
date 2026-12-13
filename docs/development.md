@@ -43,8 +43,7 @@ Sync settings; `task ui:smoke` checks native Settings and Command-comma.
 The gate (**Decided**) for the whole workspace:
 
 ```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+task ci
 ```
 
 Every member inherits the lint policy in the root `Cargo.toml` (D155). The
@@ -87,6 +86,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 
 - `task` lists all tasks.
 - `task ci`: the full gate (`fmt:check`, `lint`, `test`, `test:http`, in that order). `task test`, `task lint`, `task fmt:check` and `task layers` run individual checks.
+- `task test` (aliases `task t` and `task test:parallel`) builds the workspace test targets and examples, then runs library and binary unit tests alongside the integration tests. Cargo runs doctests after both groups pass. For a Cargo-only workspace run, use `cargo test --workspace`. Set `RUST_TEST_THREADS` to limit concurrency within each group. Sync and UI fixtures need localhost access.
 - `task test:catalog`, `task test:media`, `task test:engine`, `task test:sync` and `task ui:test`: focused crate tests. Sync and UI tests need localhost listener access.
 - `task test:scale`: opt-in 10,000-image workflow and 10,000-asset HTTP sync round trip; prints timings and needs localhost listener permission. Uses generated media in temporary directories; run separately from the normal gate.
 - `task cli:run -- <args>`: run the `icatalog` CLI, e.g. `task cli:run -- init my.sqlite` or `task cli:run -- collection my.sqlite list`.

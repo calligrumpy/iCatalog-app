@@ -2075,3 +2075,11 @@ All workspace members inherit the six panic-related Clippy denies and
 the same test allowances for `unwrap()`, `expect()` and `panic!` to every member.
 Disable the default compile-time constant allowances for `unwrap()` and
 `expect()` so production code requires the same review everywhere.
+
+## D156 — Run workspace unit and integration tests concurrently by default (2026-12-13)
+
+Use `task test` for local workspace tests and for the test step in `task ci`.
+Build the workspace once with Cargo, run the unit and integration suites
+concurrently through Task, then run doctests after both suites pass. A warm
+macOS ARM64 run took 70 seconds and matched the ordinary Cargo run's 55 test
+binaries, five doctest targets and passed and ignored test names.

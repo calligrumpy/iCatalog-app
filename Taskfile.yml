@@ -23,10 +23,26 @@ tasks:
       - cargo build --workspace
 
   test:
-    desc: Run all workspace tests
-    aliases: [t]
+    desc: Run workspace unit and integration suites concurrently, then run doctests
+    aliases: [t, "test:parallel"]
     cmds:
-      - cargo test --workspace
+      - cargo test --workspace --no-run
+      - task: test:parallel:run
+      - cargo test --workspace --doc
+
+  test:parallel:run:
+    internal: true
+    deps: [test:parallel:unit, test:parallel:integration]
+
+  test:parallel:unit:
+    internal: true
+    cmds:
+      - cargo test --workspace --lib --bins
+
+  test:parallel:integration:
+    internal: true
+    cmds:
+      - cargo test --workspace --test '*'
 
   fmt:
     desc: Format all code

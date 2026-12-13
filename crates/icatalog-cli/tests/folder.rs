@@ -1,5 +1,5 @@
 //! Exercise media protection and physical folder operations through the CLI.
-#![allow(clippy::unwrap_used)]
+#![cfg(test)]
 
 use icatalog_engine::Context;
 use std::path::Path;

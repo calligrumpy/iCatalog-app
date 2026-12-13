@@ -1,4 +1,5 @@
 //! Generated ZIP/XML/PNG fixtures only; no application artwork or private metadata.
+#![cfg(test)]
 use icatalog_engine::{dispatch, Context, Outcome, Params};
 use std::io::Cursor;
 

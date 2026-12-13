@@ -2,7 +2,7 @@
 //! command is driven by hostile parameters, and `import`/`update` are driven
 //! by truncated and mutated bytes. The only assertion that matters is that
 //! nothing panics. Commands may return `Err`; they must never unwind.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(test)]
 
 use icatalog_engine::*;
 use std::collections::BTreeSet;

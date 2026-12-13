@@ -5,6 +5,9 @@ edition = "2021"
 description = "iCatalog native egui desktop shell (desktop-only for now)"
 license = "MIT"
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "icatalog-ui"
 path = "src/main.rs"

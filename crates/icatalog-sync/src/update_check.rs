@@ -85,7 +85,6 @@ impl Command for CheckUpdates {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     #[test]
     fn chooses_releases_by_semver_and_channel() {

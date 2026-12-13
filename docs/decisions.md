@@ -2067,3 +2067,11 @@ Shift+F10 and the Menu key open it at the focused photo. Reuse the selection
 and membership commands used by the pointer menu. After toggling membership,
 restore focus by asset UID. If the photo leaves the filtered view, focus its
 neighbour or the search field when the view is empty.
+
+## D155 — Share Clippy settings across the workspace (2026-12-13)
+
+All workspace members inherit the six panic-related Clippy denies and
+`unsafe_code = "forbid"` from the root manifest. One root `clippy.toml` provides
+the same test allowances for `unwrap()`, `expect()` and `panic!` to every member.
+Disable the default compile-time constant allowances for `unwrap()` and
+`expect()` so production code requires the same review everywhere.

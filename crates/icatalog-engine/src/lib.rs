@@ -1,14 +1,5 @@
 //! L2 session and command registry for iCatalog. Every user-visible action
 //! is a command; the CLI, GUI and sync all dispatch by id.
-#![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unimplemented,
-    clippy::todo,
-    clippy::unreachable
-)]
 
 mod command;
 mod commands;

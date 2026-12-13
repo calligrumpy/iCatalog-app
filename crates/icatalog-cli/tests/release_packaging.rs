@@ -1,6 +1,6 @@
 //! Exercise the release scripts against executable fixtures, then inspect and run
 //! their extracted output. Linux package installation is tested in distro containers.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(test)]
 
 use std::path::PathBuf;
 use std::process::{Command, Output};

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![cfg(test)]
 
 use icatalog_catalog::{sync_state::SyncStateDb, Catalog};
 

@@ -1,14 +1,5 @@
 //! iCatalog sync: the NAS-side HTTP service (`serve`) and the client (`sync`).
 //! Revision-checked user-edit uploads and pull-only catalogues/previews (D20).
-#![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unimplemented,
-    clippy::todo,
-    clippy::unreachable
-)]
 
 pub mod client;
 mod clone;

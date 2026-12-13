@@ -198,7 +198,6 @@ fn profile_description(data: &[u8]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
     use super::*;
     use image::ImageEncoder;
 

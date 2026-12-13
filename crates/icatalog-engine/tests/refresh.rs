@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![cfg(test)]
 
 use icatalog_engine::{dispatch, Context, Params};
 use std::fs;

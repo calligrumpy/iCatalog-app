@@ -1,5 +1,4 @@
-//! Layer rule test (AGENTS section 2): crates depend only on lower layers.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Workspace layer and lint inheritance checks (AGENTS sections 2 and 3).
 use std::path::PathBuf;
 
 const LAYERS: &[(&str, u8, &str)] = &[
@@ -121,4 +120,36 @@ fn layer_rules_hold() {
         "layer violations:\n{}",
         violations.join("\n")
     );
+}
+
+#[test]
+fn workspace_members_inherit_lints() -> std::io::Result<()> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Mirror the workspace's crates/* glob so new members are checked too.
+    let mut manifests = vec![root.join("ivc-file-research/crates/ivc/Cargo.toml")];
+    for entry in std::fs::read_dir(root.join("crates"))? {
+        let manifest = entry?.path().join("Cargo.toml");
+        if manifest.is_file() {
+            manifests.push(manifest);
+        }
+    }
+
+    for manifest in manifests {
+        let text = std::fs::read_to_string(&manifest)
+            .unwrap_or_else(|error| panic!("read {}: {error}", manifest.display()));
+        let inherits_lints = text
+            .lines()
+            .map(|line| line.split('#').next().unwrap_or("").trim())
+            .skip_while(|line| *line != "[lints]")
+            .skip(1)
+            .take_while(|line| !line.starts_with('['))
+            .filter_map(|line| line.split_once('='))
+            .any(|(key, value)| key.trim() == "workspace" && value.trim() == "true");
+        assert!(
+            inherits_lints,
+            "{} must inherit the workspace lints",
+            manifest.display()
+        );
+    }
+    Ok(())
 }

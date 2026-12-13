@@ -1,4 +1,5 @@
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![cfg(test)]
+
 use icatalog_catalog::{AssetQuery, Catalog, SmartExpr, SmartPredicate, SmartRules};
 
 fn fixture() -> Catalog {

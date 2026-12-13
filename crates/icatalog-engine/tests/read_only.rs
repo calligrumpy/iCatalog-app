@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::panic)]
-
 use icatalog_engine::{dispatch, Context, Params};
 
 #[test]

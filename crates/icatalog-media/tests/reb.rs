@@ -1,4 +1,5 @@
 //! Original generated pixels/XML/ZIP fixtures; no application assets.
+#![cfg(test)]
 use craft_zip::{Compression, Writer};
 use icatalog_media::{prepare_media, reb::extract_preview};
 

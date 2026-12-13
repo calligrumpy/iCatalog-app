@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use icatalog_engine::{Context, Params};
 use std::path::PathBuf;
 

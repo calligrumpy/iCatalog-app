@@ -628,7 +628,6 @@ pub fn decode_reply(b: &[u8]) -> Result<(i64, Vec<String>)> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
     #[test]
     fn collection_deletion_kind_is_bounded_and_requires_a_baseline() {

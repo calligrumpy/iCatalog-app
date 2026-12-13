@@ -56,7 +56,6 @@ fn layout(ui: &egui::Ui, text: &str, width: f32) -> Arc<egui::Galley> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use egui_kittest::{kittest::Queryable, Harness};

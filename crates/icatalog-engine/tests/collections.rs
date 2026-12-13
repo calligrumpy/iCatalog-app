@@ -1,4 +1,5 @@
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![cfg(test)]
+
 use icatalog_engine::{dispatch, Context, EngineError, Outcome, Params};
 
 fn params(pairs: &[(&str, &str)]) -> Params {

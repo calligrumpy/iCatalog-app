@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use std::path::PathBuf;
 
 const FILES: [&str; 16] = [

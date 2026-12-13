@@ -506,7 +506,6 @@ fn cr3_candidates(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use image::{codecs::jpeg::JpegEncoder, ExtendedColorType};

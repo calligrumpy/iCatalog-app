@@ -1,5 +1,4 @@
 //! Interaction and image tests drive the real eframe App through AccessKit.
-#![allow(clippy::unwrap_used, clippy::panic)]
 use super::*;
 #[path = "date_tests.rs"]
 mod date_tests;

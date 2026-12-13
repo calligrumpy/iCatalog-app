@@ -1,6 +1,6 @@
 //! Fast input regressions run in the workspace gate; the ignored test exercises
 //! the packaged CLI in real disposable containers on an isolated network.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(test)]
 
 #[cfg(unix)]
 mod unix {

@@ -22,7 +22,7 @@ Big-endian. Header = u32be item count + magic `025i` / `030i`. Then N variable-l
 
 ## 3. Golden rules
 
-- **Never panic on hostile bytes.** `ivc` has no `unwrap()`, `expect()`, `panic!`, `unreachable!`, `todo!`, `unimplemented!` and no `unsafe` (the workspace sets `unsafe_code = "forbid"`). Return the crate's error type and propagate with `?`. Check the crate for existing `#![deny(clippy::unwrap_used, ...)]` attributes before assuming; new code must comply either way.
+- **Never panic on hostile bytes.** Return the crate's error type and propagate with `?`. The parser and executable example inherit the workspace panic lints and `unsafe_code = "forbid"`. The root `clippy.toml` permits `unwrap()`, `expect()` and `panic!` in tests (D155).
 - **Input-derived numbers are hostile.** Use `get()` rather than `[i]`/`[a..b]` for offsets from the file; use `checked_*`/`saturating_*` for lengths, offsets and counts (the spec is full of u32 lengths and absolute offsets); cap allocations sized by input; bound recursion (the `FSM!` tree and chunk lists can be deep or cyclic).
 - **Text is not UTF-8.** Legacy paths/labels are likely Mac Roman (the check is an open item); never assume a path exists or that an extension or 4cc matches the content.
 - **Prove it.** Every crash fix comes with a small synthetic regression test that panicked before the fix. The truncation/corruption/fuzz-style tests must stay green.

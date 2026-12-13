@@ -263,7 +263,6 @@ fn numeric_windows_pattern(pattern: &str) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

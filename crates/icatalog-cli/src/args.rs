@@ -78,7 +78,6 @@ pub fn parse(command: &str, args: &[OsString]) -> std::result::Result<Invocation
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 

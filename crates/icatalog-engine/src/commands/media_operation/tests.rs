@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used)]
-
 use super::*;
 use crate::dispatch_guarded;
 
@@ -355,7 +353,6 @@ fn a_subfolder_cannot_take_the_name_of_its_catalogue_journal() {
     assert!(!ctx.media_operation_pending().unwrap());
 }
 
-#[allow(clippy::panic)]
 fn reviewed_operation(ctx: &mut Context) -> String {
     let result = dispatch_guarded(ctx, "folder", Params::new().set("action", "pending")).unwrap();
     let Outcome::Table { columns, rows } = result else {

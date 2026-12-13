@@ -1,4 +1,5 @@
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![cfg(test)]
+
 use icatalog_engine::{dispatch, Context, Outcome, Params};
 
 const PAINTINGS: &str = r#"{"any":[{"field":"format","value":"PTG, REB, CLIP"},{"field":"keyword","value":"painting"}]}"#;

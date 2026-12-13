@@ -1,5 +1,5 @@
 //! Run the shipped service command with disposable paths; no system service is installed.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(test)]
 
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};

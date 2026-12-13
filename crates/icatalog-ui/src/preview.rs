@@ -347,7 +347,6 @@ fn load_texture(ctx: &egui::Context, image: PreviewImage) -> Result<Loaded, Stri
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

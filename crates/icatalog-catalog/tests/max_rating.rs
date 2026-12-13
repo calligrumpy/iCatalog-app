@@ -1,4 +1,5 @@
-#![allow(clippy::unwrap_used)]
+#![cfg(test)]
+
 use icatalog_catalog::{AssetQuery, Catalog, SmartRules};
 
 #[test]

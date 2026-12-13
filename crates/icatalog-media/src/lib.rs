@@ -1,14 +1,5 @@
 //! Media decode, metadata extraction and thumbnails (decision D8).
 //! Bytes/seekable reader in, plain data out; depends on no other workspace crate.
-#![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unimplemented,
-    clippy::todo,
-    clippy::unreachable
-)]
 
 pub mod clip;
 mod color;
@@ -455,7 +446,6 @@ fn format_content_hash(digest: &[u8]) -> String {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use image::{DynamicImage, ImageEncoder, RgbaImage};

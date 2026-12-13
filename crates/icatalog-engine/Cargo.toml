@@ -5,6 +5,9 @@ edition = "2021"
 description = "iCatalog session context and command registry"
 license = "MIT"
 
+[lints]
+workspace = true
+
 [dependencies]
 icatalog-catalog = { path = "../icatalog-catalog" }
 icatalog-media = { path = "../icatalog-media" }

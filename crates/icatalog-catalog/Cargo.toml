@@ -5,6 +5,9 @@ edition = "2021"
 description = "iCatalog SQLite catalogue schema, migrations and model"
 license = "MIT"
 
+[lints]
+workspace = true
+
 [dependencies]
 caseless = "0.2.2"
 rusqlite = { version = "0.32", features = ["bundled", "functions"] }

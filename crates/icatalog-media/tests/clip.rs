@@ -1,4 +1,5 @@
 //! Generated SQLite databases and PNGs; no application artwork or private metadata.
+#![cfg(test)]
 use icatalog_media::{clip::extract_preview, prepare_media};
 use rusqlite::{Connection, DatabaseName};
 

@@ -1,5 +1,5 @@
 //! Reproducible large-library workflow using generated images, never personal media.
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![cfg(test)]
 use icatalog_catalog::AssetQuery;
 use icatalog_engine::{dispatch_guarded, Context, Outcome, Params};
 use std::time::Instant;

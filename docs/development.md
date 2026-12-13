@@ -47,6 +47,13 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
+Every member inherits the lint policy in the root `Cargo.toml` (D155). The
+root `clippy.toml` allows `unwrap()`, `expect()` and `panic!` in test functions
+and explicitly test-gated code. For integration test files whose fixture
+helpers need those allowances, use `#![cfg(test)]`. The six panic-related
+lints apply to production targets and examples, including compile-time
+constants. Unsafe code is forbidden across workspace targets.
+
 `cargo xtask layers | ci` is PLANNED and joins the gate once it exists.
 
 The engine's rescan integration suite is `cargo test -p icatalog-engine --test rescan`
@@ -114,7 +121,7 @@ Adding a crate (**Proposed** procedure):
 
 1. Create `crates/<name>/` with a valid `Cargo.toml`; write it to a temp file outside the crate dirs and `mv` it into place.
 2. The glob `crates/*` is already in the root members, so a new crate under `crates/` is picked up automatically.
-3. Start with `unsafe_code = "forbid"` and `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]`.
+3. Add `[lints]` with `workspace = true` to inherit the workspace lint policy.
 4. Register the crate in the layer test; respect the layering rule.
 
 ## 4. Driving the CLI
@@ -511,7 +518,6 @@ ownership, mounts, explicit init/import, desktop connection and upgrades.
 ## 9. Open questions
 
 - Final CLI argument syntax.
-- Per-crate `clippy.toml` (allow panics in tests); check whether `ivc` already has the deny attributes before assuming.
 - Samples corpus: resolved (CC0, committed; `ivc-file-research/samples/fetch.sh` is an optional re-fetch/verifier; see `docs/decisions.md` D9).
 
 ## Scale validation

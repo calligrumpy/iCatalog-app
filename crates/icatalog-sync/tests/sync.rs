@@ -1,5 +1,5 @@
 //! Real HTTP v2 replication and recovery checks, with synthetic catalogues only.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(test)]
 use icatalog_engine::{
     Context, Outcome, Params, SyncChoice, SyncOutcome, SyncResolveResult, SyncValue,
 };

@@ -1,4 +1,5 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(test)]
+
 use icatalog_catalog::AssetQuery;
 use icatalog_engine::{dispatch, Context, Params};
 

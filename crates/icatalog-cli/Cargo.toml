@@ -5,6 +5,9 @@ edition = "2021"
 description = "iCatalog command-line interface"
 license = "MIT"
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "icatalog"
 path = "src/main.rs"

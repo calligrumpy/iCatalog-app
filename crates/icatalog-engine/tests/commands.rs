@@ -1,4 +1,5 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(test)]
+
 use icatalog_engine::*;
 
 fn tmp(name: &str) -> std::path::PathBuf {

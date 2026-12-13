@@ -574,7 +574,6 @@ pub fn fetch_preview(ctx: &Context, t: &dyn Transport, base: &str, hash: &str) -
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod replacement_tests {
     use super::reserve_recovery_writer;
     use std::time::Duration;

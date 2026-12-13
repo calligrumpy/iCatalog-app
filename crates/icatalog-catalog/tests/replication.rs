@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use icatalog_catalog::{Annotation, Catalog, SmartRules};
 fn fixture() -> Catalog {
     let c = Catalog::open_in_memory().unwrap();

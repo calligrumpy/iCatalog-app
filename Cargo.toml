@@ -3,6 +3,17 @@ resolver = "2"
 members = ["ivc-file-research/crates/ivc", "crates/*"]
 exclude = ["vendor/tiny_http"]
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+
 [patch.crates-io]
 tiny_http = { path = "vendor/tiny_http" }
 

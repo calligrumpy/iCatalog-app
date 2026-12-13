@@ -5,4 +5,7 @@ edition = "2021"
 description = "Parser for iView / Expression Media / Phase One Media Pro catalog files (.ivc, .mpcatalog)"
 license = "MIT"
 
+[lints]
+workspace = true
+
 [dependencies]

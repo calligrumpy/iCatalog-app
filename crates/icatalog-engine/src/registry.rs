@@ -133,7 +133,6 @@ pub fn dispatch_guarded(ctx: &mut Context, id: &str, params: &Params) -> Result<
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 

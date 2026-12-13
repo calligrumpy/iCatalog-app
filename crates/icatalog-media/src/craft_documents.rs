@@ -199,7 +199,6 @@ fn pdf(bytes: &[u8], long_edge: u32) -> Result<DynamicImage> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
 
     fn vector_pdf(box_size: &str, rotate: u32) -> Vec<u8> {

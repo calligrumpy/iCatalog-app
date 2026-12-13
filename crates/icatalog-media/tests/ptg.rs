@@ -1,4 +1,5 @@
 //! Generated chunk/PNG fixtures only; no application artwork or private metadata.
+#![cfg(test)]
 use icatalog_media::{prepare_media, ptg::extract_preview};
 
 const HEADER: &[u8] = b"Ambient Design Project file. \r\nArtRage 2\r\n\0\0\x03\0";

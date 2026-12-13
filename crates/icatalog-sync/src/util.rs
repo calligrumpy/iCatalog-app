@@ -219,7 +219,6 @@ pub fn verify_catalogue(path: &Path, expect_id: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
 
     #[cfg(unix)]

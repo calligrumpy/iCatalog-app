@@ -1,4 +1,5 @@
 //! Synthetic binary plists, ZIPs and original pixels; no application artwork.
+#![cfg(test)]
 use craft_plist::Value;
 use craft_zip::{Compression, Writer};
 use icatalog_media::{prepare_media, procreate::extract_preview};

@@ -1,4 +1,5 @@
 //! Synthetic document integration: shared import/update/preview and failure preservation.
+#![cfg(test)]
 use icatalog_engine::{dispatch, Context, Outcome, Params};
 
 fn psd(value: u8) -> Vec<u8> {

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![cfg(test)]
 
 use icatalog_engine::{dispatch, Context, EngineError, Outcome, Params};
 use std::path::Path;

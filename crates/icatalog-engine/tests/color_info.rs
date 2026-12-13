@@ -1,4 +1,5 @@
-#![allow(clippy::unwrap_used)]
+#![cfg(test)]
+
 use icatalog_catalog::AssetQuery;
 use icatalog_engine::{dispatch, Context, Params};
 use image::ImageEncoder;

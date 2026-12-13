@@ -1,4 +1,5 @@
 //! Synthetic files only: no camera files, artwork or personal metadata.
+#![cfg(test)]
 use icatalog_media::{prepare_media, prepare_media_with_orientation};
 use std::io::Cursor;
 

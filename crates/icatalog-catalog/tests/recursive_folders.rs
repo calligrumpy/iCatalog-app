@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use icatalog_catalog::{AssetQuery, Catalog};
 
 fn fixture() -> Catalog {

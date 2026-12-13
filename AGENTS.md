@@ -66,7 +66,7 @@ People trust iCatalog with catalogues of their life's photos, and a crash can lo
 - **Don't cascade.** Handle lock poisoning (`lock().unwrap_or_else(PoisonError::into_inner)`) and treat thread joins as `Result`s.
 - **Last-resort guard.** The shell (the `icatalog` CLI `main` and the GUI shell) catches an escaped panic around command dispatch and import, reports it as an error and leaves the catalogue untouched. It's a safety net, not a licence to panic. Keep `panic = "unwind"`. Engine dispatch now enforces a per-command SQLite transaction (D23): errors, panics and failed commits roll back that command. Outer shell guards must not claim earlier completed commands were undone. Sync retains its separate backup/verify/swap policy.
 - **Prove it.** Every crash fix comes with a small synthetic regression test that panicked before the fix.
-- **Enforced by clippy.** Clean crates carry `#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]`, with tests allowed via `clippy.toml` (PLANNED; check whether `ivc-file-research/crates/ivc` already has them before assuming); new crates start with it.
+- **Enforced by Clippy (D155).** Every crate, including `ivc`, opts into the shared lints with `[lints] workspace = true`. The root `clippy.toml` permits `unwrap()`, `expect()` and `panic!` in tests. The production rule also applies to compile-time constants and executable examples.
 
 ### Other rules
 

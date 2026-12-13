@@ -5,6 +5,9 @@ edition = "2021"
 description = "iCatalog media decode, metadata extraction and thumbnails"
 license = "MIT"
 
+[lints]
+workspace = true
+
 [dependencies]
 craft-plist = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }
 craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }

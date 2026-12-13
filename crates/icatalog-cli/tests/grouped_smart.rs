@@ -1,4 +1,5 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(test)]
+
 use std::process::{Command, Output};
 
 fn cli(args: &[&str]) -> Output {

@@ -20,6 +20,7 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 - **Close to Home (D136)** — File → Close in native and in-app menus releases the current catalogue and returns to Home; pending work and drafts block closing. Headless checks cover the menu, guard and recent reopen.
 
 - **M0 housekeeping** — repo under git; root `.gitignore` (`target/`, `log/`, `*.sqlite`, `*.icatalog`); `crates/*` workspace members; `log/devlog.md` (local, gitignored).
+- **Shared Clippy policy (D155)** — all workspace crates, including `ivc`, inherit the panic lints and use one root `clippy.toml` for test allowances. The CI gate checks all targets, including executable examples.
 - **Development agents (D59/D120/D132/D149/D150/D153)** — ten project-scoped Codex roles in `.codex/agents/` cover legacy-format research, media formats, catalogue/sync, native UI, release/deployment, independent change, codebase, accessibility and security review, and test coverage and verification. [Scope and usage](agents.md); roles run on demand and do not change feature priorities.
 - **M1 schema** — `icatalog-catalog`: schema v1-v10 with migrations, the model + CRUD for every table (including `source` with device provenance and source-rooted folders, D21), `AssetQuery`/`CatalogStats`; round-trip, FK-cascade, constraint, raw-bytes, migration and never-panic tests. The one open piece — the `ivc` import mapping — is M2 work, not schema work.
 - **Native platform qualification (D121)** — expanded migration/media/engine suites passed on Windows x64/ARM64, macOS ARM64, desktop Linux x64 and NAS musl x64/ARM64, alongside grouped Collection container persistence and three Linux package installation checks. [Evidence and limits](development.md#current-platform-qualification-d121). This covers builds, synthetic tests and packaging; browser, real-library benchmarks and native Windows/Linux GUI interaction remain open.
@@ -167,7 +168,6 @@ these remaining tasks.
 - Distribution: container registry publication, macOS Developer ID signing/notarization and Windows publisher signing.
 - Sync: automatic background sync; incremental pulls; manual/Smart Collection conversion; recovery for conflicting Collections deleted on the server; automatic GUI preview fetching/garbage collection; share-file mode vs a mandatory service. D125 completes replica-originated Collection deletion.
 - cargo-deny. `ATTRIBUTION.md` records the patched HTTP dependency (D98), Craft libraries/forks and embedded font/profile notices (D105).
-- Per-crate `clippy.toml`.
 - `xtask` (`layers`, `ci`).
 - Browser: install `wasm32-unknown-unknown`, run the first wasm check, decide local SQLite storage and build/qualify the shared egui browser client.
 

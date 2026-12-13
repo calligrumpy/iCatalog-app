@@ -1,5 +1,5 @@
 //! Pending v8 replacements retain their exact bytes until explicit recovery.
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![cfg(test)]
 use icatalog_catalog::{sync_state::SyncStateDb, Catalog};
 use icatalog_engine::{Context, Outcome, Params, SyncOutcome};
 use std::path::{Path, PathBuf};

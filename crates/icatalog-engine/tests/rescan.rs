@@ -1,4 +1,5 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(test)]
+
 // Keep the executable name free of "update": Windows can mistake an unmanifested
 // test binary with that name for an installer and refuse a normal Cargo launch.
 use icatalog_catalog::AssetQuery;

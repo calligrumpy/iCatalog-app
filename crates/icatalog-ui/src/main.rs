@@ -2,15 +2,6 @@
 //! Browsing reads the local catalogue; every action (init/import/update) is
 //! dispatched as an engine command, so the shell holds no logic of its own.
 //! Desktop only for now; a wasm build is a later goal (AGENTS M4).
-#![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unimplemented,
-    clippy::todo,
-    clippy::unreachable
-)]
 
 mod appearance;
 mod applications;
@@ -4359,7 +4350,6 @@ impl eframe::App for App {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

@@ -1,7 +1,7 @@
 //! Runs only on an explicitly selected, logged-in macOS desktop.
 //! System Events is the OS automation interface; the test driver is Rust.
+#![cfg(test)]
 #![cfg(target_os = "macos")]
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 use icatalog_catalog::APP_NAME;
 use icatalog_engine::{dispatch_guarded, Context, Params};

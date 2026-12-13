@@ -1,14 +1,5 @@
 //! The `icatalog` command-line interface: a thin wrapper that dispatches
 //! commands by id, from the engine registry and the sync registry.
-#![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::unimplemented,
-    clippy::todo,
-    clippy::unreachable
-)]
 
 mod args;
 

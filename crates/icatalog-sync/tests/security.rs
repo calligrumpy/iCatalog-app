@@ -1,5 +1,5 @@
 //! Synthetic HTTPS and authentication tests; no external service or personal media.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(test)]
 use icatalog_engine::{Context, Params};
 use icatalog_sync::{
     client,

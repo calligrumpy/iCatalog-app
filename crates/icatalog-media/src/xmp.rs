@@ -510,7 +510,6 @@ pub fn read_xmp(bytes: &[u8]) -> Option<XmpData> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
 

@@ -2051,3 +2051,11 @@ Use schema v11 to extend the annotation and rule constraints, preserving
 existing data, revisions and baselines. Keep the CLI option, JSON predicate
 and sync field named `label` with their existing numeric representation.
 Upgrade server and clients together.
+
+## D153 — Add a native accessibility review role (2026-12-13)
+
+Use the on-demand, read-only `accessibility_reviewer` to review complete desktop
+workflows. It traces keyboard reachability and focus, inspects AccessKit semantics
+and records screen-reader feedback when exercised. Findings identify the evidence
+for each barrier and the steps or platforms still unverified. The `native_ui` role
+continues to own accessible implementation and fixes.

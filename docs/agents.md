@@ -1,6 +1,6 @@
 # iCatalog development agents
 
-Nine project-scoped Codex agents are defined in [`.codex/agents/`](../.codex/agents/).
+Ten project-scoped Codex agents are defined in [`.codex/agents/`](../.codex/agents/).
 They are reusable development roles, invoked for a task. They do not run in the
 background, select backlog work, or add an AI dependency to iCatalog.
 
@@ -13,6 +13,7 @@ background, select backlog work, or add an AI dependency to iCatalog.
 | `release_deployment` | Desktop/NAS packaging, Docker/Compose and CI validation | `packaging/`, release workflows and assigned tasks |
 | `reviewer` | Independent review for crashes, data loss, compatibility, layering, tests and documentation | Read-only inspection of the assigned change |
 | `codebase_reviewer` | Systematic broad review across subsystems, entry points and shared invariants | Read-only inspection of the requested codebase or area |
+| `accessibility_reviewer` | Keyboard-only workflows, focus, visual cues, AccessKit semantics and screen-reader feedback | Read-only review of native desktop interactions |
 | `tester` | Test coverage, regression scenarios and verification | Read-only testing of the assigned behavior |
 | `security_reviewer` | Security review of trust boundaries, hostile inputs, sync, dependencies and deployment | Read-only inspection of the assigned target |
 
@@ -49,6 +50,12 @@ if the current session has not discovered them. Ask for an agent by its name, fo
 > Have codebase_reviewer review the codebase, including sibling actions and
 > changes between selection and execution. Report coverage and unexamined areas.
 
+> Have accessibility_reviewer start in Grid with a disposable catalogue and an
+> existing manual Collection. Using only the keyboard, select a photo, change its
+> rating, add it to the Collection and return to browsing. Report where focus
+> lands and how the user can confirm each change. Identify which observations
+> came from the accessibility tree and which came from a running screen reader.
+
 > Have tester assess the sync recovery tests, run relevant checks, and report
 > missing regression scenarios and platform gaps.
 
@@ -68,8 +75,7 @@ and the roadmap establish what exists; role files must not freeze schema/protoco
 versions or promise planned features.
 
 - Delegate when independent work or a separate review materially helps. Usually
-  use one or two specialists; keep small fixes in the main conversation. Having
-  nine roles does not mean running all agents at once.
+  use one or two specialists and keep small fixes in the main conversation.
 - Give every assignment a goal, acceptance criteria, permitted files, dependencies
   and expected checks. Resolve overlapping writes before starting implementation.
   Keep root manifests, registries, `Taskfile.yml`, shared docs and devlog with the
@@ -95,6 +101,9 @@ versions or promise planned features.
 - Obtain an independent `reviewer` pass for the changes listed in
   [AGENTS.md section 8](../AGENTS.md#8-parallel-agents). Run it after the relevant implementation settles;
   its findings do not replace tests. The coordinator resolves findings before finishing.
+- Consider `accessibility_reviewer` for custom controls, navigation or dialog
+  changes, and workflows that use drag, hover or context menus. Give it a start
+  state and a user-visible outcome. Assign resulting UI fixes to `native_ui`.
 - Consider a separate `security_reviewer` pass for changes to sync, authentication,
   untrusted file parsing, dependencies, release artifacts or deployment. Give it a
   defined target and trust boundaries. It uses the [OWASP API Security Top 10](https://owasp.org/www-project-api-security/)

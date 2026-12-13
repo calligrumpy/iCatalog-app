@@ -160,6 +160,7 @@ these remaining tasks.
 
 ## 5. Open backlog
 
+- Contact Sheets (proposed): generate a multi-page PDF from the current search results or the members of a manual or Smart Collection. Before implementation, decide the page layout, captions, image source and behavior for unavailable images, then expose the export through a shared command for desktop and CLI.
 - Engine/CLI: automatic volume identification. Legacy `.ivc`/`.mpcatalog` import mapping and PICT pixel decoding remain deprioritised.
 - Media: sidecar XMP, HEIC/AVIF, video and broader D105 coverage/fixtures. Remaining creative-document families are listed below.
 - Validation: representative media-library benchmarks, native Windows/Linux GUI interaction and self-hosted native workflow execution. D121 native build/package qualification is complete.

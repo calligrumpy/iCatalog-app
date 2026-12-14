@@ -171,6 +171,27 @@ these remaining tasks.
 - `xtask` (`layers`, `ci`).
 - Browser: install `wasm32-unknown-unknown`, run the first wasm check, decide local SQLite storage and build/qualify the shared egui browser client.
 
+### Local image descriptions and People (D161, proposed)
+
+1. **Searchable descriptions.** Add an explicit Generate descriptions action
+   for selected images or a Collection, shared by desktop and CLI. Use oriented
+   catalogue previews where available. Show and search the generated description
+   separately from the existing caption. Make batches resumable so users can
+   work through an entire catalogue and skip current results.
+2. **People.** Detect and group faces locally. Let users name a group and
+   confirm or reject suggested matches. One image can include several people,
+   and uncertain matches can stay unassigned. Keep face-matching data on the
+   machine running analysis. Sync only confirmed person tags once their
+   representation and edit rules are defined.
+3. **Optional hosted descriptions.** Consider a bring-your-own-key provider if
+   local caption quality or throughput leaves a clear gap. Show what will be
+   sent and any usage costs before the user starts a hosted batch.
+
+Start by comparing caption usefulness, invented details, memory and batch
+throughput on Apple Silicon and a CPU-only NAS. Model choice and cross-platform
+qualification are open. See [D161](decisions.md#d161--local-image-descriptions-and-people)
+and the [proposed architecture](architecture.md#proposed-image-analysis-d161).
+
 ### Creative-document thumbnails and Craft adoption (D103–D105)
 
 D105 implements the shared extraction/render adapter, exact dependency pins,

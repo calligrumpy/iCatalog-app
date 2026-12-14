@@ -308,6 +308,12 @@ refuse v10 catalogues; update server and clients together.
 
 ## 4. Open items
 
+- **Image analysis (D161, proposed).** Store searchable generated descriptions
+  separately from `annotation.caption`, with provenance for the asset UID,
+  source content hash and model/version. Decide the storage and indexing layout
+  after the caption prototype. The People follow-on needs a representation for
+  confirmed asset-to-person assignments. Face embeddings belong in local
+  analysis storage outside the synced catalogue.
 - **Encoding:** resolved by D10 (decoded text plus raw bytes). Mac Roman detection remains an `ivc` RE item.
 - **Path normalisation:** separators (legacy Mac paths versus POSIX/Windows), case, Unicode normalisation, and the rule that a catalogued path is never trusted to stay inside a directory (**Decided** in golden rules; representation **Open**).
 - Stable asset UIDs are used by D20 sync and preserved when a whole source is relinked (D143). Detecting individual files moved within a source remains open.

@@ -1,6 +1,6 @@
 # Decision log (ADR-lite)
 
-Purpose: records why the repo is shaped as it is. Rules live in `AGENTS.md` and `ivc-file-research/AGENTS.md`; paths are repo-root-relative. All entries Status: Accepted (current).
+Purpose: records why the repo is shaped as it is. Rules live in `AGENTS.md` and `ivc-file-research/AGENTS.md`; paths are repo-root-relative. Entries are accepted unless marked otherwise.
 
 ## D1. Hosting model
 Context: options were (a) dedicated NAS server owning the catalogue (recommended), (b) local copies + startup sync, (c) SQLite directly on an SMB/NFS share.
@@ -2119,3 +2119,29 @@ published entry for alpha.4. For future tags, use `task release:publish` to
 verify a unique draft, its channel and the uploaded SHA-256 manifest against
 GitHub's asset digests. Publish that draft by ID and resolve the tag afterward
 to confirm GitHub serves that release.
+
+## D161 — Local image descriptions and People
+
+**Status:** Proposed. The roadmap puts descriptions first, followed by People.
+Hosted captioning is optional and depends on what the local prototype shows.
+
+Start with downloadable local model weights so captioning can run offline
+without an API key. Prototype BLIP base using the existing Candle Rust example
+and compare it with Florence-2 base for more detailed captions. Evaluate
+search usefulness, incorrect details, peak memory and batch throughput on
+Apple Silicon and a CPU-only NAS. The production model and runtime depend on
+that evidence and on licensing and packaging checks.
+[Candle BLIP example](https://github.com/huggingface/candle/tree/main/candle-examples/examples/blip)
+[Florence-2 model card](https://huggingface.co/microsoft/Florence-2-base-ft)
+
+Use a separate face detector and similarity model for a People view. YuNet
+and SFace are candidates. People supply the names and review later matches.
+Keep face embeddings local and share only confirmed person tags across
+replicas once their representation and edit rules are defined.
+[YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+[SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface)
+
+If hosted captioning is added, require the user to choose it for a batch.
+Send resized image pixels without embedded metadata and keep credentials
+outside the catalogue and sync settings. Surface provider usage costs before
+submission. See [proposed image analysis](architecture.md#proposed-image-analysis-d161).

@@ -300,6 +300,28 @@ interaction remains valid. Existing engine command dispatch and annotation/repli
 permissions remain authoritative. egui/eframe and kittest remain at 0.37 with the
 existing pinned egui/winit patches; no media dependency revision changes.
 
+### Proposed image analysis (D161)
+
+Desktop and CLI would invoke the same engine command for explicit, resumable
+analysis of selected assets or a Collection. Reuse verified, oriented catalogue
+previews for captioning and report assets without a usable image. For People,
+evaluate whether preview resolution is sufficient for small faces in group
+photos. Keep decoding in `icatalog-media` and model execution outside the UI.
+Select the native Rust inference runtime after testing model compatibility,
+CPU throughput and static NAS packaging. Browser inference remains open.
+
+Run inference outside SQLite write transactions. Commit completed results in
+bounded batches and revalidate the asset UID and source content hash before
+writing each result. Record the model and version so reruns can skip current
+results and resume interrupted work. Store generated text as searchable
+derived data alongside the existing caption and imported metadata. See the
+[schema open items](schema.md#4-open-items).
+
+For a synced library, start with analysis on the machine that owns the
+authoritative catalogue. Generated descriptions can then travel in catalogue
+pulls. Face embeddings would live in local analysis storage outside the synced
+SQLite file. See [sync remaining work](sync.md#remaining-work).
+
 ## 8. wasm constraints
 
 **Decided:** crates from L0 up, except the CLI/server-only parts of `icatalog-sync` and `icatalog-cli`, must stay compilable for `wasm32-unknown-unknown`. **Status:** the target is NOT installed here, so no wasm check has been run and no wasm status is claimed. **EXISTS** (D18): the sync client is written against a small `Transport` trait so a wasm `fetch` implementation can slot in; `ureq` and `tiny_http` are native-only and the server half (`server.rs`) is the part excluded from a future wasm build.

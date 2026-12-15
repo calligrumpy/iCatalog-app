@@ -2,7 +2,7 @@
 
 For setup and everyday use, start with [Using iCatalog sync](sync-user-guide.md). This document describes the protocol and recovery guarantees.
 
-D20 is implemented in HTTP protocol v2, including Collection edits requested in D44. Schema v7 introduced sync state; schema v8 adds Maximum Rating rules (D57), schema v9 adds grouped All/Any rules (D117), schema v10 adds Collection deletion tombstones (D125), and schema v11 adds ten color categories (D152). The server owns media-derived catalogue data; replicas upload ratings, labels, keywords and Collections, including revision-checked deletions. Catalogues and previews travel server to client. D18/D19 snapshot uploads and fingerprint sidecars are retired. Desktop check-on-open and durable conflict recovery are described below (D99); incremental catalogue downloads remain unbuilt. D101 provides a native stored-preview viewer.
+D20 is implemented in HTTP protocol v2, including Collection edits requested in D44. Schema v7 introduced sync state; schema v8 adds Maximum Rating rules (D57), schema v9 adds grouped All/Any rules (D117), schema v10 adds Collection deletion tombstones (D125), and schema v11 adds ten color categories (D152). The server owns media-derived catalogue data; replicas upload ratings, labels, keywords and Collections, including revision-checked deletions. Catalogues and previews travel server to client. D18/D19 snapshot uploads and fingerprint sidecars are retired. Desktop check-on-open and durable conflict recovery are described below (D99); D162 adds incremental catalogue pulls for established replicas. D101 provides a native stored-preview viewer.
 
 An interrupted local file operation (D146) must be recovered before a sync
 can replace that catalogue. On the machine that can access the originals, inspect
@@ -170,17 +170,47 @@ HTTP and HTTPS use `tiny_http` and `ureq` with Rustls (D98). Upgrade both peers 
 
 | Request | Result |
 |---|---|
-| `GET /info` | UTF-8 lines `protocol=2`, `id=<catalogue-id>`, `generation=<nonnegative integer>` |
+| `GET /info` | UTF-8 lines `protocol=2`, `id=<catalogue-id>`, `generation=<nonnegative integer>`, and optional `incremental=blocks-v1` |
 | `GET /catalogue` | Consistent SQLite snapshot; `X-Catalogue-Id` and `X-Generation` describe that exact snapshot |
+| `GET /catalogue/manifest` | D162 snapshot manifest plus `X-Catalogue-Id` and `X-Generation` |
+| `POST /catalogue/blocks` | D162 read-only retrieval of selected snapshot blocks, with the same identity headers. Returns 409 when the requested snapshot expires or is superseded |
 | `POST /annotations` | Bounded binary v2 batch of annotation and Collection changes; 200 reply includes generation and conflict keys; malformed/wrong-ID batches return 400; oversized batches return 413; more than four concurrent body reads return retryable 503 |
 | `POST /catalogue` | 405; snapshot uploads are retired |
 | `GET /preview/<sha>` | Referenced JPEG bytes; hash must be exactly 64 lowercase hexadecimal characters; invalid hash 400, unavailable/unreferenced hash 404 |
 
-The server reads upload bodies on at most four workers and applies completed
-batches on its catalogue thread (D88). A stalled upload cannot hold up GETs or
-another edit batch. Clients can retry a 503 when upload readers are occupied.
+Up to four workers read POST bodies and up to two separate workers send
+successful incremental replies. Catalogue access and application of edit
+batches stay on the catalogue thread. A request that exceeds either worker
+limit receives retryable HTTP 503.
 
 `GET /info` is capped at 8 KiB, snapshots at 4 GiB, edit messages/baselines at 64 MiB and previews at 16 MiB. User-state reads are bounded to 100,000 assets/Collections and 100,000 keywords or members per entity, subject also to the total byte bound. Oversized catalogues return an actionable error rather than allocating from untrusted counts. Redirects are disabled; connection and total request timeouts are bounded.
+
+### Incremental catalogue transfer (D162)
+
+With both peers supporting `blocks-v1`, ordinary sync of a tracked replica
+requests a manifest after any revision-checked upload. The server compacts a
+consistent SQLite snapshot with `VACUUM INTO`, then hashes it. It serves up to
+one cached snapshot through an open file descriptor for up to two minutes.
+A manifest for a newer generation replaces the cache. A full download
+releases the cache before creating its snapshot to bound temporary disk use.
+
+- Manifest body begins with the six bytes `ICAM1\0`, followed by a
+  little-endian u64 snapshot byte length, its 32-byte SHA-256 digest and one
+  32-byte SHA-256 per 4 KiB block in file order. The last block uses its actual
+  length. The 4 GiB snapshot cap also bounds the manifest to about 32 MiB.
+- Block request body begins with the six bytes `ICAB1\0`, followed by the
+  32-byte snapshot digest and strictly increasing little-endian u32 block
+  indexes. Requests are capped at 128 KiB and 16,384 indexes. The response is
+  the requested bytes concatenated in request order, at most 64 MiB.
+- The client searches its reserved local file for reusable blocks and checks
+  each selected block. It validates the full reconstructed digest before
+  SQLite checks, baseline creation, backup and replacement. Local hashes
+  stay on the client.
+- Sync downloads a full snapshot when the peer lacks the capability, the
+  manifest and missing blocks would save less than 10%, or a block request
+  returns 409. A malformed or corrupt response fails the transfer. Clone
+  and first sync of an untracked copy use a full download. The transfer
+  report includes manifest and block bytes received.
 
 ### Authentication and TLS (D98)
 
@@ -289,7 +319,7 @@ This performs GET only, verifies SHA-256 before caching and makes no request whe
 
 ## Remaining work
 
-Automatic background sync; incremental catalogue downloads; manual/Smart Collection conversion; preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/atwright147/iCatalog/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
+Automatic background sync; manual/Smart Collection conversion; preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/atwright147/iCatalog/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
 
 The [proposed image analysis workflow](roadmap.md#local-image-descriptions-and-people-d161-proposed)
 starts with generation on the authoritative catalogue and distributes searchable

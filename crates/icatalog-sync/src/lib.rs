@@ -1,6 +1,7 @@
 //! iCatalog sync: the NAS-side HTTP service (`serve`) and the client (`sync`).
 //! Revision-checked user-edit uploads and pull-only catalogues/previews (D20).
 
+mod blocks;
 pub mod client;
 mod clone;
 mod commands;

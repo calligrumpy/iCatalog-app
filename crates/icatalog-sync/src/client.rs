@@ -1,6 +1,7 @@
 //! Push revision-checked user edits, then verify/back up/replace the replica.
 use crate::{
-    delta,
+    blocks, delta,
+    download::{self, IncrementalPull},
     journal::{self, RecoveryValue, StoredConflict},
     protocol::{CatalogueInfo, PATH_CATALOGUE, PATH_INFO},
     transport::Transport,
@@ -10,6 +11,7 @@ use icatalog_catalog::CatalogError;
 use icatalog_engine::Context;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::io::Seek;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +27,8 @@ pub struct SyncReport {
     pub local_generation: i64,
     pub server_generation: i64,
     pub bytes: u64,
+    pub snapshot_bytes: u64,
+    pub incremental: bool,
     pub sent_bytes: u64,
     pub conflicts: Vec<String>,
     pub backup: Option<PathBuf>,
@@ -34,6 +38,9 @@ fn join(base: &str, path: &str) -> String {
     format!("{}{}", base.trim_end_matches('/'), path)
 }
 pub fn info(t: &dyn Transport, base: &str) -> Result<CatalogueInfo> {
+    discover(t, base).map(|(info, _)| info)
+}
+fn discover(t: &dyn Transport, base: &str) -> Result<(CatalogueInfo, bool)> {
     let resp = t.get(&join(base, PATH_INFO))?;
     if resp.status != 200 {
         return Err(resp.status_error("GET /info"));
@@ -41,10 +48,12 @@ pub fn info(t: &dyn Transport, base: &str) -> Result<CatalogueInfo> {
     if resp.body.len() > 8192 {
         return Err(SyncError::Protocol("invalid GET /info response".into()));
     }
-    CatalogueInfo::parse(
-        std::str::from_utf8(&resp.body)
-            .map_err(|_| SyncError::Protocol("info is not UTF-8".into()))?,
-    )
+    let body = std::str::from_utf8(&resp.body)
+        .map_err(|_| SyncError::Protocol("info is not UTF-8".into()))?;
+    Ok((
+        CatalogueInfo::parse(body)?,
+        body.lines().any(|line| line == blocks::CAPABILITY),
+    ))
 }
 /// The SQLite write reservation prevents another local writer from changing
 /// the state being uploaded/backed up while network requests are in flight.
@@ -324,7 +333,7 @@ fn sync_locked(
         completed: None,
         total: None,
     });
-    let remote = info(t, base)?;
+    let (remote, incremental_supported) = discover(t, base)?;
     ctx.verify_open_catalogue_path()?;
     if remote.id != row.id {
         return Err(SyncError::Protocol(
@@ -346,6 +355,8 @@ fn sync_locked(
             local_generation: base_generation,
             server_generation: remote.generation,
             bytes: 0,
+            snapshot_bytes: 0,
+            incremental: false,
             sent_bytes: 0,
             conflicts: Vec::new(),
             backup: None,
@@ -392,20 +403,29 @@ fn sync_locked(
         completed: None,
         total: None,
     });
-    let download = crate::download::prepare_with_progress(
-        t,
-        &join(base, PATH_CATALOGUE),
-        ctx.path(),
-        &row.id,
-        minimum_generation,
-        &mut |completed, total| {
-            ctx.report_progress(icatalog_engine::SyncProgress {
-                phase: icatalog_engine::SyncPhase::Downloading,
-                completed: Some(completed),
-                total,
-            })
-        },
-    )?;
+    let pull = if incremental_supported && baseline.is_some() {
+        let source = backup_source.insert(ctx.open_catalogue_backup_source()?);
+        download::try_incremental(ctx, t, base, &row.id, minimum_generation, source)?
+    } else {
+        IncrementalPull::Fallback { bytes: 0 }
+    };
+    let download = match pull {
+        IncrementalPull::Ready(download) => download,
+        IncrementalPull::Fallback { bytes } => {
+            let mut download = download::prepare_with_progress(
+                t,
+                &join(base, PATH_CATALOGUE),
+                ctx.path(),
+                &row.id,
+                minimum_generation,
+                &mut |done, total| {
+                    download::report_transfer(ctx, bytes + done, total.map(|total| bytes + total))
+                },
+            )?;
+            download.bytes += bytes;
+            download
+        }
+    };
     ctx.report_progress(icatalog_engine::SyncProgress {
         phase: icatalog_engine::SyncPhase::Validating,
         completed: Some(download.bytes),
@@ -478,7 +498,14 @@ fn sync_locked(
         completed: None,
         total: None,
     });
-    let source = backup_source.insert(ctx.open_catalogue_backup_source()?);
+    ctx.verify_open_catalogue_path()?;
+    if backup_source.is_none() {
+        *backup_source = Some(ctx.open_catalogue_backup_source()?);
+    }
+    let source = backup_source
+        .as_mut()
+        .ok_or_else(|| SyncError::Integrity("catalogue backup handle is unavailable".into()))?;
+    source.rewind()?;
     let backup = Some(util::backup_local_from(ctx.path(), source)?);
     #[cfg(windows)]
     drop(backup_source.take());
@@ -541,6 +568,8 @@ fn sync_locked(
         local_generation: base_generation,
         server_generation: download.generation,
         bytes: download.bytes,
+        snapshot_bytes: download.snapshot_bytes,
+        incremental: download.incremental,
         sent_bytes,
         conflicts,
         backup,

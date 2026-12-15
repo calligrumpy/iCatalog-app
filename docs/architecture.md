@@ -213,6 +213,13 @@ The UI-only `dates::DateFormatter` (D53/D54) is shared by List and Details. It p
 
 D20/D44 adds v7 catalogue revision/replica/preview tables without a new crate or dependency. Catalogue triggers track generations and entity revisions; the sync layer owns the bounded binary wire codec and baseline comparisons. Collection UIDs and asset UIDs identify wire state; local row IDs remain local. Preview byte decoding/hashing stays in `icatalog-media`; the engine's shared `previews` module manages embedded/external files and verification, and the `previews` command generates/converts them. Generation uses the imported asset format to select the shared adapter, distinguishing raster TIFF decoding from RAW preview extraction/basic conversion because TIFF signatures alone do not distinguish them. Sync calls that same storage seam to serve/cache referenced previews using GET only. D57 keeps the v2 envelope and legacy records intact, adding Collection kind 3 only for rules with a maximum; new readers still decode kind 2 baselines with no maximum. Older readers reject kind 3 before applying a batch, preserving the client draft. D117 adds grouped Collection kind 4 and schema v9; D125 adds deletion kind 5 and schema v10. Server and clients must support v10 to exchange current catalogues. D101 adds a native stored-preview viewer; automatic background sync remains unbuilt. Desktop media commands disable on established replicas; Collection and annotation commands remain editable.
 
+D162 adds an optional block transfer inside L3. The NAS hashes a consistent
+SQLite snapshot and serves requested 4 KiB blocks. The client uses matching
+blocks from its reserved replica to rebuild and verify that snapshot. Both
+transfer methods enter the same staged baseline, backup and replacement path.
+The catalogue schema and edit-upload protocol remain compatible with earlier
+v2 peers.
+
 ## 6. `ivc` seam and clean-room boundary
 
 `ivc` lives in `ivc-file-research/` by design (D6) and is consumed through a **path dependency**; it stays standalone. Existing API (EXISTS): `parse(&[u8]) -> Result<Catalog>`; `Catalog { header, items, chunks, trailer }`; `Item` with `path`, `name`, `format` (4cc), `file_size`, `width`, `height`, `color_space`, `pict`, `jpeg: Option<&[u8]>`, `tail_blocks`, `iptc: Vec<IptcRecord>`; `Chunk { kind, offset, payload }` including the `FSM!` folder tree. Format spec: `ivc-file-research/docs/ivc-format.md`. Strings are likely Mac Roman (an open RE item); currently decoded lossy.

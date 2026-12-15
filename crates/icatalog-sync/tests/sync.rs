@@ -2133,24 +2133,208 @@ fn hostile_params_never_panic() {
     assert!(icatalog_sync::dispatch_guarded(&mut ctx, "serve", &Params::new()).is_err());
 }
 
+fn start_block_fixture(dir: &Path, count: usize) -> (PathBuf, String) {
+    let server = make_catalogue(dir, "server.sqlite", "test", 0);
+    let c = Context::open(&server).unwrap();
+    c.catalog().connection().execute_batch(&format!("BEGIN; WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<{count}) INSERT INTO asset(uid,path,name) SELECT 'scale-'||x,'/synthetic/'||x,'image-'||x FROM n; INSERT INTO thumbnail(asset_id,size_class,format,bytes,source,orientation_applied,width,height,generator_version) SELECT id,256,'jpeg',zeroblob(1024),'synthetic',0,8,8,1 FROM asset; COMMIT;")).unwrap();
+    drop(c);
+    let url = format!("http://127.0.0.1:{}", start_server(server.clone()));
+    (server, url)
+}
+
+struct FullPull;
+impl Transport for FullPull {
+    fn get(&self, url: &str) -> icatalog_sync::Result<HttpResponse> {
+        let mut resp = UreqTransport::new().get(url)?;
+        if url.ends_with("/info") {
+            let body = std::str::from_utf8(&resp.body).unwrap();
+            resp.body = body
+                .lines()
+                .filter(|line| !line.starts_with("incremental="))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into_bytes();
+        } else {
+            assert!(url.ends_with("/catalogue"));
+        }
+        Ok(resp)
+    }
+
+    fn post(&self, url: &str, body: &[u8]) -> icatalog_sync::Result<HttpResponse> {
+        UreqTransport::new().post(url, body)
+    }
+}
+
 #[test]
 #[ignore = "10,000-asset snapshot and annotation round trip; run task test:scale"]
 fn large_snapshot_round_trip() {
     let dir = temp_dir("scale");
-    let server = make_catalogue(&dir, "server.sqlite", "test", 0);
-    let c = Context::open(&server).unwrap();
-    c.catalog().connection().execute_batch("BEGIN; WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000) INSERT INTO asset(uid,path,name) SELECT 'scale-'||x,'/synthetic/'||x,'image-'||x FROM n; INSERT INTO thumbnail(asset_id,size_class,format,bytes,source,orientation_applied,width,height,generator_version) SELECT id,256,'jpeg',zeroblob(1024),'synthetic',0,8,8,1 FROM asset; COMMIT;").unwrap();
-    drop(c);
-    let url = format!("http://127.0.0.1:{}", start_server(server.clone()));
+    let (server, url) = start_block_fixture(&dir, 10_000);
     let mut a = replica(&server, "a.sqlite", &url);
     let mut b = replica(&server, "b.sqlite", &url);
+    let mut legacy = replica(&server, "legacy.sqlite", &url);
     command(&mut a, "edit", &[("id", "1"), ("rating", "5")]);
     let r = sync(&mut a, &url);
     assert!(r.sent_bytes < 1024);
-    sync(&mut b, &url);
+    let now = std::time::Instant::now();
+    let incremental = sync(&mut b, &url);
+    let elapsed = now.elapsed();
+    let now = std::time::Instant::now();
+    let full = client::sync_once(&mut legacy, &FullPull, &url).unwrap();
+    println!(
+        "Incremental {} bytes in {elapsed:?}. Full {} bytes in {:?}.",
+        incremental.bytes,
+        full.bytes,
+        now.elapsed()
+    );
+    assert!(incremental.incremental && !full.incremental);
+    assert_eq!(incremental.snapshot_bytes, full.bytes);
+    assert!(incremental.bytes * 10 <= full.bytes);
     assert_eq!(b.catalog().stats().unwrap().assets, 10000);
     assert_eq!(b.catalog().annotation(1).unwrap().unwrap().rating, 5);
-    assert_eq!(sync(&mut a, &url).action, SyncAction::UpToDate);
+    assert_eq!(
+        b.catalog().replica_base().unwrap(),
+        legacy.catalog().replica_base().unwrap()
+    );
+    let idle = sync(&mut b, &url);
+    assert_eq!(idle.action, SyncAction::UpToDate);
+    assert_eq!(idle.bytes, 0);
+}
+
+#[test]
+fn rejected_block_transfer_preserves_local_draft_and_stale_manifest_falls_back() {
+    let dir = temp_dir("block-retry");
+    let (server, url) = start_block_fixture(&dir, 512);
+    let mut local = replica(&server, "client.sqlite", &url);
+    command(&mut local, "edit", &[("id", "1"), ("rating", "5")]);
+    let baseline = local.catalog().replica_base().unwrap();
+    let original = std::fs::read(local.path()).unwrap();
+
+    enum Fault<'a> {
+        Corrupt,
+        Interrupted,
+        Superseded(&'a Path),
+    }
+
+    impl Transport for Fault<'_> {
+        fn get(&self, url: &str) -> icatalog_sync::Result<HttpResponse> {
+            UreqTransport::new().get(url)
+        }
+        fn post(&self, url: &str, body: &[u8]) -> icatalog_sync::Result<HttpResponse> {
+            let http = UreqTransport::new();
+            let Some(base) = url.strip_suffix("/catalogue/blocks") else {
+                return http.post(url, body);
+            };
+            match self {
+                Self::Corrupt => {
+                    let mut resp = http.post(url, body)?;
+                    assert_eq!(resp.status, 200);
+                    *resp.body.first_mut().unwrap() ^= 1;
+                    Ok(resp)
+                }
+                Self::Interrupted => {
+                    Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into())
+                }
+                Self::Superseded(server) => {
+                    let mut nas = Context::open(server).unwrap();
+                    command(&mut nas, "edit", &[("id", "2"), ("rating", "4")]);
+                    assert_eq!(http.get(&format!("{base}/catalogue/manifest"))?.status, 200);
+                    let resp = http.post(url, body)?;
+                    assert_eq!(resp.status, 409);
+                    Ok(resp)
+                }
+            }
+        }
+    }
+
+    for fault in [Fault::Corrupt, Fault::Interrupted] {
+        assert!(client::sync_once(&mut local, &fault, &url).is_err());
+        assert_eq!(std::fs::read(local.path()).unwrap(), original);
+        assert_eq!(local.catalog().replica_base().unwrap(), baseline);
+        assert_eq!(local.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    }
+    let report = client::sync_once(&mut local, &Fault::Superseded(&server), &url).unwrap();
+    assert!(!report.incremental);
+    assert!(report.bytes > report.snapshot_bytes);
+    assert_eq!(local.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    assert_eq!(local.catalog().annotation(2).unwrap().unwrap().rating, 4);
+    assert_eq!(std::fs::read(report.backup.unwrap()).unwrap(), original);
+}
+
+#[test]
+fn low_block_reuse_uses_full_snapshot() {
+    let dir = temp_dir("low-block-reuse");
+    let (server, url) = start_block_fixture(&dir, 1);
+    let mut local = replica(&server, "client.sqlite", &url);
+    let nas = Context::open(&server).unwrap();
+    nas.catalog()
+        .connection()
+        .execute(
+            "UPDATE thumbnail SET bytes=randomblob(2097152) WHERE asset_id=1",
+            [],
+        )
+        .unwrap();
+
+    let report = sync(&mut local, &url);
+    assert!(!report.incremental);
+    assert!(
+        report.bytes > report.snapshot_bytes,
+        "includes manifest bytes"
+    );
+    let bytes: i64 = local
+        .catalog()
+        .connection()
+        .query_row(
+            "SELECT length(bytes) FROM thumbnail WHERE asset_id=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(bytes, 2_097_152);
+}
+
+#[cfg(unix)]
+#[test]
+fn incremental_pull_rechecks_path_before_writing_backup() {
+    use std::sync::Arc;
+
+    let dir = temp_dir("incremental-path-race");
+    let (server, url) = start_block_fixture(&dir, 512);
+    let path = dir.join("local.sqlite");
+    let saved = dir.join("saved.sqlite");
+    let replacement = make_catalogue(&dir, "replacement.sqlite", "test", 0);
+    let replacement_bytes = std::fs::read(&replacement).unwrap();
+    let mut local = Context::for_destination(&path).unwrap();
+    icatalog_sync::clone_catalogue(&mut local, &UreqTransport::new(), &url).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let mut nas = Context::open(&server).unwrap();
+    command(&mut nas, "edit", &[("id", "1"), ("rating", "5")]);
+    local.set_progress_sink(Some(Arc::new({
+        let path = path.clone();
+        let saved = saved.clone();
+        move |progress| {
+            if progress.phase == icatalog_engine::SyncPhase::Comparing {
+                std::fs::rename(&path, &saved).unwrap();
+                std::fs::rename(&replacement, &path).unwrap();
+            }
+        }
+    })));
+    let error = client::sync_once(&mut local, &UreqTransport::new(), &url).unwrap_err();
+    assert!(
+        error.to_string().contains("local catalogue file changed"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), replacement_bytes);
+    assert_eq!(std::fs::read(&saved).unwrap(), original);
+    assert!(!local.sync_state_path().unwrap().exists());
+    assert!(temp_files(&dir).is_empty());
+    assert!(!std::fs::read_dir(&dir).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".rejected-")
+    }));
 }
 
 fn bmp() -> Vec<u8> {
@@ -2763,19 +2947,24 @@ fn check_local_writer_reservation(retain_old_handle: bool) {
                 .is_err());
         }
     }
+    impl Locked {
+        fn finish_download(&self) {
+            self.assert_reserved();
+            self.checked_download.set(true);
+            // Windows needs the competing handle closed before replacement.
+            if !self.retain_old_handle {
+                self.writer.borrow_mut().take();
+            }
+        }
+    }
     impl Transport for Locked {
         fn get(&self, url: &str) -> icatalog_sync::Result<HttpResponse> {
             self.assert_reserved();
             let response = UreqTransport::new().get(url)?;
             if url.ends_with("/catalogue") {
+                self.finish_download();
+            } else if url.ends_with("/catalogue/manifest") {
                 self.assert_reserved();
-                self.checked_download.set(true);
-                // Windows cannot replace a file with another SQLite handle
-                // open. The cross-platform test closes the competing handle
-                // after proving the reservation covers the entire transfer.
-                if !self.retain_old_handle {
-                    self.writer.borrow_mut().take();
-                }
             }
             Ok(response)
         }
@@ -2783,7 +2972,11 @@ fn check_local_writer_reservation(retain_old_handle: bool) {
             self.assert_reserved();
             let response = UreqTransport::new().post(url, b)?;
             self.assert_reserved();
-            self.checked_upload.set(true);
+            if url.ends_with("/catalogue/blocks") {
+                self.finish_download();
+            } else {
+                self.checked_upload.set(true);
+            }
             Ok(response)
         }
     }
@@ -2894,6 +3087,7 @@ fn clone_downloads_a_ready_replica_and_the_first_edit_is_uploaded() {
             .rating,
         5
     );
+    #[cfg(unix)]
     assert!(temp_files(&dir).is_empty());
 }
 

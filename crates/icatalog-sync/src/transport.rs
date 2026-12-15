@@ -145,19 +145,7 @@ impl Default for UreqTransport {
 
 impl Transport for UreqTransport {
     fn get(&self, url: &str) -> Result<HttpResponse> {
-        let cap = if url.ends_with("/info") {
-            8192
-        } else if url.contains("/preview/") {
-            icatalog_catalog::MAX_PREVIEW_BYTES as u64
-        } else {
-            MAX_SNAPSHOT_BYTES
-        };
-        finish(
-            self.request("GET", url)?.call(),
-            cap,
-            self.token.is_some(),
-            &mut |_, _| {},
-        )
+        self.get_with_progress(url, &mut |_, _| {})
     }
     fn get_with_progress(
         &self,
@@ -166,6 +154,8 @@ impl Transport for UreqTransport {
     ) -> Result<HttpResponse> {
         let cap = if url.ends_with("/info") {
             8192
+        } else if url.ends_with(crate::blocks::MANIFEST_PATH) {
+            crate::blocks::MAX_MANIFEST_BYTES as u64
         } else if url.contains("/preview/") {
             icatalog_catalog::MAX_PREVIEW_BYTES as u64
         } else {
@@ -181,7 +171,11 @@ impl Transport for UreqTransport {
     fn post(&self, url: &str, body: &[u8]) -> Result<HttpResponse> {
         finish(
             self.request("POST", url)?.send_bytes(body),
-            icatalog_catalog::MAX_SYNC_BYTES as u64,
+            if url.ends_with(crate::blocks::BLOCKS_PATH) {
+                crate::blocks::MAX_RESPONSE_BYTES as u64
+            } else {
+                icatalog_catalog::MAX_SYNC_BYTES as u64
+            },
             self.token.is_some(),
             &mut |_, _| {},
         )

@@ -302,7 +302,12 @@ Use the real catalogue file path for sync. A symlink is refused; on Unix and
 Windows, a catalogue with multiple hard links is also refused. Replacement would leave
 the other pathname stale (D74/D81).
 
-Uploads contain user edits, but refreshing a catalogue currently downloads the whole SQLite catalogue. A small rating change can therefore be followed by a much larger download, particularly with an embedded preview store.
+When both computers support incremental sync, iCatalog reuses matching parts of
+your local catalogue and downloads the rest. Sync automatically downloads the
+full catalogue for older servers, when there is little to reuse or when the
+server's temporary copy expires. The result reports the transfer method and
+download size. Clone and the first sync of a manually copied catalogue
+download a complete copy.
 
 ## Working offline
 

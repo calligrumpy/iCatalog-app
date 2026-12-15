@@ -404,21 +404,38 @@ fn unauthorized_stalled_and_huge_bodies_are_closed_without_blocking_service() {
     let p = params(&[("token-file", token.to_str().unwrap())]);
     let url = start(catalogue(dir.path(), "server.icatalog"), &p);
     let addr = url.strip_prefix("http://").unwrap();
-    for length in ["16", "18446744073709551615"] {
-        let mut stream = std::net::TcpStream::connect(addr).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(2)))
+    for (method, route) in [
+        ("POST", "/annotations"),
+        ("POST", "/catalogue/blocks"),
+        ("GET", "/catalogue/manifest"),
+    ] {
+        for length in ["16", "18446744073709551615"] {
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            write!(
+                stream,
+                "{method} {route} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {length}\r\n\r\n"
+            )
             .unwrap();
-        write!(
-            stream,
-            "POST /annotations HTTP/1.1\r\nHost: localhost\r\nContent-Length: {length}\r\n\r\n"
-        )
-        .unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+        }
     }
     let transport = UreqTransport::from_params(&p, &url).unwrap();
+    assert!(client::info(&transport, &url).is_ok());
+    let blocks = format!("{url}/catalogue/blocks");
+    assert_eq!(transport.post(&blocks, b"invalid").unwrap().status, 400);
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    write!(stream, "POST /catalogue/blocks HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: 131073\r\n\r\n").unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 413"), "{response}");
     assert!(client::info(&transport, &url).is_ok());
 }
 

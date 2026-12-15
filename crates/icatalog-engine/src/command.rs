@@ -171,6 +171,7 @@ pub enum SyncPhase {
     Checking,
     Uploading,
     Downloading,
+    Comparing,
     Validating,
     BackingUp,
     Replacing,

@@ -1,5 +1,6 @@
 //! Server-authoritative catalogue, revision-checked user edits and pull-only previews.
 use crate::{
+    blocks::{self, Manifest},
     delta::{self, Change, Value},
     protocol::{self, HEADER_GENERATION, HEADER_ID, PATH_CATALOGUE, PATH_INFO},
     util, Result, SyncError,
@@ -7,12 +8,80 @@ use crate::{
 use icatalog_catalog::{valid_catalogue_id, CatalogError, MAX_SYNC_BYTES};
 use icatalog_engine::Context;
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tiny_http::{Header, Request, Response, Server};
 
-const MAX_PENDING_UPLOADS: usize = 4;
+const MAX_BODY_WORKERS: usize = 4;
+const MAX_REPLY_WORKERS: usize = 2;
+const SNAPSHOT_TTL: Duration = Duration::from_secs(120);
+
+#[derive(Clone, Copy)]
+enum BodyRoute {
+    Edits,
+    Blocks,
+}
+
+impl BodyRoute {
+    fn limit(self) -> usize {
+        match self {
+            Self::Edits => MAX_SYNC_BYTES,
+            Self::Blocks => blocks::MAX_REQUEST_BYTES,
+        }
+    }
+}
+
+enum WorkerEvent {
+    Body(BodyRoute, Box<Request>, std::io::Result<Vec<u8>>),
+    Sent,
+}
+
+struct TransferWorkers {
+    sender: mpsc::Sender<WorkerEvent>,
+    reading: usize,
+    replying: usize,
+}
+
+impl TransferWorkers {
+    fn spawn(&self, work: impl FnOnce() -> WorkerEvent + Send + 'static) -> Result<()> {
+        let sender = self.sender.clone();
+        std::thread::Builder::new()
+            .name("icatalog-transfer".into())
+            .spawn(move || {
+                let _ = sender.send(work());
+            })?;
+        Ok(())
+    }
+
+    fn send_snapshot_data(
+        &mut self,
+        request: Request,
+        body: Vec<u8>,
+        snapshot: &Snapshot,
+    ) -> Result<()> {
+        if self.replying >= MAX_REPLY_WORKERS {
+            return respond_closed(request, 503, "too many pending incremental replies; retry");
+        }
+        let id = snapshot.id.clone();
+        let generation = snapshot.generation;
+        self.spawn(move || {
+            if let Err(error) = respond_bytes(
+                request,
+                200,
+                body,
+                Some((&id, generation)),
+                "application/octet-stream",
+            ) {
+                eprintln!("{} serve: {error}", icatalog_catalog::APP_NAME);
+            }
+            WorkerEvent::Sent
+        })?;
+        self.replying += 1;
+        Ok(())
+    }
+}
 
 pub fn bind(addr: &str) -> Result<Server> {
     Server::http(addr).map_err(|e| SyncError::Http(format!("cannot bind {addr}: {e}")))
@@ -49,7 +118,7 @@ pub fn serve_loop(server: Server, ctx: &mut Context) -> Result<()> {
     serve_loop_with_security(server, ctx, security)
 }
 
-/// Serve the unchanged v2 protocol, authenticating every request before routing.
+/// Serve sync protocol v2, authenticating every request before routing.
 pub fn serve_loop_with_security(
     server: Server,
     ctx: &mut Context,
@@ -82,23 +151,47 @@ pub fn serve_loop_with_security(
             "a synced replica cannot serve as the authoritative catalogue".into(),
         ));
     }
-    // Only body reads run on workers. Catalogue access stays on this thread,
-    // so a client that stops sending an edit batch cannot block other clients.
-    let (completed_tx, completed_rx) = mpsc::channel();
-    let mut pending_uploads = 0usize;
+    // Bounded input workers keep stalled request bodies off the catalogue thread.
+    let (sender, completed_rx) = mpsc::channel();
+    let mut workers = TransferWorkers {
+        sender,
+        reading: 0,
+        replying: 0,
+    };
+    let mut cache: Option<CachedSnapshot> = None;
     loop {
-        while let Ok((request, body)) = completed_rx.try_recv() {
-            pending_uploads = pending_uploads.saturating_sub(1);
-            if let Err(e) = finish_edits(request, body, ctx) {
+        if cache.as_ref().is_some_and(CachedSnapshot::expired) {
+            cache = None;
+        }
+        while let Ok(event) = completed_rx.try_recv() {
+            let result = match event {
+                WorkerEvent::Body(BodyRoute::Edits, request, body) => {
+                    workers.reading = workers.reading.saturating_sub(1);
+                    finish_edits(*request, body, ctx)
+                }
+                WorkerEvent::Body(BodyRoute::Blocks, request, body) => {
+                    workers.reading = workers.reading.saturating_sub(1);
+                    finish_blocks(*request, body, ctx, cache.as_mut(), &mut workers)
+                }
+                WorkerEvent::Sent => {
+                    workers.replying = workers.replying.saturating_sub(1);
+                    Ok(())
+                }
+            };
+            if let Err(e) = result {
                 eprintln!("{} serve: {e}", icatalog_catalog::APP_NAME);
             }
         }
-        let request = if pending_uploads == 0 {
-            Some(server.recv().map_err(SyncError::Io)?)
+        let timeout = if workers.reading > 0 || workers.replying > 0 {
+            Some(Duration::from_millis(100))
         } else {
-            server
-                .recv_timeout(Duration::from_millis(100))
-                .map_err(SyncError::Io)?
+            cache
+                .as_ref()
+                .map(|snapshot| SNAPSHOT_TTL.saturating_sub(snapshot.created.elapsed()))
+        };
+        let request = match timeout {
+            Some(timeout) => server.recv_timeout(timeout).map_err(SyncError::Io)?,
+            None => Some(server.recv().map_err(SyncError::Io)?),
         };
         let Some(request) = request else { continue };
         if let Some(token) = &security.token {
@@ -127,40 +220,48 @@ pub fn serve_loop_with_security(
             }
         }
         let (path, _) = protocol::split_url(request.url());
-        let is_edit = request.method().as_str() == "POST" && path == "/annotations";
-        if is_edit {
-            if request.body_length().is_some_and(|n| n > MAX_SYNC_BYTES) {
-                if let Err(e) = respond_closed(request, 413, "edit batch exceeds 64 MiB") {
+        let route = match (request.method().as_str(), path) {
+            ("POST", "/annotations") => Some(BodyRoute::Edits),
+            ("POST", blocks::BLOCKS_PATH) => Some(BodyRoute::Blocks),
+            _ => None,
+        };
+        if let Some(route) = route {
+            if request.body_length().is_some_and(|n| n > route.limit()) {
+                if let Err(e) = respond_closed(request, 413, "request body exceeds transfer limit")
+                {
                     eprintln!("{} serve: {e}", icatalog_catalog::APP_NAME);
                 }
                 continue;
             }
-            if pending_uploads >= MAX_PENDING_UPLOADS {
-                if let Err(e) = respond_closed(request, 503, "too many pending uploads; retry") {
-                    eprintln!("{} serve: {e}", icatalog_catalog::APP_NAME);
-                }
-                continue;
+            let result = if workers.reading >= MAX_BODY_WORKERS {
+                respond_closed(request, 503, "too many pending request bodies; retry")
+            } else {
+                workers
+                    .spawn(move || {
+                        let mut request = request;
+                        let body = read_body(&mut request, route.limit());
+                        WorkerEvent::Body(route, Box::new(request), body)
+                    })
+                    .map(|()| workers.reading += 1)
+            };
+            if let Err(error) = result {
+                eprintln!("{} serve: {error}", icatalog_catalog::APP_NAME);
             }
-            let sender = completed_tx.clone();
-            match std::thread::Builder::new()
-                .name("icatalog-upload-body".into())
-                .spawn(move || {
-                    let mut request = request;
-                    let body = read_edit_body(&mut request);
-                    let _ = sender.send((request, body));
-                }) {
-                Ok(_) => pending_uploads += 1,
-                Err(e) => eprintln!(
-                    "{} serve: cannot start upload reader: {e}",
-                    icatalog_catalog::APP_NAME
-                ),
+        } else if request.method().as_str() == "GET" && path == blocks::MANIFEST_PATH {
+            let result = if workers.replying >= MAX_REPLY_WORKERS {
+                respond_closed(request, 503, "too many pending incremental replies; retry")
+            } else {
+                respond_manifest(request, ctx, &mut cache, &mut workers)
+            };
+            if let Err(error) = result {
+                eprintln!("{} serve: {error}", icatalog_catalog::APP_NAME);
             }
-        } else if let Err(e) = handle(request, ctx) {
+        } else if let Err(e) = handle(request, ctx, &mut cache) {
             eprintln!("{} serve: {e}", icatalog_catalog::APP_NAME);
         }
     }
 }
-fn handle(request: Request, ctx: &mut Context) -> Result<()> {
+fn handle(request: Request, ctx: &mut Context, cache: &mut Option<CachedSnapshot>) -> Result<()> {
     let method = request.method().as_str().to_owned();
     let url = request.url().to_owned();
     let (path, _) = protocol::split_url(&url);
@@ -170,18 +271,20 @@ fn handle(request: Request, ctx: &mut Context) -> Result<()> {
                 .catalog()
                 .catalogue()?
                 .ok_or_else(|| SyncError::Protocol("server catalogue is not initialised".into()))?;
-            respond_text(
-                request,
-                200,
-                &protocol::CatalogueInfo {
-                    id: row.id,
-                    generation: row.generation,
-                }
-                .encode(),
-            )
+            let mut info = protocol::CatalogueInfo {
+                id: row.id,
+                generation: row.generation,
+            }
+            .encode();
+            info.push_str(blocks::CAPABILITY);
+            info.push('\n');
+            respond_text(request, 200, &info)
         }
-        ("GET", PATH_CATALOGUE) => respond_snapshot(request, ctx),
-        ("POST", "/annotations") => handle_edits(request, ctx),
+        ("GET", PATH_CATALOGUE) => {
+            // Leave room for a full download on NAS volumes that fit one snapshot.
+            *cache = None;
+            respond_snapshot(request, ctx)
+        }
         ("POST", PATH_CATALOGUE) => respond_text(
             request,
             405,
@@ -203,83 +306,182 @@ fn handle(request: Request, ctx: &mut Context) -> Result<()> {
 }
 fn respond_snapshot(request: Request, ctx: &Context) -> Result<()> {
     match prepare_snapshot(ctx) {
-        Ok(Snapshot::TooLarge) => respond_text(request, 413, "snapshot exceeds transfer limit"),
-        Ok(Snapshot::Ready {
-            bytes,
-            id,
-            generation,
-        }) => respond_bytes(
+        Ok(None) => respond_text(request, 413, "snapshot exceeds transfer limit"),
+        Ok(Some(snapshot)) => respond_binary(
             request,
-            200,
-            bytes,
-            Some((&id, generation)),
+            Response::from_file(snapshot.file),
+            Some((&snapshot.id, snapshot.generation)),
             "application/octet-stream",
         ),
-        Err(error) => {
-            let message = format!("Cannot prepare catalogue download. Check that the server catalogue and its folder still exist and are writable. If they were moved, stop the service and restart it with the correct catalogue path. Server detail: {error}");
-            eprintln!("{} serve: {message}", icatalog_catalog::APP_NAME);
-            respond_text(request, 500, &message)
-        }
+        Err(error) => snapshot_error(request, &error),
     }
 }
 
-enum Snapshot {
-    TooLarge,
-    Ready {
-        bytes: Vec<u8>,
-        id: String,
-        generation: i64,
-    },
+fn snapshot_error(request: Request, error: &SyncError) -> Result<()> {
+    let message = format!("Cannot prepare catalogue download. Check that the server catalogue and its folder still exist and are writable. If they were moved, stop the service and restart it with the correct catalogue path. Server detail: {error}");
+    eprintln!("{} serve: {message}", icatalog_catalog::APP_NAME);
+    respond_text(request, 500, &message)
 }
 
-fn prepare_snapshot(ctx: &Context) -> Result<Snapshot> {
-    // An open SQLite handle can outlive a catalogue moved to another folder
-    // or the Trash. Do not serve it as though its original location were valid.
+struct Snapshot {
+    file: File,
+    id: String,
+    generation: i64,
+    size: u64,
+}
+
+struct CachedSnapshot {
+    snapshot: Snapshot,
+    manifest: Manifest,
+    created: Instant,
+}
+
+impl CachedSnapshot {
+    fn expired(&self) -> bool {
+        self.created.elapsed() >= SNAPSHOT_TTL
+    }
+}
+
+fn respond_manifest(
+    request: Request,
+    ctx: &Context,
+    cache: &mut Option<CachedSnapshot>,
+    workers: &mut TransferWorkers,
+) -> Result<()> {
+    let prepared = (|| {
+        check_snapshot_path(ctx)?;
+        let row = ctx
+            .catalog()
+            .catalogue()?
+            .ok_or_else(|| SyncError::Protocol("server catalogue is not initialised".into()))?;
+        if cache.as_ref().is_none_or(|cached| {
+            cached.expired()
+                || cached.snapshot.id != row.id
+                || cached.snapshot.generation != row.generation
+        }) {
+            *cache = None;
+            if let Some(mut snapshot) = prepare_snapshot(ctx)? {
+                let manifest = Manifest::read(&mut snapshot.file, snapshot.size)?;
+                *cache = Some(CachedSnapshot {
+                    snapshot,
+                    manifest,
+                    created: Instant::now(),
+                });
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = prepared {
+        return snapshot_error(request, &error);
+    }
+    match cache.as_ref() {
+        Some(cached) => {
+            workers.send_snapshot_data(request, cached.manifest.encode(), &cached.snapshot)
+        }
+        None => respond_text(request, 413, "snapshot exceeds transfer limit"),
+    }
+}
+
+fn finish_blocks(
+    request: Request,
+    body: std::io::Result<Vec<u8>>,
+    ctx: &Context,
+    cache: Option<&mut CachedSnapshot>,
+    workers: &mut TransferWorkers,
+) -> Result<()> {
+    let body = body?;
+    if body.len() > blocks::MAX_REQUEST_BYTES {
+        return respond_closed(request, 413, "block request exceeds transfer limit");
+    }
+    let Ok((digest, indexes)) = blocks::decode_request(&body) else {
+        return respond_text(request, 400, "invalid catalogue block request");
+    };
+    let Some(cached) = cache.filter(|cached| !cached.expired() && cached.manifest.digest == digest)
+    else {
+        return respond_text(request, 409, "catalogue snapshot expired or superseded");
+    };
+    if let Err(error) = check_snapshot_path(ctx) {
+        return snapshot_error(request, &error);
+    }
+    let ranges = indexes
+        .into_iter()
+        .map(|index| cached.manifest.range(index))
+        .collect::<Result<Vec<_>>>();
+    let Ok(ranges) = ranges else {
+        return respond_text(request, 400, "catalogue block index out of range");
+    };
+    let read = (|| {
+        let file = &mut cached.snapshot.file;
+        let mut bytes = Vec::with_capacity(ranges.iter().map(|&(_, len)| len).sum());
+        let mut buffer = [0; blocks::BLOCK_SIZE];
+        for (offset, len) in ranges {
+            let block = buffer
+                .get_mut(..len)
+                .ok_or_else(|| SyncError::Protocol("invalid catalogue block length".into()))?;
+            file.seek(SeekFrom::Start(offset))?;
+            file.read_exact(block)?;
+            bytes.extend_from_slice(block);
+        }
+        Ok(bytes)
+    })();
+    match read {
+        Ok(bytes) => workers.send_snapshot_data(request, bytes, &cached.snapshot),
+        Err(error) => snapshot_error(request, &error),
+    }
+}
+
+fn check_snapshot_path(ctx: &Context) -> Result<()> {
+    // An open SQLite handle can outlive a catalogue moved to another folder.
     if !std::fs::metadata(ctx.path())?.is_file() {
         return Err(SyncError::Protocol(
             "server catalogue path is not a file".into(),
         ));
     }
-    let temp = util::TempPath::reserve(ctx.path(), "snapshot")?;
+    Ok(())
+}
+
+fn prepare_snapshot(ctx: &Context) -> Result<Option<Snapshot>> {
+    check_snapshot_path(ctx)?;
+    let (temp, file) = util::TempPath::reserve_file(ctx.path(), "snapshot")?;
     let path = temp
         .path()
         .to_str()
         .ok_or_else(|| SyncError::Protocol("snapshot temporary path is not UTF-8".into()))?;
-    // VACUUM INTO gives a consistent SQLite snapshot and removes free pages
-    // left by an embedded-to-external conversion. It never copies a live file.
+    // VACUUM INTO gives a consistent SQLite snapshot and removes free pages.
     ctx.catalog()
         .connection()
         .execute("VACUUM INTO ?1", [path])
         .map_err(CatalogError::from)?;
-    if std::fs::metadata(temp.path())?.len() > protocol::MAX_SNAPSHOT_BYTES {
-        return Ok(Snapshot::TooLarge);
+    let size = file.metadata()?.len();
+    if size == 0 {
+        return Err(SyncError::Integrity("server snapshot file is empty".into()));
     }
-    let c = icatalog_catalog::Catalog::open_existing(temp.path())?;
+    if size > protocol::MAX_SNAPSHOT_BYTES {
+        return Ok(None);
+    }
+    let c = icatalog_catalog::Catalog::open_read_only(temp.path())?;
     let row = c
         .catalogue()?
         .ok_or_else(|| SyncError::Protocol("server catalogue is not initialised".into()))?;
-    let bytes = std::fs::read(temp.path())?;
-    Ok(Snapshot::Ready {
-        bytes,
+    drop(c);
+    temp.unlink()?;
+    Ok(Some(Snapshot {
+        file,
         id: row.id,
         generation: row.generation,
-    })
+        size,
+    }))
 }
-fn handle_edits(mut request: Request, ctx: &mut Context) -> Result<()> {
-    if request.body_length().is_some_and(|n| n > MAX_SYNC_BYTES) {
-        return respond_closed(request, 413, "edit batch exceeds 64 MiB");
-    }
-    let body = read_edit_body(&mut request);
-    finish_edits(request, body, ctx)
-}
-fn read_edit_body(request: &mut Request) -> std::io::Result<Vec<u8>> {
+
+fn read_body(request: &mut Request, limit: usize) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     request
         .as_reader()
-        .take(MAX_SYNC_BYTES as u64 + 1)
+        .take(limit as u64 + 1)
         .read_to_end(&mut bytes)?;
     Ok(bytes)
 }
+
 fn finish_edits(request: Request, body: std::io::Result<Vec<u8>>, ctx: &mut Context) -> Result<()> {
     let bytes = body?;
     if bytes.len() > MAX_SYNC_BYTES {
@@ -415,7 +617,20 @@ fn respond_bytes(
     info: Option<(&str, i64)>,
     content_type: &str,
 ) -> Result<()> {
-    let mut response = Response::from_data(body).with_status_code(status);
+    respond_binary(
+        request,
+        Response::from_data(body).with_status_code(status),
+        info,
+        content_type,
+    )
+}
+
+fn respond_binary<R: Read>(
+    request: Request,
+    mut response: Response<R>,
+    info: Option<(&str, i64)>,
+    content_type: &str,
+) -> Result<()> {
     if let Some((id, generation)) = info {
         add_header(&mut response, HEADER_ID, id);
         add_header(&mut response, HEADER_GENERATION, &generation.to_string());

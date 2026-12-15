@@ -161,7 +161,7 @@ Decision:
 - **Policy:** server ahead of the client -> back up and pull; level -> push (a refusal is a race: back up, resync, report); client ahead of the server -> refuse. A local copy is backed up (`name.rejected-<UTC>.sqlite`) before any overwrite; downloads land in a temp file and are swapped in atomically after verification.
 - **Limit of this slice:** as first landed there was no change marker, so an idle re-sync re-pushed and bumped the generation (fixed by D19). Delta transfer and merge are later work.
 
-Status: D18 shipped the initial whole-snapshot service/client and safety policy. **Superseded by implemented D20/D44:** the transport and command location remain, but uploads now carry revision-checked user edits; whole-snapshot POSTs return 405. See D44 and `docs/sync.md` for current behavior and tests. D98 adds TLS/auth; incremental catalogue pulls remain open.
+Status: D18 shipped the initial whole-snapshot service/client and safety policy. **Superseded by implemented D20/D44:** the transport and command location remain, but uploads now carry revision-checked user edits; whole-snapshot POSTs return 405. See D44 and `docs/sync.md` for current behavior and tests. D98 adds TLS/auth and D162 adds incremental catalogue pulls.
 
 ## D19. An idle re-sync is a no-op (local change marker)
 
@@ -2145,3 +2145,19 @@ If hosted captioning is added, require the user to choose it for a batch.
 Send resized image pixels without embedded metadata and keep credentials
 outside the catalogue and sync settings. Surface provider usage costs before
 submission. See [proposed image analysis](architecture.md#proposed-image-analysis-d161).
+
+
+## D162 — Incremental catalogue pulls (2026-12-15)
+
+The owner chose smaller downloads and automatic full fallback. Established
+replicas negotiate an optional v2 block transfer. The NAS prepares and hashes a
+consistent compact SQLite snapshot and temporarily retains its open file.
+Clients reuse matching 4 KiB blocks from the reserved local file and download
+the missing blocks. SHA-256 verifies both the selected blocks and the staged
+catalogue. The verified file goes through the existing baseline, conflict,
+backup and durable replacement workflow.
+
+Full pulls cover older peers, first sync, clones, small estimated savings and
+expired or superseded snapshots. The transfer uses the existing authentication
+and SQLite model. The NAS still prepares a full snapshot. See
+[the protocol and limits](sync.md#incremental-catalogue-transfer-d162).

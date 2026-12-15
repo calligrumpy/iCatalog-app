@@ -6,7 +6,7 @@ use crate::error::{Result, SyncError};
 
 fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -19,10 +19,13 @@ fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
 pub struct TempPath(std::path::PathBuf);
 impl TempPath {
     pub fn reserve(local: &Path, tag: &str) -> Result<Self> {
+        Self::reserve_file(local, tag).map(|(temp, _)| temp)
+    }
+    pub(crate) fn reserve_file(local: &Path, tag: &str) -> Result<(Self, std::fs::File)> {
         for _ in 0..100 {
             let path = temp_path(&parent_dir(local), tag);
             match create_private(&path) {
-                Ok(_) => return Ok(Self(path)),
+                Ok(file) => return Ok((Self(path), file)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
                 Err(e) => return Err(e.into()),
             }
@@ -32,13 +35,22 @@ impl TempPath {
             "cannot reserve a sync temporary file",
         )))
     }
+    /// Unlink a completed server snapshot while its descriptor is still open.
+    /// Windows keeps the file alive until the last delete-sharing handle closes.
+    pub(crate) fn unlink(mut self) -> Result<()> {
+        std::fs::remove_file(&self.0)?;
+        self.0.clear();
+        Ok(())
+    }
     pub fn path(&self) -> &Path {
         &self.0
     }
 }
 impl Drop for TempPath {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        if !self.0.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(&self.0);
+        }
     }
 }
 

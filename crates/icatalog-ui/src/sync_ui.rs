@@ -1408,6 +1408,7 @@ pub(super) fn progress_label(phase: icatalog_engine::SyncPhase) -> &'static str 
         icatalog_engine::SyncPhase::Preparing => "Preparing sync…",
         icatalog_engine::SyncPhase::Checking => "Checking server…",
         icatalog_engine::SyncPhase::Uploading => "Uploading edits…",
+        icatalog_engine::SyncPhase::Comparing => "Comparing catalogue blocks…",
         icatalog_engine::SyncPhase::Downloading => "Downloading catalogue…",
         icatalog_engine::SyncPhase::Validating => "Validating catalogue…",
         icatalog_engine::SyncPhase::BackingUp => "Saving recovery backup…",

@@ -1435,7 +1435,11 @@ fn render(r: &SyncReport) -> Outcome {
         lines.push(format!("user-edit upload: {} bytes", r.sent_bytes));
     }
     if r.bytes > 0 {
-        lines.push(format!("snapshot: {} bytes", r.bytes));
+        let method = if r.incremental { "incremental" } else { "full" };
+        lines.push(format!(
+            "{method} catalogue download: {} bytes received ({} byte snapshot)",
+            r.bytes, r.snapshot_bytes,
+        ));
     }
     Outcome::text(lines.join("\n"))
 }

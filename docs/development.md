@@ -372,8 +372,10 @@ task ui:blip -- photos.icatalog
 Preview generation needs access to the originals. Skip that step if the
 catalogue already has current previews. In **Settings → Descriptions**, choose
 **Florence-2 Base FT** to try detailed captions. The setting applies across
-catalogues until you quit. In Grid or List, select images and
-choose **Generate descriptions** from the context menu. The same action is
+catalogues until you quit. Select one image in Grid or List. If it has no
+current description, click **Generate description** under the thumbnail in
+Details. To regenerate or process several images, select them and choose
+**Generate descriptions** from the context menu. The same action is
 available on a manual or Smart Collection. **File → Generate descriptions
 for all images** works through the catalogue. Cancel stops between images.
 Rerun the action to resume. The summary counts saved, current, unavailable
@@ -398,8 +400,10 @@ commits independently, so an interrupted command can resume. Selection
 accepts up to 32,000 explicit IDs. Catalogue and Collection batches snapshot
 up to one million identities within a 128 MiB budget.
 
-All builds display **Generated description** in Details and include that
-text in ordinary search. The CLI flag `--description-only` excludes path and
+All builds display **Generated description** directly below the thumbnail
+in Details for a single selection. Hover over the text to see the model
+that produced it. Ordinary search includes the saved text.
+The CLI flag `--description-only` excludes path and
 filename matches. Matching uses case-insensitive substrings. A description
 can miss objects or invent details. Review the image before relying on it.
 The imported caption is stored separately. Replicas receive descriptions

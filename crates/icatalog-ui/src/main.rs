@@ -3508,6 +3508,7 @@ impl App {
         } else {
             ui.label("(no thumbnail)");
         }
+        self.description_details(ui, &asset);
         spacing::section(ui);
         middle_ellipsis::label(ui, &format!("Path: {}", asset.path));
         if let Some(src) = asset
@@ -3534,16 +3535,6 @@ impl App {
         }
         if asset.missing {
             ui.colored_label(egui::Color32::RED, "missing from disk (run Update)");
-        }
-        if let Some(description) = self.description.as_ref().filter(|description| {
-            self.detail_for == Some(id)
-                && description.asset_uid == asset.uid
-                && Some(&description.source_hash) == asset.content_hash.as_ref()
-        }) {
-            spacing::section(ui);
-            ui.heading("Generated description");
-            ui.label(&description.text)
-                .on_hover_text(&description.model);
         }
         if let Some(m) = &self.meta {
             spacing::section(ui);

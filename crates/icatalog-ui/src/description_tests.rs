@@ -63,8 +63,7 @@ fn verify_desktop_generation(model: icatalog_media::caption_model::Model) {
     }
     h.get_by_label("01.png").click();
     settle(&mut h);
-    open_asset_menu(&mut h, "01.png");
-    h.get_by_label(descriptions::GENERATE).click();
+    h.get_by_label("Generate description").click();
     h.run_steps(3);
     let deadline = Instant::now() + Duration::from_secs(120);
     while h.state().worker.is_some() {
@@ -77,6 +76,8 @@ fn verify_desktop_generation(model: icatalog_media::caption_model::Model) {
     assert_eq!(generated.model, model.id());
     let description = generated.text.clone();
     assert!(description.to_lowercase().contains("cat"), "{description}");
+    assert!(h.query_by_label(&description).is_some());
+    assert!(h.query_by_label("Generate description").is_none());
     drop(h);
 
     let mut reopened = fixture.harness([1100.0, 720.0]);
@@ -148,6 +149,61 @@ fn search_and_inspect_generated_text_without_originals_or_model() {
                 .contains_rect(h.get_by_label(text).rect()));
         }
     }
+}
+
+#[test]
+fn details_show_the_selected_images_description_before_file_information() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let text = "A bicycle next to a tree with a red kite caught in the upper branches.";
+    add_description(ctx.catalog(), text, "fixture");
+    for mode in ["Grid", "List"] {
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.get_by_label(mode).click();
+        settle(&mut h);
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        let caption = h.get_by_label(text).rect();
+        assert!(caption.bottom() < h.get_by_label("Format: BMP  64x32").rect().top());
+        assert!(h.query_by_label("Generate description").is_none());
+        h.get(By::new().label("Blue.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        assert!(h.query_by_label(text).is_none());
+        assert_eq!(
+            h.query_by_label("Generate description").is_some(),
+            cfg!(feature = "blip")
+        );
+    }
+}
+
+#[cfg(feature = "blip")]
+#[test]
+fn details_generation_protects_drafts_and_rejects_a_replaced_asset() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get_by_label("Red.bmp").click();
+    settle(&mut h);
+    h.state_mut().keyword_input = "draft".into();
+    h.run_steps(2);
+    assert!(h
+        .get_by_label("Generate description")
+        .accesskit_node()
+        .is_disabled());
+    h.state_mut().keyword_input.clear();
+    h.run_steps(2);
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    ctx.catalog()
+        .connection()
+        .execute("UPDATE asset SET uid='replacement' WHERE id=1", [])
+        .unwrap();
+    h.get_by_label("Generate description").click();
+    settle(&mut h);
+    let result = h.state().last_scan_result.as_ref().unwrap();
+    assert_eq!(result.title, "Description generation failed");
+    assert!(result.details.contains("asset"), "{}", result.details);
+    assert!(ctx.catalog().description(1).unwrap().is_none());
 }
 
 #[test]

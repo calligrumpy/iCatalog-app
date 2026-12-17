@@ -1,6 +1,8 @@
 //! Joined search input and submit button; the caller owns filtering.
 use eframe::egui;
 
+pub(super) const SEARCH_HELP: &str = "Search names, paths and generated descriptions";
+
 pub fn field_id() -> egui::Id {
     egui::Id::unique("browser_search_input")
 }
@@ -39,7 +41,11 @@ pub fn show(ui: &mut egui::Ui, search: &mut String) -> bool {
                 let response = ui.add(
                     egui::TextEdit::singleline(search)
                         .id(id)
-                        .hint_text("Search name or path")
+                        .hint_text(if cfg!(feature = "blip") {
+                            "Search name, path or description"
+                        } else {
+                            "Search name or path"
+                        })
                         .frame(frame)
                         .min_size(egui::vec2(0.0, height))
                         .desired_width((width - 34.0).max(24.0)),
@@ -49,13 +55,12 @@ pub fn show(ui: &mut egui::Ui, search: &mut String) -> bool {
                         ui.is_enabled(),
                         search.as_str(),
                         search.as_str(),
-                        "Search name or path",
+                        SEARCH_HELP,
                     );
-                    info.label = Some("Search name or path".into());
+                    info.label = Some(SEARCH_HELP.into());
                     info
                 });
                 submit |= response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-
                 if !search.is_empty() {
                     let rect = egui::Rect::from_center_size(
                         egui::pos2(response.rect.right() - 13.0, response.rect.center().y),
@@ -88,6 +93,7 @@ pub fn show(ui: &mut egui::Ui, search: &mut String) -> bool {
                         submit = true;
                     }
                 }
+                response.on_hover_text(SEARCH_HELP);
                 let button = ui.add_sized(
                     egui::vec2(34.0, height),
                     egui::Button::new(()).corner_radius(egui::CornerRadius {

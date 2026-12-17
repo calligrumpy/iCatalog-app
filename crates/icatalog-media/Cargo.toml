@@ -8,6 +8,20 @@ license = "MIT"
 [lints]
 workspace = true
 
+[features]
+blip = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers", "dep:tempfile"]
+
+[[example]]
+name = "fetch_blip"
+required-features = ["blip"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+candle-core = { version = "0.11.1", optional = true }
+candle-nn = { version = "0.11.1", optional = true }
+candle-transformers = { version = "0.11.1", optional = true }
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"], optional = true }
+tempfile = { version = "3", optional = true }
+
 [dependencies]
 craft-plist = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }
 craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }
@@ -30,6 +44,7 @@ craft-affinity = { git = "https://github.com/storytold/craft-libs", rev = "249a4
 craft-eps = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }
 
 [dev-dependencies]
+ureq = { version = "2", default-features = false, features = ["tls"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 rusqlite = { version = "0.32", features = ["bundled", "serialize"] }

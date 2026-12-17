@@ -8,6 +8,13 @@ license = "MIT"
 [lints]
 workspace = true
 
+[features]
+blip = ["icatalog-media/blip"]
+
+[[example]]
+name = "benchmark_descriptions"
+required-features = ["blip"]
+
 [dependencies]
 icatalog-catalog = { path = "../icatalog-catalog" }
 icatalog-media = { path = "../icatalog-media" }
@@ -27,4 +34,5 @@ winapi-util = "0.1.11"
 renamore = "=0.3.2"
 
 [dev-dependencies]
+ureq = { version = "2", default-features = false, features = ["tls"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

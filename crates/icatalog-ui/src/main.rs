@@ -7,6 +7,7 @@ mod appearance;
 mod applications;
 mod category;
 mod dates;
+mod descriptions;
 mod dialog;
 mod dock_ui;
 mod fieldset;
@@ -351,6 +352,7 @@ struct NativeMenu {
     close: muda::MenuItem,
     import: muda::MenuItem,
     update: muda::MenuItem,
+    describe: muda::MenuItem,
     connect: muda::MenuItem,
     sync: muda::MenuItem,
     panels: Vec<(workspace::Panel, muda::CheckMenuItem)>,
@@ -431,6 +433,7 @@ struct App {
     pending_keyword: Option<String>,
     preserve_keyword_on_reload: bool,
     meta: Option<AssetMeta>,
+    description: Option<icatalog_catalog::Description>,
     detail_for: Option<i64>,
     multi_detail_for: Option<HashSet<i64>>,
     multi_annotation: Option<icatalog_catalog::AnnotationSelection>,
@@ -553,10 +556,10 @@ struct ScanResult {
 
 impl ScanResult {
     fn from_outcome(command: &str, outcome: &icatalog_engine::Outcome) -> Self {
-        let title = if command == "import" {
-            "Import complete"
-        } else {
-            "Update complete"
+        let title = match command {
+            "import" => "Import complete",
+            "describe" => "Image descriptions",
+            _ => "Update complete",
         };
         let (details, needs_attention) = match outcome {
             icatalog_engine::Outcome::Table { rows, .. } => {
@@ -603,10 +606,10 @@ impl ScanResult {
     }
 
     fn from_error(command: &str, error: &icatalog_engine::EngineError) -> Self {
-        let operation = if command == "import" {
-            "Import"
-        } else {
-            "Update"
+        let operation = match command {
+            "import" => "Import",
+            "describe" => "Description generation",
+            _ => "Update",
         };
         let cancelled = error.to_string().to_lowercase().contains("cancel");
         let title = if cancelled {
@@ -697,6 +700,12 @@ fn install_native_menu(
         );
         let import = MenuItem::with_id("file.import", "Import…", true, None::<Accelerator>);
         let update = MenuItem::with_id("file.update", "Update", true, None::<Accelerator>);
+        let describe = MenuItem::with_id(
+            "file.describe",
+            descriptions::ALL,
+            false,
+            None::<Accelerator>,
+        );
         let connect = MenuItem::with_id(
             "file.connect",
             "Connect to Server…",
@@ -717,6 +726,7 @@ fn install_native_menu(
             && file_menu
                 .append_items(&[&new, &open, &close, &import, &update, &connect, &sync])
                 .is_ok()
+            && (!cfg!(feature = "blip") || file_menu.append(&describe).is_ok())
             && menu
                 .append_items(&[&app_menu, &file_menu, &view_menu])
                 .is_ok();
@@ -756,6 +766,7 @@ fn install_native_menu(
             close,
             import,
             update,
+            describe,
             connect,
             sync,
             panels,
@@ -880,6 +891,7 @@ impl App {
             pending_keyword: None,
             preserve_keyword_on_reload: false,
             meta: None,
+            description: None,
             detail_for: None,
             multi_detail_for: None,
             multi_annotation: None,
@@ -1120,8 +1132,13 @@ impl App {
             self.thumbnail_signatures
                 .retain(|id, _| unchanged.contains(id));
         }
-        if self.detail_for.is_some_and(|id| !unchanged.contains(&id)) {
-            self.detail_for = None;
+        if let Some(id) = self.detail_for {
+            if !unchanged.contains(&id) {
+                self.detail_for = None;
+            } else if folder_generation != self.folder_generation {
+                // A CLI batch can add descriptions while a keyword draft is open.
+                self.description = self.ctx.catalog().description(id)?;
+            }
         }
         self.folder_generation = folder_generation;
         self.folders = folders;
@@ -1299,8 +1316,13 @@ impl App {
             Ok(worker) => {
                 self.worker = Some(worker);
                 self.pending_keyword = keyword;
-                if matches!(id, "import" | "update") {
-                    self.scan_command = Some(if id == "import" { "import" } else { "update" });
+                self.scan_command = match id {
+                    "import" => Some("import"),
+                    "update" => Some("update"),
+                    "describe" => Some("describe"),
+                    _ => None,
+                };
+                if self.scan_command.is_some() {
                     self.scan_result_visible = false;
                 }
                 self.scan_progress = None;
@@ -1308,7 +1330,11 @@ impl App {
                 self.selection_membership_for = None;
                 self.selection_membership_loaded = false;
                 self.set_menu_enabled(false);
-                self.status = format!("Running {id}…");
+                self.status = if id == "describe" {
+                    "Preparing descriptions…".into()
+                } else {
+                    format!("Running {id}…")
+                };
             }
             Err(error) => self.status = format!("Cannot start {id}: {error}"),
         }
@@ -1708,6 +1734,7 @@ impl App {
                 .set_enabled(enabled && !self.replica && self.can_edit_catalogue());
             menu.update
                 .set_enabled(enabled && !self.replica && self.can_edit_catalogue());
+            menu.describe.set_enabled(enabled && self.can_describe());
             menu.connect
                 .set_enabled(enabled && self.catalogue_error.is_none() && !self.ctx.is_read_only());
             menu.sync
@@ -2234,6 +2261,7 @@ impl App {
         }
         let Some(id) = self.selection.primary else {
             self.detail_for = None;
+            self.description = None;
             self.annotation = None;
             self.keywords.clear();
             self.asset_collections.clear();
@@ -2252,11 +2280,13 @@ impl App {
                 self.ctx.catalog().asset_keywords(id)?,
                 self.ctx.catalog().asset_meta(id)?,
                 self.ctx.catalog().asset_collection_ids(id)?,
+                self.ctx.catalog().description(id)?,
             ))
         })();
         self.detail_for = Some(id);
         match result {
-            Ok((annotation, keywords, meta, collections)) => {
+            Ok((annotation, keywords, meta, collections, description)) => {
+                self.description = description;
                 self.annotation = annotation;
                 self.keywords = keywords.into_iter().map(|k| k.name).collect();
                 self.meta = meta;
@@ -2264,6 +2294,7 @@ impl App {
             }
             Err(error) => {
                 self.annotation = None;
+                self.description = None;
                 self.keywords.clear();
                 self.asset_collections.clear();
                 self.meta = None;
@@ -2368,6 +2399,7 @@ impl App {
 
     fn collections_panel(&mut self, ui: &mut egui::Ui) -> Option<Params> {
         let mut command = None;
+        let mut describe = None;
         let mut clicked = None;
         let mut double_clicked = None;
         let mut edit_rules = None;
@@ -2393,7 +2425,7 @@ impl App {
             .max_height(ui.available_height())
             .show(ui, |ui| {
                 for collection in &self.collections {
-                    ui.push_id(collection.id, |ui| {
+                    ui.push_id(&collection.uid, |ui| {
                         let selected = selected_ids.contains(&collection.id);
                         let count = self
                             .collection_counts
@@ -2464,6 +2496,21 @@ impl App {
                                     ui.close();
                                 }
                             }
+                            if cfg!(feature = "blip")
+                                && ui
+                                    .add_enabled(
+                                        self.can_describe(),
+                                        egui::Button::new(descriptions::GENERATE),
+                                    )
+                                    .clicked()
+                            {
+                                let mut params = Params::new();
+                                params
+                                    .set("collection", collection.id.to_string())
+                                    .set("collection-uid", &collection.uid);
+                                describe = Some(params);
+                                ui.close();
+                            }
                             if ui
                                 .add_enabled(enabled, egui::Button::new("Delete…"))
                                 .clicked()
@@ -2498,6 +2545,9 @@ impl App {
                     });
                 }
             });
+        if let Some(params) = describe {
+            self.describe(params);
+        }
         if let Some(id) = double_clicked {
             self.pending_collection_toggle = None;
             self.folder_sel = FolderSelection::Collections(vec![id]);
@@ -2942,6 +2992,7 @@ impl App {
                 }
                 ui.close();
             }
+            self.description_menu(ui, response.id);
             ui.separator();
             let ids = self.selection.ordered(&self.assets);
             let file_error = self.folder_write_error(false);
@@ -3480,6 +3531,16 @@ impl App {
         if asset.missing {
             ui.colored_label(egui::Color32::RED, "missing from disk (run Update)");
         }
+        if let Some(description) = self.description.as_ref().filter(|description| {
+            self.detail_for == Some(id)
+                && description.asset_uid == asset.uid
+                && Some(&description.source_hash) == asset.content_hash.as_ref()
+        }) {
+            spacing::section(ui);
+            ui.heading("Generated description");
+            ui.label(&description.text)
+                .on_hover_text(&description.model);
+        }
         if let Some(m) = &self.meta {
             spacing::section(ui);
             ui.heading("Metadata");
@@ -4002,6 +4063,7 @@ impl eframe::App for App {
                 "file.update" if !self.replica && self.can_edit_catalogue() => {
                     action = Some(Action::Update)
                 }
+                "file.describe" => self.describe_all(),
                 "app.settings" => self.open_settings(),
                 "file.connect" => self.open_sync_dialog(true),
                 "file.sync" => self.open_sync_dialog(false),
@@ -4093,6 +4155,17 @@ impl eframe::App for App {
                         {
                             ui.close();
                             action = Some(Action::Update);
+                        }
+                        if cfg!(feature = "blip")
+                            && ui
+                                .add_enabled(
+                                    self.can_describe(),
+                                    egui::Button::new(descriptions::ALL),
+                                )
+                                .clicked()
+                        {
+                            ui.close();
+                            self.describe_all();
                         }
                     });
                     ui.menu_button("View", |ui| self.workspace_menu(ui));
@@ -4249,8 +4322,10 @@ impl eframe::App for App {
                 if self.worker.is_some() {
                     ui.spinner();
                 }
+                let describing = self.scan_command == Some("describe");
                 if let Some(progress) = self.scan_progress {
                     let phase = match progress.phase {
+                        _ if describing => "Generating descriptions",
                         icatalog_engine::ScanPhase::Discovering => "Finding files",
                         icatalog_engine::ScanPhase::Processing => "Processing files",
                         icatalog_engine::ScanPhase::CheckingMissing => "Checking missing files",
@@ -4259,23 +4334,35 @@ impl eframe::App for App {
                         Some(total) => format!("{phase}: {} of {total}", progress.completed),
                         None => format!("{phase}: {}", progress.completed),
                     });
-                    if ui
+                }
+                if (self.scan_progress.is_some() || describing)
+                    && ui
                         .add_enabled(
                             !self.scan_cancel_requested,
-                            egui::Button::new("Cancel scan"),
+                            egui::Button::new(if describing {
+                                "Cancel generation"
+                            } else {
+                                "Cancel scan"
+                            }),
                         )
                         .clicked()
-                        && self.worker.as_ref().is_some_and(worker::Worker::cancel)
-                    {
-                        self.scan_cancel_requested = true;
-                        self.status = "Cancelling scan…".into();
+                    && self.worker.as_ref().is_some_and(worker::Worker::cancel)
+                {
+                    self.scan_cancel_requested = true;
+                    self.status = if describing {
+                        "Cancelling generation…"
+                    } else {
+                        "Cancelling scan…"
                     }
+                    .into();
                 }
-                ui.label(if self.status.is_empty() {
-                    "Ready".to_string()
-                } else {
-                    self.status.clone()
-                });
+                if !describing || self.scan_progress.is_none() || self.scan_cancel_requested {
+                    ui.label(if self.status.is_empty() {
+                        "Ready".to_string()
+                    } else {
+                        self.status.clone()
+                    });
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let name = self
                         .path

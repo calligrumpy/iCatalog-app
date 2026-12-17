@@ -10,6 +10,13 @@ pub struct Invocation {
     pub params: Params,
 }
 
+pub fn is_flag(command: &str, name: &str) -> bool {
+    matches!(
+        (command, name),
+        ("find", "description-only") | ("describe", "all")
+    )
+}
+
 /// Parse the tokens after the command name. `args[0]` is the catalogue path;
 /// `--name value` sets a parameter; extra positionals are rejected except for
 /// commands that declare a positional parameter.
@@ -38,6 +45,10 @@ pub fn parse(command: &str, args: &[OsString]) -> std::result::Result<Invocation
                 .any(|spec| !spec.positional && spec.name == name)
             {
                 return Err(format!("unknown option '{tok}'"));
+            }
+            if is_flag(command, name) {
+                params.set(name, "true");
+                continue;
             }
             let Some(value) = iter.next() else {
                 return Err(format!("option '{tok}' needs a value"));

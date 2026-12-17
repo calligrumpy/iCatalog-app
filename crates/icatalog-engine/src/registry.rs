@@ -30,6 +30,7 @@ pub fn dispatch(ctx: &mut Context, id: &str, params: &Params) -> Result<Outcome>
             params.get("action"),
             Some("list" | "rules" | "show" | "preview-smart")
         ))
+        || (id == "describe" && params.get("action") == Some("show"))
         || (id == "previews" && params.get("action") == Some("status"))
         || (id == "source" && matches!(params.get("action"), Some("list" | "show")))
         || (id == "folder" && matches!(params.get("action"), Some("list" | "pending")));
@@ -42,6 +43,11 @@ pub fn dispatch(ctx: &mut Context, id: &str, params: &Params) -> Result<Outcome>
         return Err(EngineError::Unsupported(format!(
             "command '{id}' is not available for this catalogue"
         )));
+    }
+    // Inference must release the SQLite reader between the selection snapshot
+    // and the individual, independently resumable commits.
+    if id == "describe" && params.get("action") == Some("generate") {
+        return cmd.run(ctx, params);
     }
     let writes_media = media_operation::writes_media(id, params);
     let changes_paths = media_operation::changes_media_paths(id, params);
@@ -87,12 +93,12 @@ fn run_atomic(
     run_atomic_with_lock(ctx, id, false, run)
 }
 
-fn run_atomic_with_lock(
+pub(crate) fn run_atomic_with_lock<T>(
     ctx: &mut Context,
     id: &str,
     immediate: bool,
-    run: impl FnOnce(&mut Context) -> Result<Outcome>,
-) -> Result<Outcome> {
+    run: impl FnOnce(&mut Context) -> Result<T>,
+) -> Result<T> {
     use icatalog_catalog::CatalogError;
     ctx.catalog()
         .connection()

@@ -266,7 +266,7 @@ fn apply_edit(
     Ok(changes)
 }
 
-fn asset_ids(params: &Params) -> Result<Vec<i64>> {
+pub(super) fn asset_ids(params: &Params) -> Result<Vec<i64>> {
     match (params.get_i64("id")?, params.get("assets")) {
         (Some(id), None) if id > 0 => Ok(vec![id]),
         (None, Some(raw)) => {

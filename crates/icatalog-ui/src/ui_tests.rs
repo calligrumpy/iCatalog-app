@@ -2,6 +2,8 @@
 use super::*;
 #[path = "date_tests.rs"]
 mod date_tests;
+#[path = "description_tests.rs"]
+mod description_tests;
 #[path = "dialog_tests.rs"]
 mod dialog_tests;
 #[path = "folder_tests.rs"]
@@ -469,10 +471,22 @@ fn replica_browsing_keeps_user_edits_available_and_disables_media_import_update(
     settle(&mut h);
     assert!(h.get_by_label("Import…").accesskit_node().is_disabled());
     assert!(h.get_by_label("Update").accesskit_node().is_disabled());
+    if cfg!(feature = "blip") {
+        assert!(h
+            .get_by_label(descriptions::ALL)
+            .accesskit_node()
+            .is_disabled());
+    }
     h.key_press(egui::Key::Escape);
     settle(&mut h);
     open_asset_menu(&mut h, "Red.bmp");
     assert!(h.get_by_label("Refresh").accesskit_node().is_disabled());
+    if cfg!(feature = "blip") {
+        assert!(h
+            .get_by_label(descriptions::GENERATE)
+            .accesskit_node()
+            .is_disabled());
+    }
     h.key_press(egui::Key::Escape);
     settle(&mut h);
     h.get(
@@ -1001,8 +1015,9 @@ fn recursive_folder_browsing_includes_collapsed_descendants_and_scopes_search_an
             )
             .is_some());
         // Search finds a grandchild even when its entire branch is collapsed.
-        h.get_by_label("Search name or path").click();
-        h.get_by_label("Search name or path").type_text("Green");
+        h.get_by_label(search_control::SEARCH_HELP).click();
+        h.get_by_label(search_control::SEARCH_HELP)
+            .type_text("Green");
         h.key_press(egui::Key::Enter);
         settle(&mut h);
         assert_eq!(visible_ids(&h), vec![3]);
@@ -1568,8 +1583,9 @@ fn interaction_asset_modifier_selection_and_filter_pruning() {
         assert_eq!(h.state().selection.ids.len(), 3);
         h.key_press(egui::Key::Escape);
         settle(&mut h);
-        h.get_by_label("Search name or path").click();
-        h.get_by_label("Search name or path").type_text("Blue");
+        h.get_by_label(search_control::SEARCH_HELP).click();
+        h.get_by_label(search_control::SEARCH_HELP)
+            .type_text("Blue");
         h.key_press(egui::Key::Enter);
         settle(&mut h);
         assert_eq!(h.state().selection.ordered(&h.state().assets), vec![2]);
@@ -1695,8 +1711,8 @@ fn interaction_rectangle_selection_tracks_scroll_in_content_coordinates() {
     assert!(h.state().selection.ids.contains(&1));
     release_at(&mut h, end);
     assert!(h.state().textures.len() < 100);
-    h.get_by_label("Search name or path").click();
-    h.get_by_label("Search name or path")
+    h.get_by_label(search_control::SEARCH_HELP).click();
+    h.get_by_label(search_control::SEARCH_HELP)
         .type_text("Generated 9999");
     h.key_press(egui::Key::Enter);
     settle(&mut h);
@@ -2180,8 +2196,9 @@ fn interaction_selected_collection_toggles_off_and_preserves_search() {
             FolderSelection::Collections(vec![favourites])
         );
         assert_eq!(h.state().assets[0].id, 1);
-        h.get_by_label("Search name or path").click();
-        h.get_by_label("Search name or path").type_text("Blue");
+        h.get_by_label(search_control::SEARCH_HELP).click();
+        h.get_by_label(search_control::SEARCH_HELP)
+            .type_text("Blue");
         h.key_press(egui::Key::Enter);
         settle(&mut h);
         assert!(h.state().assets.is_empty());
@@ -2272,8 +2289,9 @@ fn interaction_collections_shift_ranges_ctrl_command_toggles_and_search() {
         h.get_by_label("Bravo").click_modifiers(ctrl_shift);
         settle(&mut h);
         assert_view(&h, &[alpha, bravo, charlie, delta], &[1, 2, 3]);
-        h.get_by_label("Search name or path").click();
-        h.get_by_label("Search name or path").type_text("Blue");
+        h.get_by_label(search_control::SEARCH_HELP).click();
+        h.get_by_label(search_control::SEARCH_HELP)
+            .type_text("Blue");
         h.key_press(egui::Key::Enter);
         settle(&mut h);
         assert_view(&h, &[alpha, bravo, charlie, delta], &[2]);
@@ -2670,7 +2688,7 @@ fn keyboard_removal_from_the_current_collection_keeps_focus_in_the_browser() {
         settle(&mut h);
         assert_eq!(ctx.catalog().collection_assets(album).unwrap(), remaining);
         if remaining.is_empty() {
-            assert!(h.get_by_label("Search name or path").is_focused());
+            assert!(h.get_by_label(search_control::SEARCH_HELP).is_focused());
         } else {
             assert!(h
                 .get(By::new().label("Blue.bmp").role(Role::Button))
@@ -2827,8 +2845,8 @@ fn interaction_edit_search_and_reopen() {
     h.get_by_label("Photos").click();
     settle(&mut h);
     assert_eq!(h.state().assets.len(), 2);
-    h.get_by_label("Search name or path").click();
-    h.get_by_label("Search name or path").type_text("Red");
+    h.get_by_label(search_control::SEARCH_HELP).click();
+    h.get_by_label(search_control::SEARCH_HELP).type_text("Red");
     h.key_press(egui::Key::Enter);
     settle(&mut h);
     assert_eq!(h.state().assets.len(), 1);
@@ -2925,8 +2943,9 @@ fn interaction_collections_create_add_search_remove_and_reopen() {
             .collect::<Vec<_>>(),
         vec![1]
     );
-    h.get_by_label("Search name or path").click();
-    h.get_by_label("Search name or path").type_text("Blue");
+    h.get_by_label(search_control::SEARCH_HELP).click();
+    h.get_by_label(search_control::SEARCH_HELP)
+        .type_text("Blue");
     h.key_press(egui::Key::Enter);
     settle(&mut h);
     assert!(h.state().assets.is_empty());
@@ -3218,9 +3237,9 @@ fn visual_snapshots() {
         ),
     ] {
         let mut search = fixture.harness_with_display(size, 1.0, theme);
-        search.get_by_label("Search name or path").click();
+        search.get_by_label(search_control::SEARCH_HELP).click();
         search
-            .get_by_label("Search name or path")
+            .get_by_label(search_control::SEARCH_HELP)
             .type_text("a long folder/path with text to scroll");
         settle(&mut search);
         search.event(egui::Event::PointerGone);

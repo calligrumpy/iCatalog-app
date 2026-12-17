@@ -30,6 +30,11 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 Desktop asset context menus can open an accessible original in the system default application (D126); double-click continues to show the stored preview. The read-only `original <catalogue> --id <asset>` command reports an accessible local path. Open With adds computer-local preferred applications managed in a Settings table with editable names and paths (D127/D128), plus an Other… chooser or native application picker.
 
+**Searchable image descriptions (D163 prototype).** CLI and desktop can
+generate English descriptions from verified previews using the optional
+BLIP Base CPU build. All builds search and display current descriptions,
+including on synced replicas. [Setup and benchmark](development.md#local-image-descriptions).
+
 ## 3. Implemented milestones and remaining gaps
 
 - **M2 engine + CLI** — *landed:* the `icatalog-engine` command registry + `dispatch_guarded` panic guard; the `icatalog` commands `init`, `open`, `import` (D13, now source-rooted folders with `--kind`, D21), `list`, `find`, `status`, `update` (D14, offline sources are not marked missing, D21), `edit` (D16), `previews` generation/storage actions (D20/D44) and `collection` actions including delete (D25/D125 and later Collection decisions; `list`/`find --collection`); the layer test; `icatalog-media` raster ingest (`image`), EXIF (`kamadak-exif`) and grid thumbnails; per-reason skip reporting in `import`/`update`; the adversarial-params fuzz test (`crates/icatalog-engine/tests/adversarial.rs`); non-UTF-8 OS arguments are handled without a CLI panic (D61). *Open:* legacy `.ivc`/`.mpcatalog` import (deprioritised) and the PICT pixel decoder (`ivc` work, tracked in `ivc-file-research/AGENTS.md`).
@@ -171,26 +176,20 @@ these remaining tasks.
 - `xtask` (`layers`, `ci`).
 - Browser: install `wasm32-unknown-unknown`, run the first wasm check, decide local SQLite storage and build/qualify the shared egui browser client.
 
-### Local image descriptions and People (D161, proposed)
+### Image analysis follow-ons
 
-1. **Searchable descriptions.** Add an explicit Generate descriptions action
-   for selected images or a Collection, shared by desktop and CLI. Use oriented
-   catalogue previews where available. Show and search the generated description
-   separately from the existing caption. Make batches resumable so users can
-   work through an entire catalogue and skip current results.
-2. **People.** Detect and group faces locally. Let users name a group and
-   confirm or reject suggested matches. One image can include several people,
-   and uncertain matches can stay unassigned. Keep face-matching data on the
-   machine running analysis. Sync only confirmed person tags once their
-   representation and edit rules are defined.
-3. **Optional hosted descriptions.** Consider a bring-your-own-key provider if
-   local caption quality or throughput leaves a clear gap. Show what will be
-   sent and any usage costs before the user starts a hosted batch.
-
-Start by comparing caption usefulness, invented details, memory and batch
-throughput on Apple Silicon and a CPU-only NAS. Model choice and cross-platform
-qualification are open. See [D161](decisions.md#d161--local-image-descriptions-and-people)
-and the [proposed architecture](architecture.md#proposed-image-analysis-d161).
+- Compare Florence-2 with BLIP Base on Apple Silicon and benchmark CPU-only
+  NAS hardware. Evaluate larger libraries, indexing, licensing and packaging
+  before selecting a production model and runtime.
+- **People (proposed).** Detect and group faces locally. Let users name a group and
+  confirm or reject suggested matches. One image can include several people,
+  and uncertain matches can stay unassigned. Keep face-matching data on the
+  machine running analysis. Sync only confirmed person tags once their
+  representation and edit rules are defined.
+- **Optional hosted descriptions (proposed).** Consider a bring-your-own-key
+  provider if local caption quality or throughput leaves a clear gap. Show
+  what will be sent and any usage costs before the user starts a hosted batch.
+  See [D161](decisions.md#d161--local-image-descriptions-and-people).
 
 ### Creative-document thumbnails and Craft adoption (D103–D105)
 

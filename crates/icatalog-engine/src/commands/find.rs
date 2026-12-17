@@ -17,7 +17,13 @@ impl Command for Find {
                 name: "query",
                 required: true,
                 positional: true,
-                doc: "substring to match against asset name or path",
+                doc: "substring to match against asset name, path or generated description",
+            },
+            ParamSpec {
+                name: "description-only",
+                required: false,
+                positional: false,
+                doc: "match only generated descriptions",
             },
             ParamSpec {
                 name: "keyword",
@@ -60,15 +66,23 @@ impl Command for Find {
         let min_rating = params.get_i64("rating")?;
         let label = params.get_i64("label")?;
         let limit = params.get_i64("limit")?;
-        let q = AssetQuery {
+        let mut q = AssetQuery {
             collection_id: super::collection::filter_id(ctx, params)?,
-            text_like: Some(query),
             keyword,
             min_rating,
             label,
             limit,
             ..Default::default()
         };
+        match params.get("description-only") {
+            None => q.text_like = Some(query),
+            Some("true") => q.description_like = Some(query),
+            Some(_) => {
+                return Err(crate::EngineError::BadParam(
+                    "expected --description-only".into(),
+                ))
+            }
+        }
         Ok(asset_table(ctx.catalog().query_assets(&q)?))
     }
 }

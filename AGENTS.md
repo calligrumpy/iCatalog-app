@@ -64,7 +64,7 @@ People trust iCatalog with catalogues of their life's photos, and a crash can lo
 - **CLI OS arguments (D61).** Read with `args_os`; pass catalogue paths byte-exactly and report a normal open error if the filesystem rejects one. Reject non-UTF-8 command names and text/option values before the string-keyed command engine. Do not use lossy path conversion to choose a different file. The desktop entry point also reads its path with `args_os`; Desktop Import rejects non-UTF-8 selected directories before dispatch (D68).
 - **Bound recursion** with depth limits or seen-sets (folder trees and chunk lists can be deep or cyclic).
 - **Don't cascade.** Handle lock poisoning (`lock().unwrap_or_else(PoisonError::into_inner)`) and treat thread joins as `Result`s.
-- **Last-resort guard.** The shell (the `icatalog` CLI `main` and the GUI shell) catches an escaped panic around command dispatch and import, reports it as an error and leaves the catalogue untouched. It's a safety net, not a licence to panic. Keep `panic = "unwind"`. Engine dispatch now enforces a per-command SQLite transaction (D23): errors, panics and failed commits roll back that command. Outer shell guards must not claim earlier completed commands were undone. Sync retains its separate backup/verify/swap policy.
+- **Last-resort guard.** The shell (the `icatalog` CLI `main` and the GUI shell) catches an escaped panic around command dispatch and import, reports it as an error and preserves completed work. It's a safety net, not a licence to panic. Keep `panic = "unwind"`. Engine dispatch uses a per-command SQLite transaction (D23). Resumable `describe generate` (D163) takes a selection snapshot and commits each result independently. Errors, panics and failed commits roll back the active transaction. Outer shell guards must not claim earlier completed commands were undone. Sync retains its separate backup/verify/swap policy.
 - **Prove it.** Every crash fix comes with a small synthetic regression test that panicked before the fix.
 - **Enforced by Clippy (D155).** Every crate, including `ivc`, opts into the shared lints with `[lints] workspace = true`. The root `clippy.toml` permits `unwrap()`, `expect()` and `panic!` in tests. The production rule also applies to compile-time constants and executable examples.
 
@@ -89,7 +89,7 @@ For fixes, add a regression that exercises the intervening change through the af
 
 Requirements: start and update a catalogue from a CLI, and install that CLI on a NAS (bare metal or Docker). The CLI and the `serve` service EXIST (D18); native static musl build/archive tasks and CI jobs EXIST (D58; native x86-64/ARM64 hosted checks and v0.2.0 release publication passed). Docker/Compose packaging EXISTS (D60); images are built locally, with no registry publication.
 
-`icatalog` subcommands (`icatalog init|open|check-updates|import|list|find|update|refresh|source|folder|edit|collection|previews|preview|clone|sync|sync-check|sync-resolve|serve|status`; `update` (D14), `edit` (D16) and `sync`/`serve` (D18) EXIST; D99 check/recovery and D142 release-check commands EXIST) (each maps to a command):
+`icatalog` subcommands (`icatalog init|open|check-updates|import|list|find|update|refresh|source|folder|edit|collection|previews|preview|describe|clone|sync|sync-check|sync-resolve|serve|status`; `update` (D14), `edit` (D16) and `sync`/`serve` (D18) EXIST; D99 check/recovery and D142 release-check commands EXIST) (each maps to a command):
 
 | Subcommand | Purpose |
 |---|---|
@@ -97,7 +97,7 @@ Requirements: start and update a catalogue from a CLI, and install that CLI on a
 | `open <catalogue>` | Open/validate an existing catalogue and print a summary (and later launch the GUI on it); only `init` creates a missing CLI catalogue |
 | `check-updates` | D142: explicitly compare published GitHub releases with the installed version without a catalogue; report a releases link, with no automatic check or install |
 | `import <catalogue> <path>` | EXISTS for raster directories (D13); legacy `.ivc` not built. Import a photo/media directory (creating a source and mirroring its directory tree into folders, grouped under a device in the UI; `--kind local\|optical\|removable\|network`), or a legacy `.ivc`/`.mpcatalog` (via crate `ivc`) |
-| `list` / `find <query>` | Browse and search items (name, path, keyword, rating, category, date); name/path substring searches handle Unicode case variants (D83); `find --rating 0` includes all assets and `--label 0` includes assets without annotations |
+| `list` / `find <query>` | Browse and search items (name, path, generated description, keyword, rating, category, date); substring searches handle Unicode case variants (D83); `find --rating 0` includes all assets and `--label 0` includes assets without annotations |
 | `update <catalogue> [--path <dir>]` | EXISTS (D14): rescan folders for added/changed/missing files |
 | `source <catalogue> <action>` | EXISTS (D143): list/show imported roots, rename, relink with verified originals, or forget and keep/remove catalogue entries. Relink and Forget require preview confirmation. Desktop Folders → Manage Sources… uses the same commands. |
 | `folder <catalogue> <action>` | EXISTS (D146): list, create, rename and move within one imported source, plus pending, recover and cancel for interrupted file operations. Recover and Cancel require the operation ID shown by pending (D148). `--read-only-media` and desktop Protect originals block writes to originals while allowing catalogue edits. |
@@ -106,6 +106,7 @@ Requirements: start and update a catalogue from a CLI, and install that CLI on a
 | `collection <catalogue> <action>` | EXISTS (D25/D35/D36/D37/D38/D125): manual and Smart Collections; `list`, `create --name <name>`, `create-smart --name <name> <rules>`, `preview-smart <rules>` (read-only count/summary, D37), `rename --id <collection> --name <name>`, `delete --id <collection>`, `rules --id <collection>`, `set-rules --id <collection> [--name <name>] <rules>`, `show --id <collection>`, `add/remove --id <collection> --asset <asset>` (manual only); `list`/`find --collection <id>` browse members |
 | `previews <catalogue> status\|generate\|external\|embed` | EXISTS (D20/D44): generate oriented 1920-pixel JPEG previews and convert embedded/external storage |
 | `preview <catalogue> --id <asset>` | EXISTS (D101): verify and decode a stored preview; CLI prints its details, desktop displays pixels |
+| `describe <catalogue> generate/show` | D163 prototype. Generate locally for selected IDs, a Collection or all images with the native `blip` feature. All builds support show and `find --description-only`. |
 | `clone <catalogue> --url <server>` | EXISTS (D45): download and validate a new local replica, ready for edits; refuses existing destinations |
 | `sync` | EXISTS (D20/D44): push user-edit deltas and pull the NAS catalogue; `--preview <sha>` fetches one referenced preview |
 | `sync-check` | EXISTS (D99): inspect server reachability/generation, pending edits and durable conflicts |
@@ -148,9 +149,11 @@ Priorities: format knowledge first (tracked in `ivc-file-research/AGENTS.md`), t
 3. Sync service and client.
 4. egui browser (desktop shell EXISTS in `icatalog-ui`, D15; wasm later).
 
-[Local image analysis](docs/roadmap.md#local-image-descriptions-and-people-d161-proposed)
-is proposed in D161. Searchable local descriptions come first, followed by a
-People workflow with confirmed matches. Hosted captioning is an optional follow-on.
+[Searchable local descriptions](docs/development.md#local-image-descriptions) exist
+as a native BLIP prototype (D161/D163). Use `task model:blip`, `task cli:describe`,
+`task ui:blip` and `task benchmark:descriptions`. Generate on authoritative or
+standalone catalogues using verified previews. Replicas receive descriptions
+in pulls. People and hosted analysis remain proposals.
 
 Craft media and shared GUI adoption EXISTS (D105), pinned to craft-libs `249a41bd9306a1b34330ac94e596a1a8b881378a`: extraction-first RAW previews with basic sensor conversion fallback; PSD/PSB saved thumbnails/merged RGB or grayscale composites; KRA/ORA/Affinity saved images; EPS/Illustrator saved previews; first-page PDF/PDF-compatible Illustrator rendering; PhotoCraft/VectorCraft saved renditions. Exact coverage and limits: `docs/media-support.md`. Import/Update/Generate share `icatalog-media::prepare_media`; generator 3 refreshes old thumbnails and version/hash metadata invalidates stored-preview caches without a schema/protocol change. GUI uses craft-ui docking/workspace, widget palettes, toolbar fitting, icon buttons/section layout (D112) and craft-dialogs queued native pickers with coordinated egui 0.37/root patches. No RAW editor or recipes. D106 adds saved `.clip` canvas PNG extraction via craft-sqlite, validated with one supplied v1 file; single canvas/observed schema only, no layer rendering or animation selection (docs/clip-format.md). D108 adds `.reb` saved canvas PNG extraction through craft-zip/craft-xml, validated with one supplied Rebelle 8.3.4/format-8 file; units 1 and zero/absent safe boundary only, no layer rendering (docs/reb-format.md). D110 adds saved full-canvas `.ptg` PNG extraction, validated with one supplied ArtRage Vitae file; observed header/producer only, no layer rendering or thumbnail fallback (docs/ptg-format.md). D111 adds saved `.procreate`/`.procraft` QuickLook PNG extraction via craft-zip/craft-plist at the same pin, validated against one private real Procreate file and two owner-authorized ProCraft 0.8.0 saves; observed document versions 1/2 and orientations 1/4 only, no layer rendering (docs/procreate-format.md). Private Procreate artwork must never be committed. InDesign remains PLANNED (D103); missing-renderer variants are skipped. D121 qualified the new graph with native NAS x86-64/ARM64 builds and synthetic media suites; wasm and representative media-library benchmarks remain open.
 

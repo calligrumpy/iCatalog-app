@@ -246,7 +246,7 @@ Every asset and Collection has a revision row. Triggers track rating/label and k
 The `edit` command avoids an annotation update when requested rating/label
 values are already present, so its no-op result preserves the timestamp and
 generation (D82). Catalogue text queries use a connection-local Rust
-Unicode case-folded substring function for name/path and Smart Collection
+Unicode case-folded substring function for name/path/description and Smart Collection
 text/camera/lens matching (D83/D84). This also matches context-sensitive forms
 such as Greek sigma and expansions such as ß/ss. These changes need no migration.
 
@@ -306,14 +306,26 @@ refuse v10 catalogues; update server and clients together.
 
 `collection set-rules` may also rename the Smart Collection (D38): optional `--name` uses the existing validation and updates `collection.name` in the same engine transaction as `smart_collection` replacement. Any error rolls both back. Omitted names preserve the existing value, and ids/asset identity remain stable. No migration.
 
+### Generated descriptions (D163)
+
+One `metadata_raw` row per described asset uses scheme `description`, key
+`v1`, sequence 0. The UTF-8 JSON blob records `text`, `model` (including the
+revision and pipeline version), `asset_uid`, `source_hash` and `preview_hash`.
+Reads ignore malformed, oversized or stale records. Source hashes must match
+both asset and preview, and the preview hash and asset UID must match their
+current rows. A new result replaces this derived row independently of
+`annotation.caption`. Existing triggers advance generation, block replica
+writes and cascade asset deletion. Schema v11 needs no migration.
+
+General text searches include the description via the metadata primary key
+and a Unicode substring predicate. The description-only filter matches the
+text alone. Smart Collection text rules continue to match filename/path.
+
 ## 4. Open items
 
-- **Image analysis (D161, proposed).** Store searchable generated descriptions
-  separately from `annotation.caption`, with provenance for the asset UID,
-  source content hash and model/version. Decide the storage and indexing layout
-  after the caption prototype. The People follow-on needs a representation for
-  confirmed asset-to-person assignments. Face embeddings belong in local
-  analysis storage outside the synced catalogue.
+- **Image analysis.** Evaluate search indexing at library scale. The People
+  proposal needs confirmed person assignments and local embedding storage.
+
 - **Encoding:** resolved by D10 (decoded text plus raw bytes). Mac Roman detection remains an `ivc` RE item.
 - **Path normalisation:** separators (legacy Mac paths versus POSIX/Windows), case, Unicode normalisation, and the rule that a catalogued path is never trusted to stay inside a directory (**Decided** in golden rules; representation **Open**).
 - Stable asset UIDs are used by D20 sync and preserved when a whole source is relinked (D143). Detecting individual files moved within a source remains open.

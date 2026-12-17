@@ -89,7 +89,7 @@ impl Worker {
             progress: LatestProgress::default().0,
             scan_progress: LatestScanProgress::default().0,
             cancel: Arc::new(AtomicBool::new(false)),
-            cancellable: false,
+            cancellable: true,
             annotation_edit: false,
             edit_generations: Arc::new(Mutex::new(None)),
         }
@@ -112,8 +112,8 @@ impl Worker {
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_for_thread = cancel.clone();
         let source_action = (id == "source").then(|| params.get("action")).flatten();
-        let cancellable =
-            matches!(id.as_str(), "import" | "update") || source_action == Some("relink");
+        let cancellable = matches!(id.as_str(), "import" | "update" | "describe")
+            || source_action == Some("relink");
         let source_inspection = matches!(source_action, Some("list" | "show"));
         let annotation_edit = id == "edit";
         let edit_generations = Arc::new(Mutex::new(None));
@@ -207,7 +207,7 @@ impl Worker {
         LatestScanProgress(self.scan_progress.clone()).take()
     }
 
-    /// Request cooperative cancellation. The worker remains owned until it rolls back.
+    /// Request cooperative cancellation. The worker remains owned until it finishes.
     pub fn cancel(&self) -> bool {
         if self.cancellable {
             self.cancel.store(true, Ordering::Relaxed);

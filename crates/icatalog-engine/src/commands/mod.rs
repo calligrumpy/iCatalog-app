@@ -1,4 +1,5 @@
 mod collection;
+mod describe;
 mod edit;
 mod find;
 mod folders;
@@ -38,6 +39,7 @@ pub(crate) static ALL: &[&dyn Command] = &[
     &media_operation::ManageFolders,
     &previews::Previews,
     &preview::Preview,
+    &describe::Describe,
 ];
 
 /// Return the catalogue row, or an error if the file is not initialised.

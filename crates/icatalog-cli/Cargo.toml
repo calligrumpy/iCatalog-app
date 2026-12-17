@@ -8,6 +8,9 @@ license = "MIT"
 [lints]
 workspace = true
 
+[features]
+blip = ["icatalog-engine/blip"]
+
 [[bin]]
 name = "icatalog"
 path = "src/main.rs"

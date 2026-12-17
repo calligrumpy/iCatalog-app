@@ -48,28 +48,35 @@ impl Command for Preview {
                 "No stored preview. Run `previews <catalogue> generate` on the server or standalone catalogue with the originals available; then sync replicas.".into(),
             )
         })?;
-        if !(1..=1920).contains(&reference.width) || !(1..=1920).contains(&reference.height) {
-            return Err(EngineError::Unsupported("Stored preview dimensions are invalid; regenerate the preview on the server or standalone catalogue.".into()));
-        }
-        let bytes = crate::previews::read(ctx.catalog(), ctx.path(), &reference.hash)?
+        read_image(ctx, asset.name, reference).map(Outcome::Preview)
+    }
+}
+
+pub(super) fn read_image(
+    ctx: &Context,
+    filename: String,
+    reference: icatalog_catalog::Preview,
+) -> Result<PreviewImage> {
+    if !(1..=1920).contains(&reference.width) || !(1..=1920).contains(&reference.height) {
+        return Err(EngineError::Unsupported("Stored preview dimensions are invalid; regenerate the preview on the server or standalone catalogue.".into()));
+    }
+    let bytes = crate::previews::read(ctx.catalog(), ctx.path(), &reference.hash)?
             .ok_or_else(|| EngineError::Unsupported(format!(
                 "Preview is not cached. Fetch it with `sync <catalogue> --url <server> --preview {}` (include your security file options), or generate previews where the originals are available.", reference.hash
             )))?;
-        // Preview generation already applied orientation. Never rotate it a second time.
-        let decoded = icatalog_media::decode_preview_rgba(&bytes)
+    // Preview generation already applied orientation. Never rotate it a second time.
+    let decoded = icatalog_media::decode_preview_rgba(&bytes)
             .map_err(|error| EngineError::Unsupported(format!("Cannot decode stored preview: {error}. Regenerate previews on the server or standalone catalogue.")))?;
-        if i64::from(decoded.width) != reference.width
-            || i64::from(decoded.height) != reference.height
-        {
-            return Err(EngineError::Unsupported("Stored preview dimensions do not match its pixels; regenerate the preview on the server or standalone catalogue.".into()));
-        }
-        Ok(Outcome::Preview(PreviewImage {
-            asset_id: id,
-            filename: asset.name,
-            hash: reference.hash,
-            width: decoded.width,
-            height: decoded.height,
-            rgba: decoded.rgba,
-        }))
+    if i64::from(decoded.width) != reference.width || i64::from(decoded.height) != reference.height
+    {
+        return Err(EngineError::Unsupported("Stored preview dimensions do not match its pixels; regenerate the preview on the server or standalone catalogue.".into()));
     }
+    Ok(PreviewImage {
+        asset_id: reference.asset_id,
+        filename,
+        hash: reference.hash,
+        width: decoded.width,
+        height: decoded.height,
+        rgba: decoded.rgba,
+    })
 }

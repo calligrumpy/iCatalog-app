@@ -91,6 +91,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task test:scale`: opt-in 10,000-image workflow and 10,000-asset HTTP sync round trip; prints timings and needs localhost listener permission. Uses generated media in temporary directories; run separately from the normal gate.
 - `task cli:run -- <args>`: run the `icatalog` CLI, e.g. `task cli:run -- init my.sqlite` or `task cli:run -- collection my.sqlite list`.
 - `task cli:clone -- local.sqlite --url http://nas:8080`: initialise a new local replica from the server.
+- [Local image descriptions](#local-image-descriptions) use `task model:blip`, `task cli:describe`, `task ui:blip` and `task benchmark:descriptions`.
 - `task cli:previews -- <catalogue> status|generate|external|embed`: generate and manage preview storage.
 - `task media:ptg-preview -- input.ptg new-output.png [export.png]`: extract a saved PTG canvas PNG to a new file and optionally compare an export; [format evidence](ptg-format.md).
 - `task media:procreate-preview -- input.procreate new-output.png [export.png]`: extract the saved QuickLook PNG from observed Procreate/ProCraft documents (`.procraft` also accepted); [format evidence](procreate-format.md). Refuses existing output files.
@@ -193,7 +194,7 @@ The table below mirrors `AGENTS.md` section 4; rows marked EXISTS are built. The
 | `open` | `icatalog open photos.sqlite` | Validate an existing catalogue and print a summary; a missing file is an error |
 | `check-updates` | `icatalog check-updates` | Check published GitHub releases on request without a catalogue (D142); report release status with a releases link, or an error. No installation. |
 | `import` | `icatalog import photos.sqlite --path ~/Pictures --kind removable` | Import a directory (EXISTS, raster only; builds a source + folder tree, D21) or a `.ivc`/`.mpcatalog` (not built). `--recursive` accepts `true`/`1`/`yes` or `false`/`0`/`no` (default true); other values fail before import (D79). |
-| `list` / `find` | `icatalog find photos.sqlite beach` | Browse and search; name/path substring matching handles Unicode case variants such as `CAFÉ`/`café` (D83) |
+| `list` / `find` | `icatalog find photos.sqlite beach` | Browse and search. Name/path/description substring matching handles Unicode case variants such as `CAFÉ`/`café` (D83) |
 | `update` | `icatalog update photos.sqlite` | Rescan folders for added/changed/missing files (EXISTS, D14); an absent source root is reported `offline` and never marked missing (D21). A path is marked missing only after a `NotFound` probe; access errors are counted and preserve its prior state (D77). Unreadable files are counted/skipped; a catalogue write failure aborts and rolls back the rescan. A decodable replacement is required before its asset and thumbnail advance. Changed media refreshes or removes stored raw XMP without changing user edits (D80). |
 | `refresh` | `icatalog refresh photos.icatalog --id 3` | Check one original and update its metadata and grid thumbnail if needed (D144). |
 | `source` | `icatalog source photos.icatalog list` | List/show, rename, relink and forget imported roots (D143). |
@@ -345,6 +346,84 @@ Create/Edit Rules shows a live count across the whole catalogue and a plain-lang
 
 Ratings (D56/D57) share five-star components across List, Details and the Minimum/Maximum Rating fields in Create/Edit Smart Collection. List stars remain read-only so row clicks/drags retain their existing behavior. In the editors, click a star to set 1–5; click the current star again or press Delete/Backspace while a star is focused to clear. Details clearing means unrated (0); clearing a rating rule leaves an incomplete row until it is filled or removed. Keys 0–5 set a value, arrows adjust within bounds, and Home/End select 0/5. An explicit bound of 0 remains distinct from no rule and survives save/reopen. Each star has a 24-point target and accessible name/value grouping; pending saves disable editing. Existing command/preview validation, persistence and cancellation paths are unchanged. Headless checks cover pointer/keyboard/clear/disabled behavior in both themes at 1×/1.5×/2×, all persisted asset ratings, optional/zero Smart rules, cancellation, live counts and existing write-failure guards. No Taskfile command/gate change.
 
+### Local image descriptions
+
+The native BLIP Base prototype generates English descriptions on the CPU.
+Use a standalone catalogue or the authoritative catalogue on the server.
+The first command downloads about 991 MB of pinned weights and tokenizer
+data into `target/blip`. Set `ICATALOG_BLIP_DIR` for both setup and use to
+keep a dedicated cache elsewhere. Loading a batch also uses about 990 MB
+of temporary disk space while verifying and reading a private weights copy.
+Generation runs offline and uses only verified, oriented stored previews.
+
+```sh
+task model:blip
+task cli:previews -- photos.icatalog generate
+task ui:blip -- photos.icatalog
+```
+
+Preview generation needs access to the originals. Skip that step if the
+catalogue already has current previews. In Grid or List, select images and
+choose **Generate descriptions** from the context menu. The same action is
+available on a manual or Smart Collection. **File → Generate descriptions
+for all images** works through the catalogue. Cancel stops between images.
+Rerun the action to resume. The summary counts saved, current, unavailable
+and changed items. Run Update for changed originals, then regenerate their
+previews before trying again.
+
+```sh
+task cli:describe -- photos.icatalog generate --assets 1,2,3
+task cli:describe -- photos.icatalog generate --collection 7
+task cli:describe -- photos.icatalog generate --all
+task cli:run -- describe photos.icatalog show --id 1
+task cli:run -- find photos.icatalog "green eyes"
+task cli:run -- find photos.icatalog coffee --description-only
+```
+
+Choose one generation scope. The CLI prints progress on stderr. Each result
+commits independently, so an interrupted command can resume. Selection
+accepts up to 32,000 explicit IDs. Catalogue and Collection batches snapshot
+up to one million identities within a 128 MiB budget.
+
+All builds display **Generated description** in Details and include that
+text in ordinary search. The CLI flag `--description-only` excludes path and
+filename matches. Matching uses case-insensitive substrings. A description
+can miss objects or invent details. Review the image before relying on it.
+The imported caption is stored separately. Replicas receive descriptions
+through normal catalogue pulls and need neither the model nor cached pixels
+to search.
+
+#### Measuring description quality and speed
+
+After model setup, run `task benchmark:descriptions`. The first run caches
+nine [public-domain samples](../ATTRIBUTION.md) in `target/description-images`.
+The benchmark verifies image digests, assigns numeric filenames, creates a
+temporary catalogue and removes its copies of the originals after preview
+generation. It measures time to the first saved result including model
+loading, total generation time and subsequent throughput. It reopens the
+catalogue, searches for each preset term, prints all descriptions for review
+and checks that rerunning generation performs zero writes.
+
+On Apple Silicon (macOS arm64, release CPU build, 2026-12-17), BLIP Base
+produced its first result in 5.09 s and all nine in 14.85 s. The remaining
+eight averaged 49.2 images/minute. Running
+`/usr/bin/time -l target/release/examples/benchmark_descriptions` measured
+1.48 GiB maximum resident set size for the entire process. The cached model
+files total 990,532,245 bytes. During a separate run alongside the workspace
+tests the same nine descriptions took 31.08 s, so compare throughput on an
+idle machine.
+
+| Search result | Observations |
+|---|---|
+| 5 intended matches, zero extra matches | cat, coffee, horse, rocket, mountain |
+| 4 missed terms | astronaut, camera, clock, stars |
+| Review of misses | The model misidentified the astronaut as a young man, described taking a photo without naming the camera, called the blurred clock a circular object and used galaxies for the deep field. |
+
+For feature checks, run `cargo test -p icatalog-ui --features blip description_tests`.
+With the benchmark samples and weights installed, run
+`cargo test --release -p icatalog-ui --features blip real_description_survives_desktop_reopen_and_search -- --ignored`
+to drive a real desktop generation, reopen and search through the headless widgets.
+
 ## 4a. Driving the GUI
 
 Right-click a folder in **Folders** to create or rename a subfolder. Select
@@ -362,7 +441,7 @@ Use **Reveal in Finder** on macOS, **Reveal in Explorer** on Windows or
 selecting the original. Read-only catalogues and replicas can use the action
 when this computer can access the original.
 
-Run `task ui:run` to open the native iCatalog Home screen with New, Open and recent catalogues (D135). Use `task ui:run -- <catalogue>` or `cargo run -p icatalog-ui -- <catalogue>` to open an existing catalogue directly. A native macOS **File** menu (in-app fallback on other platforms) provides Import and Update; its **Import…** item picks a folder and dispatches the `import` command, and **Update** dispatches `update` (whole-catalogue rescan). The left panel holds a source-rooted folder tree grouped under device headers such as "This Mac" or a volume/share name (D21), with collapsible device sections; clicking a device name lists every asset on that device, plus an "Unassigned" entry; the centre has a full-width toolbar with the grid/list switch on the left and the search box (name/path, Enter or Go to apply, × to clear) on the right, above the thumbnails; selecting an asset shows its stored grid thumbnail, basic metadata (including the device and source it was imported from), EXIF and an **Annotations** section (rating 0–5, color category, keyword add/remove/clear) in the right panel. Each annotation click/save dispatches the `edit` command. The status bar shows non-scan command outcomes and the catalogue's file name at its right end (full path on hover). Import/Update completion metrics appear in a dismissible card and can be reopened through View → Last scan result. A system alert announces completion when the window is in the background. Native desktop only; the wasm build is PLANNED.
+Run `task ui:run` to open the native iCatalog Home screen with New, Open and recent catalogues (D135). Use `task ui:run -- <catalogue>` or `cargo run -p icatalog-ui -- <catalogue>` to open an existing catalogue directly. A native macOS **File** menu (in-app fallback on other platforms) provides Import and Update; its **Import…** item picks a folder and dispatches the `import` command, and **Update** dispatches `update` (whole-catalogue rescan). The left panel holds a source-rooted folder tree grouped under device headers such as "This Mac" or a volume/share name (D21), with collapsible device sections; clicking a device name lists every asset on that device, plus an "Unassigned" entry; the centre has a full-width toolbar with the grid/list switch on the left and the search box (name/path/generated description, Enter or Go to apply, × to clear) on the right, above the thumbnails; selecting an asset shows its stored grid thumbnail, basic metadata (including the device and source it was imported from), EXIF and an **Annotations** section (rating 0–5, color category, keyword add/remove/clear) in the right panel. Each annotation click/save dispatches the `edit` command. The status bar shows non-scan command outcomes and the catalogue's file name at its right end (full path on hover). Import/Update completion metrics appear in a dismissible card and can be reopened through View → Last scan result. A system alert announces completion when the window is in the background. Native desktop only; the wasm build is PLANNED.
 
 About (D142) shows the installed version on Home and in an open catalogue. Use **iCatalog → About iCatalog** on macOS or **Help → About** on Windows/Linux. **Check for Updates** contacts GitHub only when clicked, compares published releases for the installed stable or prerelease channel, and offers a releases link for manual download. The request runs on a worker with a timeout and response-size limit; it does not install an update.
 

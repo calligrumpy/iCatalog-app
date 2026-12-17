@@ -321,12 +321,11 @@ This performs GET only, verifies SHA-256 before caching and makes no request whe
 
 Automatic background sync; manual/Smart Collection conversion; preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/atwright147/iCatalog/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
 
-The [proposed image analysis workflow](roadmap.md#local-image-descriptions-and-people-d161-proposed)
-starts with generation on the authoritative catalogue and distributes searchable
-descriptions in normal catalogue pulls. The People follow-on shares only
-confirmed person tags. Its tag representation, replica editing and conflict
-semantics remain open. Keep embeddings outside snapshot and backup data
-transferred by sync.
+Local descriptions (D163) are generated on the authoritative catalogue and
+travel with regular catalogue pulls, including incremental pulls. Replicas
+can search and inspect text offline even when external JPEGs are absent.
+They cannot generate or upload descriptions. Model files stay outside the
+catalogue. [People](roadmap.md#image-analysis-follow-ons) remains proposed.
 
 The CLI `serve` session opens an existing on-disk catalogue without SQLite's create
 flag (D60). Missing paths fail without creating a replacement catalogue, including

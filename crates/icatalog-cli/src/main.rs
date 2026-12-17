@@ -125,6 +125,9 @@ fn dispatch_cli(cmd: &str, rest: &[OsString], protect_originals: bool) -> ExitCo
         "sync-check" | "preview" | "original" => {
             icatalog_engine::Context::open_read_only(&inv.catalogue)
         }
+        "describe" if inv.params.get("action") == Some("show") => {
+            icatalog_engine::Context::open_read_only(&inv.catalogue)
+        }
         "sync-resolve" if matches!(inv.params.get("action"), Some("list" | "show")) => {
             icatalog_engine::Context::open_read_only(&inv.catalogue)
         }
@@ -154,6 +157,13 @@ fn dispatch_cli(cmd: &str, rest: &[OsString], protect_originals: bool) -> ExitCo
         }
     };
     ctx.set_media_read_only(protect_originals);
+    if cmd == "describe" && inv.params.get("action") == Some("generate") {
+        ctx.set_scan_progress_sink(Some(std::sync::Arc::new(|progress| {
+            if let Some(total) = progress.total {
+                eprintln!("Descriptions {}/{total}", progress.completed);
+            }
+        })));
+    }
     match dispatch_any(&mut ctx, &inv.command, &inv.params) {
         Ok(o) => {
             println!("{}", o.render());
@@ -182,6 +192,8 @@ fn help_text() -> String {
             let req = if p.required { " (required)" } else { "" };
             let shown = if p.positional {
                 format!("<{}>", p.name)
+            } else if args::is_flag(c.id(), p.name) {
+                format!("--{}", p.name)
             } else {
                 format!("--{} <value>", p.name)
             };

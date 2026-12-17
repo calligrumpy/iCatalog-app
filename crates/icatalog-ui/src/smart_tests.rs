@@ -675,9 +675,10 @@ fn smart_live_annotation_edits_mixed_selection_search_and_membership_gestures() 
         });
         settle(&mut h);
         assert_eq!(h.state().assets.len(), 3);
-        h.get_by_label("Search name or path").click();
+        h.get_by_label(search_control::SEARCH_HELP).click();
         h.run_steps(2);
-        h.get_by_label("Search name or path").type_text("Blue");
+        h.get_by_label(search_control::SEARCH_HELP)
+            .type_text("Blue");
         h.key_press(egui::Key::Enter);
         settle(&mut h);
         assert_eq!(h.state().assets.len(), 1);

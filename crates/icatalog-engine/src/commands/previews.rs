@@ -66,13 +66,7 @@ impl Command for Previews {
         let (mut generated, mut cached, mut failed) = (0usize, 0usize, 0usize);
         for asset in assets {
             if let Some(p) = ctx.catalog().preview(asset.id)? {
-                let marker = format!("{}:{}", icatalog_media::GENERATOR_VERSION, p.hash);
-                let current_generator = ctx
-                    .catalog()
-                    .metadata_raw_for_asset_scheme(asset.id, "preview_generator")?
-                    .iter()
-                    .any(|m| m.key == "jpeg" && m.seq == 0 && m.value == marker.as_bytes());
-                if current_generator
+                if current_generator(ctx, &p)?
                     && Some(p.source_hash.as_str()) == asset.content_hash.as_deref()
                     && crate::previews::read_recoverable(ctx.catalog(), ctx.path(), &p.hash)?
                         .is_some()
@@ -135,6 +129,16 @@ impl Command for Previews {
             "previews: generated {generated}; cached {cached}; unavailable, changed or unsupported {failed} (run update for changed media)"
         )))
     }
+}
+
+pub(super) fn current_generator(
+    ctx: &Context,
+    preview: &icatalog_catalog::Preview,
+) -> Result<bool> {
+    let marker = format!("{}:{}", icatalog_media::GENERATOR_VERSION, preview.hash);
+    Ok(ctx
+        .catalog()
+        .preview_generator_matches(preview.asset_id, marker.as_bytes())?)
 }
 
 fn read_original(path: &str) -> Option<Vec<u8>> {

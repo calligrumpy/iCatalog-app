@@ -12,6 +12,9 @@ workspace = true
 name = "icatalog-ui"
 path = "src/main.rs"
 
+[features]
+blip = ["icatalog-engine/blip"]
+
 [dependencies]
 icatalog-catalog = { path = "../icatalog-catalog" }
 icatalog-engine = { path = "../icatalog-engine" }

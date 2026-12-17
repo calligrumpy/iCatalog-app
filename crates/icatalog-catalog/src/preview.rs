@@ -21,6 +21,18 @@ pub fn valid_hash(hash: &str) -> bool {
 }
 
 impl Catalog {
+    /// Match only the generator marker, without materializing other metadata.
+    pub fn preview_generator_matches(&self, id: i64, marker: &[u8]) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM metadata_raw WHERE asset_id=?1
+             AND scheme='preview_generator' AND key='jpeg' AND seq=0
+             AND typeof(value)='blob' AND length(value)=length(?2) AND value=?2)",
+            )?
+            .query_row(params![id, marker], |row| row.get(0))?)
+    }
+
     pub fn preview_mode(&self) -> Result<String> {
         Ok(self.conn.query_row(
             "SELECT mode FROM preview_setting WHERE singleton=1",

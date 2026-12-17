@@ -105,6 +105,26 @@ tasks:
     cmds:
       - cargo run -q -p icatalog-cli -- preview {{.CLI_ARGS}}
 
+  model:blip:
+    desc: Download and verify BLIP Base for local description generation
+    cmds:
+      - cargo run --release -p icatalog-media --features blip --example fetch_blip
+
+  cli:describe:
+    desc: Generate or inspect image descriptions (e.g. -- photos.icatalog generate --all)
+    cmds:
+      - cargo run -q --release -p icatalog-cli --features blip -- describe {{.CLI_ARGS}}
+
+  benchmark:descriptions:
+    desc: Measure local BLIP inference and retrieval on nine public-domain images
+    cmds:
+      - cargo run --release -p icatalog-engine --features blip --example benchmark_descriptions
+
+  ui:blip:
+    desc: Run the native desktop with local BLIP generation enabled
+    cmds:
+      - cargo run --release -p icatalog-ui --features blip -- {{.CLI_ARGS}}
+
   # Desktop UI
   ui:run:
     desc: Run the icatalog-ui desktop shell (e.g. -- --read-only-media my.icatalog)

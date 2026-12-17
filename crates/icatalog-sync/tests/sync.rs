@@ -3092,6 +3092,70 @@ fn clone_downloads_a_ready_replica_and_the_first_edit_is_uploaded() {
 }
 
 #[test]
+fn generated_descriptions_follow_catalogue_pulls_and_leave_annotation_edits_independent() {
+    use icatalog_catalog::{AssetQuery, Description};
+
+    let dir = temp_dir("descriptions");
+    let server = make_catalogue(&dir, "server.sqlite", "descriptions", 0);
+    let media = dir.join("media");
+    std::fs::create_dir(&media).unwrap();
+    std::fs::write(media.join("generated.bmp"), bmp()).unwrap();
+    let mut nas = Context::open(&server).unwrap();
+    command(&mut nas, "import", &[("path", media.to_str().unwrap())]);
+    command(&mut nas, "previews", &[("action", "external")]);
+    command(&mut nas, "previews", &[("action", "generate")]);
+    nas.catalog()
+        .connection()
+        .execute(
+            "INSERT INTO annotation(asset_id,caption) VALUES(1,'Existing caption')",
+            [],
+        )
+        .unwrap();
+    let preview = nas.catalog().preview(1).unwrap().unwrap();
+    let description = Description {
+        text: "a yellow boat".into(),
+        model: "fixture-v1".into(),
+        asset_uid: nas.catalog().asset(1).unwrap().unwrap().uid,
+        source_hash: preview.source_hash,
+        preview_hash: preview.hash,
+    };
+    let url = format!("http://127.0.0.1:{}", start_server(server));
+    let client_dir = dir.join("client");
+    std::fs::create_dir(&client_dir).unwrap();
+    let mut client = Context::for_destination(client_dir.join("client.sqlite")).unwrap();
+    icatalog_sync::clone_catalogue(&mut client, &UreqTransport::new(), &url).unwrap();
+    assert_eq!(client.catalog().description(1).unwrap(), None);
+    nas.catalog().store_description(1, &description).unwrap();
+
+    let report = sync(&mut client, &url);
+    assert!(matches!(report.action, SyncAction::Pulled { .. }));
+    assert_eq!(report.sent_bytes, 0);
+    assert!(!client_dir.join("previews").exists());
+    let query = AssetQuery {
+        text_like: Some("BOAT".into()),
+        ..Default::default()
+    };
+    assert_eq!(client.catalog().count_assets(&query).unwrap(), 1);
+    let mut invalid_edit = description.clone();
+    invalid_edit.text = "replica edit".into();
+    assert!(client
+        .catalog()
+        .store_description(1, &invalid_edit)
+        .is_err());
+    command(&mut client, "edit", &[("id", "1"), ("rating", "5")]);
+    assert_eq!(sync(&mut client, &url).action, SyncAction::Pushed);
+    for ctx in [&client, &nas] {
+        let annotation = ctx.catalog().annotation(1).unwrap().unwrap();
+        assert_eq!(annotation.caption.as_deref(), Some("Existing caption"));
+        assert_eq!(annotation.rating, 5);
+        assert_eq!(
+            ctx.catalog().description(1).unwrap().as_ref(),
+            Some(&description)
+        );
+    }
+}
+
+#[test]
 fn captioned_clone_can_edit_rating_and_label_and_sync_without_changing_text() {
     let dir = temp_dir("captioned-clone");
     let server = make_catalogue(&dir, "server.sqlite", "captioned", 0);

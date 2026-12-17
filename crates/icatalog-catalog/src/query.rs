@@ -9,8 +9,10 @@ use crate::{asset_from_row, Asset, Catalog, Result};
 /// Filters for [`Catalog::query_assets`]. All set fields are ANDed together.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AssetQuery {
-    /// Case-insensitive substring matched against `name` OR `path`.
+    /// Case-insensitive substring matched against name, path or current generated description.
     pub text_like: Option<String>,
+    /// Case-insensitive substring matched against the current generated description alone.
+    pub description_like: Option<String>,
     /// Case-insensitive substring matched against `asset.name`.
     pub name_like: Option<String>,
     /// Case-insensitive substring matched against `asset.path`.
@@ -67,12 +69,21 @@ pub struct AssetPage {
     pub total: i64,
 }
 
-fn asset_filter(q: &AssetQuery) -> Result<(String, Vec<Value>)> {
+fn asset_filter(catalog: &Catalog, q: &AssetQuery) -> Result<(String, Vec<Value>)> {
     let mut where_sql = String::from("WHERE 1=1");
     let mut args: Vec<Value> = Vec::new();
     if let Some(t) = &q.text_like {
-        where_sql.push_str(" AND (icatalog_contains_ci(name, ?) OR icatalog_contains_ci(path, ?))");
+        where_sql
+            .push_str(" AND (icatalog_contains_ci(name, ?) OR icatalog_contains_ci(path, ?) OR ");
+        where_sql.push_str(&catalog.description_match_sql()?);
+        where_sql.push(')');
         args.push(Value::Text(t.clone()));
+        args.push(Value::Text(t.clone()));
+        args.push(Value::Text(t.clone()));
+    }
+    if let Some(t) = &q.description_like {
+        where_sql.push_str(" AND ");
+        where_sql.push_str(&catalog.description_match_sql()?);
         args.push(Value::Text(t.clone()));
     }
     if let Some(t) = &q.name_like {
@@ -174,8 +185,8 @@ fn asset_filter(q: &AssetQuery) -> Result<(String, Vec<Value>)> {
 
 const ASSET_COLUMNS: &str = "id, uid, folder_id, path, path_raw, name, name_raw, format, file_size, width, height, color_space, mtime, content_hash, missing";
 
-fn asset_select(q: &AssetQuery, columns: &str) -> Result<(String, Vec<Value>)> {
-    let (where_sql, mut args) = asset_filter(q)?;
+fn asset_select(catalog: &Catalog, q: &AssetQuery, columns: &str) -> Result<(String, Vec<Value>)> {
+    let (where_sql, mut args) = asset_filter(catalog, q)?;
     let mut sql = format!("SELECT {columns} FROM asset {where_sql} ORDER BY id");
     let limit = q.limit.filter(|n| *n >= 0);
     let offset = q.offset.filter(|o| *o > 0);
@@ -202,7 +213,7 @@ impl Catalog {
     /// Count assets matching the same predicates as [`Self::query_assets`].
     /// The query's row limit and offset do not affect this count.
     pub fn count_assets(&self, q: &AssetQuery) -> Result<i64> {
-        let (where_sql, args) = asset_filter(q)?;
+        let (where_sql, args) = asset_filter(self, q)?;
         let sql = format!("SELECT COUNT(*) FROM asset {where_sql}");
         Ok(self
             .connection()
@@ -226,7 +237,7 @@ impl Catalog {
         let columns = format!(
             "{ASSET_COLUMNS}, (SELECT label FROM annotation WHERE asset_id=asset.id) AS category"
         );
-        let (sql, args) = asset_select(&page_query, &columns)?;
+        let (sql, args) = asset_select(self, &page_query, &columns)?;
         let mut stmt = self.connection().prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), |row| {
             Ok((asset_from_row(row)?, row.get::<_, Option<i64>>("category")?))
@@ -249,7 +260,7 @@ impl Catalog {
 
     /// List assets matching all set filters, ordered by id.
     pub fn query_assets(&self, q: &AssetQuery) -> Result<Vec<Asset>> {
-        let (sql, args) = asset_select(q, ASSET_COLUMNS)?;
+        let (sql, args) = asset_select(self, q, ASSET_COLUMNS)?;
         let mut stmt = self.connection().prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), asset_from_row)?;
         let mut out = Vec::new();
@@ -257,6 +268,39 @@ impl Catalog {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    /// Snapshot the identities needed for a resumable description batch without
+    /// keeping an open read transaction during inference.
+    pub fn description_targets(
+        &self,
+        q: &AssetQuery,
+    ) -> Result<Vec<(i64, String, Option<String>)>> {
+        use crate::CatalogError::InvalidQuery;
+        let (sql, args) = asset_select(self, q, "id, uid, content_hash")?;
+        let mut statement = self.conn.prepare(&sql)?;
+        let mut rows = statement.query(rusqlite::params_from_iter(args))?;
+        let mut targets = Vec::new();
+        let mut budget = 128 * 1024 * 1024usize;
+        while let Some(row) = rows.next()? {
+            let invalid = || InvalidQuery("invalid asset identity for description generation");
+            let uid = row.get_ref(1)?.as_str().map_err(|_| invalid())?;
+            let hash = row.get_ref(2)?.as_str_or_null().map_err(|_| invalid())?;
+            if uid.is_empty() || uid.len() > 1024 || hash.is_some_and(|h| h.len() > 1024) {
+                return Err(invalid());
+            }
+            let size = std::mem::size_of::<(i64, String, Option<String>)>()
+                + uid.len()
+                + hash.map_or(0, str::len);
+            if targets.len() >= 1_000_000 || size > budget {
+                return Err(InvalidQuery(
+                    "description batch is too large; select fewer assets",
+                ));
+            }
+            budget -= size;
+            targets.push((row.get(0)?, uid.to_owned(), hash.map(str::to_owned)));
+        }
+        Ok(targets)
     }
 
     /// Aggregate counts for the catalogue.

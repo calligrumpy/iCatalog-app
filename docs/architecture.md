@@ -91,7 +91,7 @@ L0  ivc (legacy parser, no workspace deps)
 
 **Decided** (golden rule: everything is a command). A command has: an **id**, a **label**, a params doc, an `enabled` check and a `run` function, plus tests. The CLI and the GUI both dispatch commands by id. CLI subcommands are thin wrappers over commands. Sync is a command too, so CLI and GUI behave identically.
 
-**EXISTS** (D12): the engine holds a session `Context` and a static registry (slice of `&dyn Command`) mapping string id to command; `run` takes string-keyed `Params` validated into typed values (bad input is `EngineError::BadParam`) and returns `Outcome::{Text,Table}` or an error, never panics. `dispatch` runs each engine command in a SQLite transaction and rolls back on an error, panic or failed commit (D23). Scoped Update maps alternate source-root paths to the recorded source, preserving asset identity. Where overlapping source roots use different aliases, it refreshes an existing nested-source row when the selected path has no row of its own. Update checks paths beneath imported source roots without following nested links and rolls back if a scanned mount changes during the command. During `update`, catalogue errors propagate to that transaction; media that passes header probing but fails full decode is skipped before asset fields change. The rescan checks thumbnail derivation and streams a bounded content hash before treating matching size and mtime as unchanged (D70). Import and Update also bound the later full-file read to the observed size plus one byte; a source that changes size during scanning is not ingested and does not change its existing asset (D73). Image bytes are decoded when content changes or a thumbnail needs repair. `dispatch_guarded` also catches panics outside command execution. Sync retains its separate file-replacement protocol.
+**EXISTS** (D12): the engine holds a session `Context` and a static registry (slice of `&dyn Command`) mapping string id to command; `run` takes string-keyed `Params` validated into typed values (bad input is `EngineError::BadParam`) and returns `Outcome::{Text,Table}` or an error, never panics. `dispatch` normally runs each engine command in a SQLite transaction and rolls back on an error, panic or failed commit (D23). Resumable description generation applies this guarantee to each result (D163). Scoped Update maps alternate source-root paths to the recorded source, preserving asset identity. Where overlapping source roots use different aliases, it refreshes an existing nested-source row when the selected path has no row of its own. Update checks paths beneath imported source roots without following nested links and rolls back if a scanned mount changes during the command. During `update`, catalogue errors propagate to that transaction; media that passes header probing but fails full decode is skipped before asset fields change. The rescan checks thumbnail derivation and streams a bounded content hash before treating matching size and mtime as unchanged (D70). Import and Update also bound the later full-file read to the observed size plus one byte; a source that changes size during scanning is not ingested and does not change its existing asset (D73). Image bytes are decoded when content changes or a thumbnail needs repair. `dispatch_guarded` also catches panics outside command execution. Sync retains its separate file-replacement protocol.
 
 Import uses exact path and current content-hash checks for duplicates (D66).
 Historical UIDs remain stable after Update and do not suppress reimport of
@@ -153,7 +153,7 @@ Folders rows (D42) use selectable buttons filling the remaining sidebar width, w
 
 Folder browsing (D43) sets `AssetQuery::folder_recursive` for desktop selections. The catalogue query follows `folder.parent_id` with a recursive CTE using `UNION` to deduplicate visited ids and terminate cycles. It filters the selected folder and descendants before ordering/paging, composing with search and other filters. Expansion state does not affect membership. Exact-folder queries remain the API default; the shell holds only selection/expansion state. No schema, command or dependency change.
 
-Asset name/path substring filters and Smart Collection text/camera/lens rules
+Asset name/path/description substring filters and Smart Collection text/camera/lens rules
 use a Rust Unicode case-folding SQLite function registered on each catalogue
 connection (D83/D84). Their predicates remain in SQL before ordering and paging.
 The engine `edit` command skips annotation writes when a requested rating or
@@ -307,27 +307,32 @@ interaction remains valid. Existing engine command dispatch and annotation/repli
 permissions remain authoritative. egui/eframe and kittest remain at 0.37 with the
 existing pinned egui/winit patches; no media dependency revision changes.
 
-### Proposed image analysis (D161)
+### Local descriptions (D161/D163)
 
-Desktop and CLI would invoke the same engine command for explicit, resumable
-analysis of selected assets or a Collection. Reuse verified, oriented catalogue
-previews for captioning and report assets without a usable image. For People,
-evaluate whether preview resolution is sufficient for small faces in group
-photos. Keep decoding in `icatalog-media` and model execution outside the UI.
-Select the native Rust inference runtime after testing model compatibility,
-CPU throughput and static NAS packaging. Browser inference remains open.
+The native `blip` feature enables CPU inference in `icatalog-media`. The
+explicit model setup example downloads pinned BLIP Base weights and a
+tokenizer. Generation uses the local cache and verified, already oriented
+JPEG previews. No original file is opened. The desktop worker and CLI
+dispatch the same `describe` command.
 
-Run inference outside SQLite write transactions. Commit completed results in
-bounded batches and revalidate the asset UID and source content hash before
-writing each result. Record the model and version so reruns can skip current
-results and resume interrupted work. Store generated text as searchable
-derived data alongside the existing caption and imported metadata. See the
-[schema open items](schema.md#4-open-items).
+The engine snapshots asset IDs, UIDs and source hashes under a short read
+transaction. It resolves manual or Smart membership at job start. Model
+loading and inference run outside SQLite transactions. Each result takes
+a fresh writer reservation, checks catalogue and Collection identity,
+asset UID, source and preview hashes, then saves one record. Cancellation
+between images preserves completed results. A retry skips current results
+from the same model and pipeline. The media layer resets decoder state
+between images.
 
-For a synced library, start with analysis on the machine that owns the
-authoritative catalogue. Generated descriptions can then travel in catalogue
-pulls. Face embeddings would live in local analysis storage outside the synced
-SQLite file. See [sync remaining work](sync.md#remaining-work).
+All builds can read descriptions. Catalogue queries match current text
+before counting and paging, and the desktop shows it separately in Details.
+See [storage](schema.md#generated-descriptions-d163) and
+[setup and benchmarking](development.md#local-image-descriptions).
+
+Browser inference and static NAS packaging remain open. For the proposed
+People workflow, evaluate whether preview resolution suffices for small
+faces in group photos. Keep face embeddings in local analysis storage
+outside the synced SQLite file.
 
 ## 8. wasm constraints
 

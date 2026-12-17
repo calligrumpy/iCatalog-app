@@ -323,7 +323,7 @@ fn collection_table(collections: Vec<icatalog_catalog::Collection>) -> Outcome {
     )
 }
 
-fn positive_id(params: &Params, key: &str) -> Result<i64> {
+pub(super) fn positive_id(params: &Params, key: &str) -> Result<i64> {
     let id = params
         .get_i64(key)?
         .ok_or_else(|| EngineError::BadParam(format!("missing required parameter '{key}'")))?;

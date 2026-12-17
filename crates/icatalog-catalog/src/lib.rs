@@ -10,6 +10,8 @@ mod annotation;
 pub use annotation::AnnotationSelection;
 mod category;
 pub use category::{category_name, CATEGORY_NAMES, MAX_LABEL};
+mod description;
+pub use description::Description;
 mod folder;
 mod metadata;
 mod model;
@@ -277,6 +279,7 @@ fn sqlite_literal_path(path: &Path) -> std::path::PathBuf {
 
 fn register_text_search(conn: &Connection) -> Result<()> {
     smart_storage::register(conn)?;
+    description::register(conn)?;
     use caseless::default_case_fold_str;
 
     conn.create_scalar_function(

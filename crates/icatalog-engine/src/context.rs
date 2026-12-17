@@ -251,7 +251,7 @@ impl Context {
         }
     }
 
-    /// Cooperative cancellation for local scans only; other commands ignore it.
+    /// Cooperative cancellation for local scans and description generation.
     pub fn set_cancel_flag(&mut self, flag: Option<Arc<AtomicBool>>) {
         self.cancel = flag;
     }
@@ -370,6 +370,20 @@ impl Context {
         Err(EngineError::Unsupported(
             "catalogue file identity is unavailable on this platform".into(),
         ))
+    }
+
+    /// In-place writes follow the original path even when it is an alias.
+    #[cfg(any(test, all(feature = "blip", not(target_arch = "wasm32"))))]
+    pub(crate) fn verify_in_place_catalogue(&self) -> Result<()> {
+        if self.path == Path::new(":memory:") && self.catalogue_file.is_none() {
+            return Ok(());
+        }
+        if self.catalogue_file != Some(CatalogueFileIdentity::at_path(&self.path)?) {
+            return Err(EngineError::Unsupported(
+                "catalogue file changed during generation; reopen the intended catalogue".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Ensure the pathname still identifies the file associated with this SQLite connection.

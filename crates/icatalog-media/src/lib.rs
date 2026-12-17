@@ -1,6 +1,8 @@
 //! Media decode, metadata extraction and thumbnails (decision D8).
 //! Bytes/seekable reader in, plain data out; depends on no other workspace crate.
 
+#[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
+pub mod blip;
 pub mod clip;
 mod color;
 mod craft_documents;

@@ -457,6 +457,24 @@ fn old_read_only_catalogues_use_connection_local_nodes_without_changing_file_byt
         }
         let before = std::fs::read(&path).unwrap();
         let c = Catalog::open_read_only(&path).unwrap();
+        // The v6 recovery backup predates the preview table.
+        assert_eq!(c.description(1).unwrap(), None);
+        assert_eq!(
+            c.count_assets(&AssetQuery {
+                text_like: Some("a".into()),
+                ..Default::default()
+            })
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            c.count_assets(&AssetQuery {
+                description_like: Some("a".into()),
+                ..Default::default()
+            })
+            .unwrap(),
+            0
+        );
         let rules = c.smart_rules(1).unwrap().unwrap();
         assert_eq!(rules.format.as_deref(), Some("REB"));
         assert_eq!(rules.max_rating, if version == 8 { Some(5) } else { None });

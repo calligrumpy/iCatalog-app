@@ -1,0 +1,280 @@
+use super::*;
+
+#[cfg(feature = "blip")]
+#[test]
+#[ignore = "requires task model:blip, task benchmark:descriptions and release-mode CPU inference"]
+fn real_description_survives_desktop_reopen_and_search() {
+    let fixture = Fixture {
+        dir: tempfile::tempdir().unwrap(),
+    };
+    let originals = fixture.dir.path().join("images");
+    std::fs::create_dir(&originals).unwrap();
+    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/description-images/chelsea.png");
+    let bytes = std::fs::read(sample).unwrap();
+    assert_eq!(
+        icatalog_engine::previews::hash(&bytes),
+        "596aa1e7cb875eb79f437e310381d26b338a81c2da23439704a73c4651e8c4bb"
+    );
+    std::fs::write(originals.join("01.png"), bytes).unwrap();
+    let mut ctx = open_catalogue(&fixture.path()).unwrap();
+    dispatch_guarded(
+        &mut ctx,
+        "import",
+        Params::new().set("path", originals.to_str().unwrap()),
+    )
+    .unwrap();
+    dispatch_guarded(
+        &mut ctx,
+        "previews",
+        Params::new().set("action", "generate"),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(originals).unwrap();
+    drop(ctx);
+
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get_by_label("01.png").click();
+    settle(&mut h);
+    open_asset_menu(&mut h, "01.png");
+    h.get_by_label(descriptions::GENERATE).click();
+    h.run_steps(3);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while h.state().worker.is_some() {
+        assert!(Instant::now() < deadline, "{}", h.state().status);
+        std::thread::sleep(Duration::from_millis(25));
+        h.step();
+    }
+    settle(&mut h);
+    let description = h.state().description.as_ref().unwrap().text.clone();
+    assert!(description.contains("cat"), "{description}");
+    drop(h);
+
+    let mut reopened = fixture.harness([1100.0, 720.0]);
+    let field = reopened.get_by_label(search_control::SEARCH_HELP);
+    field.click();
+    field.type_text(&description);
+    reopened.key_press(egui::Key::Enter);
+    settle(&mut reopened);
+    reopened.get_by_label("01.png").click();
+    settle(&mut reopened);
+    assert!(reopened.query_by_label(&description).is_some());
+}
+
+fn add_description(catalog: &icatalog_catalog::Catalog, text: &str) {
+    let mut asset = catalog.asset(1).unwrap().unwrap();
+    let source = icatalog_media::content_hash(b"synthetic image");
+    asset.content_hash = Some(source.clone());
+    catalog.update_asset(&asset).unwrap();
+    let hash = "a".repeat(64);
+    catalog.store_preview_blob(&hash, None).unwrap();
+    catalog
+        .store_preview(&icatalog_catalog::Preview {
+            asset_id: asset.id,
+            hash: hash.clone(),
+            width: 1,
+            height: 1,
+            source_hash: source.clone(),
+        })
+        .unwrap();
+    catalog
+        .store_description(
+            asset.id,
+            &icatalog_catalog::Description {
+                text: text.into(),
+                model: "fixture".into(),
+                asset_uid: asset.uid,
+                source_hash: source,
+                preview_hash: hash,
+            },
+        )
+        .unwrap();
+}
+
+#[test]
+fn search_and_inspect_generated_text_without_originals_or_model() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let text = "A bicycle next to a tree";
+    add_description(ctx.catalog(), text);
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        for scale in [1.0, 1.5, 2.0] {
+            let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
+            let field = h.get_by_label("Search names, paths and generated descriptions");
+            field.click();
+            field.type_text("BICYCLE");
+            h.key_press(egui::Key::Enter);
+            settle(&mut h);
+            assert_eq!(h.state().assets.len(), 1);
+            h.get_by_label("Red.bmp").click();
+            settle(&mut h);
+            assert!(h.query_by_label("Generated description").is_some());
+            assert!(h
+                .ctx
+                .viewport_rect()
+                .contains_rect(h.get_by_label(text).rect()));
+        }
+    }
+}
+
+#[test]
+fn external_regeneration_refreshes_details_and_keeps_the_keyword_draft() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    add_description(ctx.catalog(), "Old description");
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get_by_label("Red.bmp").click();
+    settle(&mut h);
+    assert!(h.query_by_label("Old description").is_some());
+    h.state_mut().keyword_input = "draft".into();
+    add_description(ctx.catalog(), "New description");
+    h.state_mut().dirty = true;
+    settle(&mut h);
+    assert!(h.query_by_label("Old description").is_none());
+    assert!(h.query_by_label("New description").is_some());
+    assert_eq!(h.state().keyword_input, "draft");
+}
+
+#[cfg(feature = "blip")]
+#[test]
+fn generation_menu_protects_drafts_and_rejects_a_replaced_asset() {
+    for mode in ["Grid", "List"] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.get_by_label(mode).click();
+        settle(&mut h);
+        open_asset_menu(&mut h, "Red.bmp");
+        h.state_mut().keyword_input = "draft".into();
+        h.run_steps(2);
+        assert!(h
+            .get_by_label(descriptions::GENERATE)
+            .accesskit_node()
+            .is_disabled());
+        h.state_mut().keyword_input.clear();
+        h.run_steps(2);
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        ctx.catalog()
+            .connection()
+            .execute("UPDATE asset SET uid='replacement' WHERE id=1", [])
+            .unwrap();
+        h.get_by_label(descriptions::GENERATE).click();
+        settle(&mut h);
+        let result = h.state().last_scan_result.as_ref().unwrap();
+        assert_eq!(result.title, "Description generation failed");
+        assert!(result.details.contains("asset"), "{}", result.details);
+        assert!(ctx.catalog().description(1).unwrap().is_none());
+    }
+}
+
+#[test]
+fn description_progress_can_be_cancelled_in_a_narrow_window() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    let (release, receiver) = std::sync::mpsc::channel();
+    h.state_mut().worker = Some(worker::Worker::blocked_for_test(receiver));
+    h.state_mut().scan_command = Some("describe");
+    h.state_mut().scan_progress = Some(icatalog_engine::ScanProgress {
+        phase: icatalog_engine::ScanPhase::Processing,
+        completed: 4,
+        total: Some(9),
+    });
+    h.run_steps(3);
+    assert!(h
+        .query_by_label("Generating descriptions: 4 of 9")
+        .is_some());
+    let button = h.get_by_label("Cancel generation");
+    assert!(h.ctx.viewport_rect().contains_rect(button.rect()));
+    button.click();
+    h.run_steps(3);
+    assert!(h.state().scan_cancel_requested);
+    assert!(h
+        .get_by_label("Cancel generation")
+        .accesskit_node()
+        .is_disabled());
+    release.send(()).unwrap();
+    settle(&mut h);
+    assert!(h.query_by_label("Cancel generation").is_none());
+}
+
+#[cfg(feature = "blip")]
+#[test]
+fn collection_menu_requires_the_collection_that_was_shown() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let catalog = ctx.catalog();
+    let album = catalog.insert_collection("Album").unwrap();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get_by_label("Album").click_secondary();
+    h.run_steps(3);
+    catalog.delete_collection(album).unwrap();
+    let replacement = catalog.insert_collection("Album").unwrap();
+    assert_eq!(replacement, album);
+    catalog.add_to_collection(replacement, 2).unwrap();
+    h.get_by_label(descriptions::GENERATE).click();
+    settle(&mut h);
+    let result = h.state().last_scan_result.as_ref().unwrap();
+    assert!(
+        result.details.contains("Collection changed"),
+        "{}",
+        result.details
+    );
+    assert!(catalog.description(2).unwrap().is_none());
+}
+
+#[cfg(all(feature = "blip", unix))]
+#[test]
+fn whole_catalogue_generation_rejects_a_replaced_file() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get_by_label("File").click();
+    h.run_steps(3);
+    let replacement = Fixture::new();
+    std::fs::rename(replacement.path(), fixture.path()).unwrap();
+    h.get_by_label(descriptions::ALL).click();
+    settle(&mut h);
+    let result = h.state().last_scan_result.as_ref().unwrap();
+    assert!(
+        result.details.contains("catalogue changed"),
+        "{}",
+        result.details
+    );
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    assert!(ctx.catalog().description(1).unwrap().is_none());
+}
+
+#[cfg(feature = "blip")]
+#[test]
+fn generation_actions_report_unavailable_previews_for_the_requested_scope() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let album = ctx.catalog().insert_collection("Album").unwrap();
+    ctx.catalog().add_to_collection(album, 2).unwrap();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get_by_label("Red.bmp").click();
+    settle(&mut h);
+    h.get_by_label("Blue.bmp").click_modifiers(egui::Modifiers {
+        ctrl: true,
+        ..Default::default()
+    });
+    settle(&mut h);
+    open_asset_menu(&mut h, "Blue.bmp");
+    let generate = |h: &mut Harness<'_, App>, label: &str, count: u32| {
+        h.get_by_label(label).click();
+        settle(h);
+        let result = h.state().last_scan_result.as_ref().unwrap();
+        assert!(
+            result
+                .details
+                .contains(&format!("unavailable previews {count}")),
+            "{}",
+            result.details
+        );
+    };
+    generate(&mut h, descriptions::GENERATE, 2);
+    h.get_by_label("Album").click_secondary();
+    h.run_steps(3);
+    generate(&mut h, descriptions::GENERATE, 1);
+    h.get_by_label("File").click();
+    h.run_steps(3);
+    generate(&mut h, descriptions::ALL, 3);
+}

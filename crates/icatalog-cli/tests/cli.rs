@@ -19,6 +19,31 @@ fn update_check_is_listed_and_rejects_extra_arguments() {
 }
 
 #[test]
+fn description_flags_and_read_only_inspection_reach_the_engine() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("test.icatalog");
+    let name = path.to_str().unwrap();
+    assert!(icatalog(&["init", name]).status.success());
+    let before = std::fs::read(&path).unwrap();
+    let find = icatalog(&["find", name, "dog", "--description-only"]);
+    assert!(find.status.success(), "{}", s(&find.stderr));
+    let missing = icatalog(&["describe", name, "show", "--id", "1"]);
+    assert!(s(&missing.stderr).contains("no such asset"));
+    let batch = icatalog(&["describe", name, "generate", "--all"]);
+    if cfg!(feature = "blip") {
+        assert!(batch.status.success(), "{}", s(&batch.stderr));
+    } else {
+        assert!(s(&batch.stderr).contains("blip feature"));
+    }
+    assert!(
+        !icatalog(&["describe", name, "generate", "--all", "--assets", "1"])
+            .status
+            .success()
+    );
+    assert_eq!(before, std::fs::read(path).unwrap());
+}
+
+#[test]
 fn preview_command_validates_ids_without_creating_or_changing_catalogues() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("preview.icatalog");

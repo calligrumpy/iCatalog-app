@@ -2122,7 +2122,7 @@ to confirm GitHub serves that release.
 
 ## D161 — Local image descriptions and People
 
-**Status:** Proposed. The roadmap puts descriptions first, followed by People.
+**Status:** D163 implements the first local description prototype. People remains proposed.
 Hosted captioning is optional and depends on what the local prototype shows.
 
 Start with downloadable local model weights so captioning can run offline
@@ -2144,7 +2144,7 @@ replicas once their representation and edit rules are defined.
 If hosted captioning is added, require the user to choose it for a batch.
 Send resized image pixels without embedded metadata and keep credentials
 outside the catalogue and sync settings. Surface provider usage costs before
-submission. See [proposed image analysis](architecture.md#proposed-image-analysis-d161).
+submission. See [local descriptions](architecture.md#local-descriptions-d161d163).
 
 
 ## D162 — Incremental catalogue pulls (2026-12-15)
@@ -2161,3 +2161,18 @@ Full pulls cover older peers, first sync, clones, small estimated savings and
 expired or superseded snapshots. The transfer uses the existing authentication
 and SQLite model. The NAS still prepares a full snapshot. See
 [the protocol and limits](sync.md#incremental-catalogue-transfer-d162).
+
+## D163 — Searchable BLIP Base prototype (2026-12-17)
+
+Use an opt-in native Candle CPU build for English caption generation. The
+owner chose CLI and desktop generation, catalogue storage and preview-only
+input. Missing or invalid previews are reported and skipped. Start with BLIP
+Base on Apple Silicon and use a repeatable retrieval benchmark for later
+model and NAS comparisons.
+
+Store one current result per asset using the existing metadata mechanism
+and pull-only sync. Keep the imported caption separate. Include descriptions
+in general search and provide a CLI description-only filter. Snapshot the
+selection, release the reader for inference and commit each verified result
+individually so cancellation and failure allow resumption. See the
+[prototype workflow](development.md#local-image-descriptions).

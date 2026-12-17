@@ -29,7 +29,10 @@ fn view_toolbar_icons_keep_keyboard_activation_and_catalogue_selection() {
             settle(&mut h);
             assert!(h.state().view_mode == mode);
             assert_eq!(h.state().selection.primary, Some(1));
-            assert!(h.get_by_label("Search name or path").rect().is_positive());
+            assert!(h
+                .get_by_label(search_control::SEARCH_HELP)
+                .rect()
+                .is_positive());
         }
     }
 }

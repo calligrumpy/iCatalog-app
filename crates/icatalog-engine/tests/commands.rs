@@ -62,7 +62,8 @@ fn ids() {
             "source",
             "folder",
             "previews",
-            "preview"
+            "preview",
+            "describe"
         ]
     );
 }

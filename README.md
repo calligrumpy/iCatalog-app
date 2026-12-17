@@ -8,7 +8,8 @@
 
 ## Features
 
-- **Organise and find media.** Import directories into a source and folder tree, browse thumbnails or a list, search by name and path, and filter by metadata, ratings, categories, keywords and Collections. Rescan with **Update** when files change.
+- **Organise and find media.** Import directories into a source and folder tree, browse thumbnails or a list, search by name, path and generated description, and filter by metadata, ratings, categories, keywords and Collections. Rescan with **Update** when files change.
+- **Try local image descriptions.** The [BLIP prototype](docs/development.md#local-image-descriptions) generates searchable English text from stored previews on your computer. Generation requires a feature-enabled build and a one-time model download.
 - **Keep your edits in the catalogue.** Add ratings, one of ten color categories and keywords without changing the original files. Manual Collections group chosen assets; Smart Collections use nested All/Any rules and show a live match preview.
 - **Browse useful previews.** iCatalog stores grid thumbnails and can generate larger JPEG previews. It supports common raster formats, camera RAW previews and selected creative documents; [the media support guide](docs/media-support.md) lists the exact coverage and limits.
 - **Work locally or with a NAS.** A standalone catalogue needs no server. For a shared library, each computer has a local SQLite copy, while an optional NAS service supplies catalogue updates and receives annotation and Collection edits. Sync is explicit and reports conflicts for recovery.

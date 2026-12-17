@@ -1,4 +1,6 @@
 //! Model selection and verified local file access for native CPU inference.
+pub(crate) mod constants;
+
 use crate::{blip, florence2, MediaError, Result};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -145,6 +147,35 @@ impl ModelFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use constants::*;
+
+    #[test]
+    #[ignore = "requires the tokenizers from task model:blip and task model:florence2"]
+    fn caption_inputs_match_the_pinned_tokenizers() {
+        let tokenizer = |model: Model| {
+            let mut bytes = Vec::new();
+            let [file, _] = model.files();
+            file.stage(model, &mut bytes).unwrap();
+            tokenizers::Tokenizer::from_bytes(bytes).unwrap()
+        };
+        let blip = tokenizer(Model::Blip);
+        // The decoder token is the first extra ID after the BERT vocabulary.
+        assert_eq!(BLIP_DECODER_START as usize, blip.get_vocab_size(false));
+        assert_eq!(blip.token_to_id("[SEP]"), Some(BLIP_SEP));
+
+        let florence = tokenizer(Model::Florence2);
+        let prompt = florence
+            .encode(FLORENCE2_DETAILED_CAPTION_PROMPT, true)
+            .unwrap();
+        let ids = prompt.get_ids();
+        assert_eq!(ids.first(), Some(&FLORENCE2_BOS));
+        assert_eq!(ids.last(), Some(&FLORENCE2_EOS));
+        assert_eq!(
+            florence.decode(ids, true).unwrap(),
+            FLORENCE2_DETAILED_CAPTION_PROMPT
+        );
+    }
+
     #[test]
     fn checks_size_and_digest_before_reading_model_data() {
         let dir = tempfile::tempdir().unwrap();

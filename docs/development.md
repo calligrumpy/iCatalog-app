@@ -363,6 +363,11 @@ weights copy. Florence-2 verifies its weights in memory. The original
 `blip` feature and `ui:blip` task enable both models.
 Generation runs offline and uses only verified, oriented stored previews.
 
+For model maintenance, edit [caption constants](../crates/icatalog-media/src/caption_model/constants.rs).
+Florence-2 uses a detailed caption prompt. BLIP starts with a decoder token
+and no text prefix. If you change the inputs, bump that model's `MODEL_ID`
+pipeline suffix so generation recognises results from the previous version.
+
 ```sh
 task model:florence2
 task cli:previews -- photos.icatalog generate

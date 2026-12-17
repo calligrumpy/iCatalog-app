@@ -3,6 +3,7 @@
 mod text;
 mod vision;
 
+use crate::caption_model::constants::FLORENCE2_DETAILED_CAPTION_PROMPT;
 use crate::caption_model::{Model, ModelFile};
 use crate::{MediaError, Result};
 use candle_core::{DType, Device};
@@ -39,9 +40,8 @@ impl Florence {
         let mut bytes = Vec::new();
         TOKENIZER.stage(Model::Florence2, &mut bytes)?;
         let tokenizer = Tokenizer::from_bytes(bytes).map_err(model_error)?;
-        // The processor expands <DETAILED_CAPTION> before BART tokenization.
         let prompt = tokenizer
-            .encode("Describe in detail what is shown in the image.", true)
+            .encode(FLORENCE2_DETAILED_CAPTION_PROMPT, true)
             .map_err(model_error)?
             .get_ids()
             .to_vec();

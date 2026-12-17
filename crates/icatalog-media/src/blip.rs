@@ -1,4 +1,5 @@
 //! Local, CPU-only image descriptions from verified, oriented RGBA previews.
+use crate::caption_model::constants::{BLIP_DECODER_START, BLIP_SEP};
 pub use crate::caption_model::ModelFile;
 use std::path::PathBuf;
 
@@ -76,16 +77,14 @@ impl Blip {
     }
 
     fn generate(&mut self, image: &Tensor) -> candle_core::Result<Vec<u32>> {
-        const START: u32 = 30522;
-        const END: u32 = 102;
         let features = image.apply(self.model.vision_model())?;
         let mut ids = Vec::new();
-        let mut token = START;
+        let mut token = BLIP_DECODER_START;
         for _ in 0..32 {
             let input = Tensor::new(&[[token]], &Device::Cpu)?;
             let logits = self.model.text_decoder().forward(&input, &features)?;
             token = logits.flatten_all()?.argmax(0)?.to_scalar::<u32>()?;
-            if token == END {
+            if token == BLIP_SEP {
                 break;
             }
             ids.push(token);

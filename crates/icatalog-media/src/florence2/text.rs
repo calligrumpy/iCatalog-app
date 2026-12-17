@@ -1,5 +1,6 @@
 //! Florence-2 Base FT uses a six-layer BART encoder and decoder with shared
 //! token embeddings. We process one image at a time, without padding.
+use crate::caption_model::constants::{FLORENCE2_BOS, FLORENCE2_EOS};
 use candle_core::{Device, Result, Tensor};
 use candle_nn::{embedding, layer_norm, linear, Embedding, LayerNorm, Linear, VarBuilder};
 
@@ -8,7 +9,6 @@ const HEADS: usize = 12;
 const HEAD_DIM: usize = WIDTH / HEADS;
 const VOCAB: usize = 51_289;
 const LAYERS: usize = 6;
-const EOS: u32 = 2;
 
 struct KeysValues {
     keys: Tensor,
@@ -204,7 +204,7 @@ impl Language {
         // A forced start token follows the decoder seed. Bound greedy
         // decoding and suppress repeated trigrams per the checkpoint config.
         let mut ids = Vec::new();
-        let mut token = EOS;
+        let mut token = FLORENCE2_EOS;
         for position in 0..96 {
             let input = Tensor::new(&[token], &Device::Cpu)?.apply(&self.shared)?;
             let mut x = self.decoder_positions.add(&input, position)?;
@@ -212,13 +212,13 @@ impl Language {
                 x = layer.step(&x, state)?;
             }
             if position == 0 {
-                token = 0;
+                token = FLORENCE2_BOS;
                 continue;
             }
             let logits = (x.matmul(&self.shared.embeddings().t()?)? + &self.bias)?;
             let mut scores = logits.squeeze(0)?.to_vec1::<f32>()?;
             token = next_token(&ids, &mut scores)?;
-            if token == EOS {
+            if token == FLORENCE2_EOS {
                 break;
             }
             ids.push(token);

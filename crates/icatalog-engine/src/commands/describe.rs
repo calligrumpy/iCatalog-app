@@ -18,7 +18,13 @@ impl Command for Describe {
                 name: "action",
                 required: true,
                 positional: true,
-                doc: "generate (requires BLIP) | show",
+                doc: "generate (requires the blip feature) | show",
+            },
+            ParamSpec {
+                name: "model",
+                required: false,
+                positional: false,
+                doc: "blip (default) or florence2. Generating with another model replaces each successfully processed description",
             },
             ParamSpec {
                 name: "id",
@@ -71,6 +77,7 @@ impl Command for Describe {
         match params.require("action")? {
             "show" => {
                 if [
+                    "model",
                     "assets",
                     "collection",
                     "all",
@@ -97,7 +104,7 @@ impl Command for Describe {
                     None => Outcome::text("No current generated description."),
                 })
             }
-            "generate" => generate_blip(ctx, params),
+            "generate" => generate_descriptions(ctx, params),
             _ => Err(EngineError::BadParam(
                 "describe expects generate or show".into(),
             )),
@@ -121,8 +128,8 @@ fn check_catalogue(ctx: &Context, params: &Params) -> Result<String> {
 #[cfg(any(test, all(feature = "blip", not(target_arch = "wasm32"))))]
 mod generation;
 #[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
-use generation::generate_blip;
+use generation::generate_descriptions;
 #[cfg(not(all(feature = "blip", not(target_arch = "wasm32"))))]
-fn generate_blip(_ctx: &mut Context, _params: &Params) -> Result<Outcome> {
-    Err(EngineError::Unsupported("Generation requires the blip feature. Run task model:blip and task cli:describe -- <catalogue> generate <selection>.".into()))
+fn generate_descriptions(_ctx: &mut Context, _params: &Params) -> Result<Outcome> {
+    Err(EngineError::Unsupported("Generation requires the blip feature. Use task model:blip or task model:florence2, then task cli:describe -- <catalogue> generate <selection> --model <name>.".into()))
 }

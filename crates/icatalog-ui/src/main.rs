@@ -409,6 +409,7 @@ struct App {
     view_mode: ViewMode,
     workspace: workspace::Controller,
     appearance: appearance::Controller,
+    description_model: descriptions::Model,
     applications: applications::Controller,
     recent: recent::Controller,
     original_picker_asset: Option<(i64, String)>,
@@ -863,6 +864,7 @@ impl App {
             view_mode: ViewMode::Grid,
             workspace: workspace::Controller::default(),
             appearance: appearance::Controller::default(),
+            description_model: descriptions::Model::default(),
             applications: applications::Controller::default(),
             recent: recent::Controller::default(),
             original_picker_asset: None,
@@ -1861,6 +1863,7 @@ impl App {
         }
         next.workspace = std::mem::take(&mut self.workspace);
         next.appearance = std::mem::take(&mut self.appearance);
+        next.description_model = self.description_model;
         next.protect_launch = self.protect_launch;
         next.apply_media_protection();
         next.applications = std::mem::take(&mut self.applications);
@@ -2502,6 +2505,7 @@ impl App {
                                         self.can_describe(),
                                         egui::Button::new(descriptions::GENERATE),
                                     )
+                                    .on_hover_text(self.description_model.help())
                                     .clicked()
                             {
                                 let mut params = Params::new();
@@ -4162,6 +4166,7 @@ impl eframe::App for App {
                                     self.can_describe(),
                                     egui::Button::new(descriptions::ALL),
                                 )
+                                .on_hover_text(self.description_model.help())
                                 .clicked()
                         {
                             ui.close();

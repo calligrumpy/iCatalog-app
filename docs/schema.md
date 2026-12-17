@@ -313,8 +313,9 @@ One `metadata_raw` row per described asset uses scheme `description`, key
 revision and pipeline version), `asset_uid`, `source_hash` and `preview_hash`.
 Reads ignore malformed, oversized or stale records. Source hashes must match
 both asset and preview, and the preview hash and asset UID must match their
-current rows. A new result replaces this derived row independently of
-`annotation.caption`. Existing triggers advance generation, block replica
+current rows. A successful model switch (D164) replaces this derived row
+for the asset, leaving `annotation.caption` unchanged. There is no per-model
+history. Existing triggers advance generation, block replica
 writes and cascade asset deletion. Schema v11 needs no migration.
 
 General text searches include the description via the metadata primary key

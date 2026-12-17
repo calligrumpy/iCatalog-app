@@ -5,20 +5,26 @@ use crate::{Context, EngineError, Outcome, Params, PreviewImage, Result, ScanPha
 use icatalog_catalog::{AssetQuery, Description};
 
 #[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
-pub(super) fn generate_blip(ctx: &mut Context, params: &Params) -> Result<Outcome> {
-    use icatalog_media::blip::{Blip, MODEL_ID};
-    let mut model = None;
-    generate(ctx, params, MODEL_ID, |image| {
-        let blip = match &mut model {
-            Some(blip) => blip,
-            None => {
-                model.insert(Blip::load().map_err(|e| EngineError::Unsupported(e.to_string()))?)
-            }
+pub(super) fn generate_descriptions(ctx: &mut Context, params: &Params) -> Result<Outcome> {
+    use icatalog_media::caption_model::Model;
+    let model = Model::parse(params.get("model").unwrap_or("blip"))
+        .map_err(|_| EngineError::BadParam("choose --model blip or florence2".into()))?;
+    let mut loaded = None;
+    generate(ctx, params, model.id(), |image| {
+        let captioner = match &mut loaded {
+            Some(captioner) => captioner,
+            None => loaded.insert(
+                model
+                    .load()
+                    .map_err(|e| EngineError::Unsupported(e.to_string()))?,
+            ),
         };
-        blip.caption(image.width, image.height, &image.rgba)
+        captioner
+            .caption(image.width, image.height, &image.rgba)
             .map_err(|e| {
                 EngineError::Unsupported(format!(
-                    "BLIP could not describe asset {}: {e}",
+                    "{} could not describe asset {}: {e}",
+                    model.key(),
                     image.asset_id
                 ))
             })
@@ -161,7 +167,7 @@ fn generate(
         if ctx.check_cancelled().is_err() {
             return Ok(counts.summary(true));
         }
-        if let Some(image) = prepare(ctx, target, model, &mut counts)? {
+        if let Some((image, previous)) = prepare(ctx, target, model, &mut counts)? {
             let (id, uid, source_hash) = target;
             let text = caption(&image)?;
             let description = Description {
@@ -174,7 +180,14 @@ fn generate(
                 preview_hash: image.hash,
             };
             run_atomic_with_lock(ctx, "describe", true, |ctx| {
-                publish(ctx, &selection, *id, &description, &mut counts)
+                publish(
+                    ctx,
+                    &selection,
+                    *id,
+                    previous.as_ref(),
+                    &description,
+                    &mut counts,
+                )
             })?;
         }
         report(ctx, (index as u64).saturating_add(1));
@@ -187,7 +200,7 @@ fn prepare(
     (id, uid, hash): &Target,
     model: &str,
     counts: &mut Counts,
-) -> Result<Option<PreviewImage>> {
+) -> Result<Option<(PreviewImage, Option<Description>)>> {
     let Some(asset) = ctx
         .catalog()
         .asset(*id)?
@@ -196,11 +209,8 @@ fn prepare(
         counts.changed += 1;
         return Ok(None);
     };
-    if ctx
-        .catalog()
-        .description(*id)?
-        .is_some_and(|d| d.model == model)
-    {
+    let previous = ctx.catalog().description(*id)?;
+    if previous.as_ref().is_some_and(|d| d.model == model) {
         counts.current += 1;
         return Ok(None);
     }
@@ -209,7 +219,7 @@ fn prepare(
             && previews::current_generator(ctx, &reference)?
         {
             match preview::read_image(ctx, asset.name, reference) {
-                Ok(image) => return Ok(Some(image)),
+                Ok(image) => return Ok(Some((image, previous))),
                 Err(
                     EngineError::Unsupported(_)
                     | EngineError::CorruptPreview
@@ -228,6 +238,7 @@ fn publish(
     ctx: &Context,
     selection: &Selection,
     id: i64,
+    previous: Option<&Description>,
     description: &Description,
     counts: &mut Counts,
 ) -> Result<()> {
@@ -254,14 +265,18 @@ fn publish(
         p.hash != description.preview_hash || p.source_hash != description.source_hash
     }) {
         counts.changed += 1;
-    } else if catalog
-        .description(id)?
-        .is_some_and(|d| d.model == description.model)
-    {
-        counts.current += 1;
     } else {
-        catalog.store_description(id, description)?;
-        counts.generated += 1;
+        // Another worker may have published a different model while we
+        // decoded this preview. Preserve its result and report the change.
+        let current = catalog.description(id)?;
+        match current.as_ref() {
+            Some(d) if d.model == description.model => counts.current += 1,
+            result if result != previous => counts.changed += 1,
+            _ => {
+                catalog.store_description(id, description)?;
+                counts.generated += 1;
+            }
+        }
     }
     Ok(())
 }

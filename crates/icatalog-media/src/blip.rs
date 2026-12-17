@@ -1,13 +1,11 @@
 //! Local, CPU-only image descriptions from verified, oriented RGBA previews.
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::path::{Path, PathBuf};
+pub use crate::caption_model::ModelFile;
+use std::path::PathBuf;
 
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::blip::{BlipForConditionalGeneration, Config};
 use image::{imageops, ImageBuffer, Rgba};
-use sha2::{Digest, Sha256};
 use tokenizers::Tokenizer;
 
 use crate::{MediaError, Result};
@@ -17,16 +15,7 @@ pub const MODEL_ID: &str =
     "Salesforce/blip-image-captioning-base@82a37760796d32b1411fe092ab5d4e227313294b:cpu-v1";
 
 pub fn model_dir() -> PathBuf {
-    std::env::var_os("ICATALOG_BLIP_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/blip"))
-}
-
-/// The downloader and the offline loader enforce the same revision and digests.
-pub struct ModelFile {
-    pub name: &'static str,
-    pub size: u64,
-    sha256: &'static str,
+    crate::caption_model::Model::Blip.directory()
 }
 
 pub const WEIGHTS: ModelFile = ModelFile {
@@ -41,52 +30,6 @@ pub const TOKENIZER: ModelFile = ModelFile {
     sha256: "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
 };
 
-impl ModelFile {
-    pub fn verify(&self, path: &Path) -> io::Result<()> {
-        self.copy_verified(path, io::sink())
-    }
-
-    fn copy_verified(&self, path: &Path, mut output: impl Write) -> io::Result<()> {
-        let metadata = path.symlink_metadata()?;
-        if !metadata.is_file() || metadata.len() != self.size {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "unexpected model file type or size",
-            ));
-        }
-        let mut digest = Sha256::new();
-        let input = File::open(path)?.take(self.size.saturating_add(1));
-        let mut reader = BufReader::with_capacity(128 * 1024, input);
-        loop {
-            let bytes = reader.fill_buf()?;
-            if bytes.is_empty() {
-                break;
-            }
-            digest.update(bytes);
-            output.write_all(bytes)?;
-            let count = bytes.len();
-            reader.consume(count);
-        }
-        if reader.get_ref().limit() != 1 || format!("{:x}", digest.finalize()) != self.sha256 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "model checksum mismatch",
-            ));
-        }
-        Ok(())
-    }
-
-    fn stage(&self, directory: &Path, output: impl Write) -> Result<()> {
-        let path = directory.join(self.name);
-        self.copy_verified(&path, output).map_err(|e| {
-            MediaError::Unsupported(format!(
-                "BLIP file {}: {e}. Run `task model:blip` to check the model and install missing files.",
-                path.display()
-            ))
-        })
-    }
-}
-
 fn model_error(error: impl std::fmt::Display) -> MediaError {
     MediaError::Decode(format!("BLIP: {error}"))
 }
@@ -99,14 +42,14 @@ pub struct Blip {
 impl Blip {
     /// Load only the pinned model from the local cache. Never contacts the network.
     pub fn load() -> Result<Self> {
-        let dir = model_dir();
+        let model = crate::caption_model::Model::Blip;
         let mut tokenizer_bytes = Vec::new();
-        TOKENIZER.stage(&dir, &mut tokenizer_bytes)?;
+        TOKENIZER.stage(model, &mut tokenizer_bytes)?;
         let tokenizer = Tokenizer::from_bytes(tokenizer_bytes).map_err(model_error)?;
         // Candle reopens the path for each tensor. Only give it the private
         // copy whose bytes were hashed while streaming from the shared cache.
         let mut staged = tempfile::NamedTempFile::new().map_err(model_error)?;
-        WEIGHTS.stage(&dir, &mut staged)?;
+        WEIGHTS.stage(model, &mut staged)?;
         let weights =
             VarBuilder::from_pth(staged.path(), DType::F32, &Device::Cpu).map_err(model_error)?;
         // Base shares the text architecture and patch size of Large, but uses
@@ -202,25 +145,5 @@ mod tests {
         assert!((pixels[0] - 1.9303).abs() < 0.001);
         assert!((pixels[384 * 384] + 1.7521).abs() < 0.001);
         assert!((pixels[2 * 384 * 384] + 1.4802).abs() < 0.001);
-    }
-
-    #[test]
-    fn checks_size_and_digest_before_reading_model_data() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = ModelFile {
-            name: "fixture",
-            size: 3,
-            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        };
-        let path = dir.path().join(file.name);
-        for bytes in ["", "ab", "abcd", "abd"] {
-            std::fs::write(&path, bytes).unwrap();
-            assert!(file.verify(&path).is_err());
-        }
-        std::fs::write(&path, "abc").unwrap();
-        let mut staged = Vec::new();
-        file.stage(dir.path(), &mut staged).unwrap();
-        std::fs::write(path, "xyz").unwrap();
-        assert_eq!(staged, b"abc");
     }
 }

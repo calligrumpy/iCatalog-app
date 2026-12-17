@@ -3,9 +3,13 @@
 
 #[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
 pub mod blip;
+#[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
+pub mod caption_model;
 pub mod clip;
 mod color;
 mod craft_documents;
+#[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
+pub mod florence2;
 mod prepare;
 pub mod procreate;
 pub mod ptg;

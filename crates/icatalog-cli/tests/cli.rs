@@ -32,9 +32,20 @@ fn description_flags_and_read_only_inspection_reach_the_engine() {
     let batch = icatalog(&["describe", name, "generate", "--all"]);
     if cfg!(feature = "blip") {
         assert!(batch.status.success(), "{}", s(&batch.stderr));
+        for model in ["blip", "florence2", "unknown"] {
+            let result = icatalog(&["describe", name, "generate", "--all", "--model", model]);
+            assert_eq!(
+                result.status.success(),
+                model != "unknown",
+                "{}",
+                s(&result.stderr)
+            );
+        }
     } else {
         assert!(s(&batch.stderr).contains("blip feature"));
     }
+    let show = icatalog(&["describe", name, "show", "--id", "1", "--model", "blip"]);
+    assert!(s(&show.stderr).contains("show requires only"));
     assert!(
         !icatalog(&["describe", name, "generate", "--all", "--assets", "1"])
             .status

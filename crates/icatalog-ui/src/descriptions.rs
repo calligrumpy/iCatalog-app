@@ -4,6 +4,45 @@ use super::{App, Params};
 pub(super) const ALL: &str = "Generate descriptions for all images";
 pub(super) const GENERATE: &str = "Generate descriptions";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Model {
+    #[default]
+    Blip,
+    Florence,
+}
+
+impl Model {
+    pub(super) fn id(self) -> &'static str {
+        match self {
+            Self::Blip => "blip",
+            Self::Florence => "florence2",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Blip => "BLIP Base",
+            Self::Florence => "Florence-2 Base FT",
+        }
+    }
+
+    pub(super) fn settings(&mut self, ui: &mut egui::Ui) {
+        ui.label("Local image description model");
+        for model in [Self::Blip, Self::Florence] {
+            ui.radio_value(self, model, model.label());
+        }
+        ui.small("This choice applies to all catalogues until you quit. Choosing a model does not start generation.");
+        ui.label("When you generate with a different model, each new description replaces the previous one for that image.");
+    }
+
+    pub(super) fn help(self) -> String {
+        format!(
+            "Use {} with stored previews. Change the model in Settings → Descriptions.",
+            self.label()
+        )
+    }
+}
+
 impl App {
     pub(super) fn can_describe(&self) -> bool {
         cfg!(feature = "blip")
@@ -32,7 +71,7 @@ impl App {
         };
         if ui
             .add_enabled(self.can_describe(), egui::Button::new(GENERATE))
-            .on_hover_text("Use stored previews for the selected images")
+            .on_hover_text(self.description_model.help())
             .clicked()
         {
             self.describe(super::selection_edit_params(
@@ -50,6 +89,7 @@ impl App {
         }
         params
             .set("action", "generate")
+            .set("model", self.description_model.id())
             .set("catalogue-id", &self.sync_preferences.catalogue_id);
         self.run_command("describe", &params);
     }

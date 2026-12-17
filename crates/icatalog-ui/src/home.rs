@@ -10,6 +10,7 @@ pub(super) struct Home {
     recent: recent::Controller,
     workspace: workspace::Controller,
     appearance: appearance::Controller,
+    description_model: descriptions::Model,
     protect_launch: bool,
     applications: applications::Controller,
     pub(super) status: String,
@@ -29,6 +30,7 @@ impl Home {
             recent: std::mem::take(&mut app.recent),
             workspace: std::mem::take(&mut app.workspace),
             appearance: std::mem::take(&mut app.appearance),
+            description_model: app.description_model,
             protect_launch: app.protect_launch,
             applications: std::mem::take(&mut app.applications),
             status: "Closed catalogue.".into(),
@@ -54,6 +56,7 @@ impl Home {
             recent,
             workspace: workspace::Controller::default(),
             appearance: appearance::Controller::default(),
+            description_model: descriptions::Model::default(),
             protect_launch: false,
             applications: applications::Controller::default(),
             status: String::new(),
@@ -77,6 +80,7 @@ impl Home {
             recent: recent::Controller::load_default(),
             workspace: workspace::Controller::load_default(),
             appearance,
+            description_model: descriptions::Model::default(),
             protect_launch,
             applications: applications::Controller::load_default(),
             status: String::new(),
@@ -149,6 +153,7 @@ impl Home {
         }
         app.workspace = std::mem::take(&mut self.workspace);
         app.appearance = std::mem::take(&mut self.appearance);
+        app.description_model = self.description_model;
         app.protect_launch = self.protect_launch;
         app.apply_media_protection();
         app.applications = std::mem::take(&mut self.applications);
@@ -486,6 +491,7 @@ mod tests {
                     menu_events,
                 );
                 app.recent.record(&opened).unwrap();
+                app.description_model = descriptions::Model::Florence;
                 Desktop::Catalogue(Box::new(app))
             });
         harness.get_by_label("File").click();
@@ -505,6 +511,7 @@ mod tests {
         assert!(matches!(harness.state(), Desktop::Catalogue(_)));
         if let Desktop::Catalogue(app) = harness.state() {
             assert_eq!(app.path, path);
+            assert_eq!(app.description_model, descriptions::Model::Florence);
         }
     }
 

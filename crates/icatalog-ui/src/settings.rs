@@ -9,6 +9,7 @@ pub(super) enum Section {
     Appearance,
     Sync,
     Applications,
+    Descriptions,
 }
 
 pub(super) struct Dialog {
@@ -95,12 +96,16 @@ impl App {
                     ui.selectable_value(&mut dialog.section, Section::Appearance, "Appearance");
                     ui.selectable_value(&mut dialog.section, Section::Sync, "Sync — current catalogue");
                     ui.selectable_value(&mut dialog.section, Section::Applications, "Applications");
+                    if cfg!(feature = "blip") {
+                        ui.selectable_value(&mut dialog.section, Section::Descriptions, "Descriptions");
+                    }
                 });
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .max_height((ctx.content_rect().height() - 190.0).max(100.0))
                     .show(ui, |ui| {
                         match dialog.section {
+                            Section::Descriptions => self.description_model.settings(ui),
                             Section::Appearance => {
                                 ui.label("Appearance on this computer");
                                 ui.small("Applies to every catalogue. Changes are saved immediately.");

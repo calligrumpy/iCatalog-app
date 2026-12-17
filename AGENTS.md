@@ -96,7 +96,7 @@ Requirements: start and update a catalogue from a CLI, and install that CLI on a
 | `init` / `new <catalogue>` | Create an empty SQLite catalogue |
 | `open <catalogue>` | Open/validate an existing catalogue and print a summary (and later launch the GUI on it); only `init` creates a missing CLI catalogue |
 | `check-updates` | D142: explicitly compare published GitHub releases with the installed version without a catalogue; report a releases link, with no automatic check or install |
-| `import <catalogue> <path>` | EXISTS for raster directories (D13); legacy `.ivc` not built. Import a photo/media directory (creating a source and mirroring its directory tree into folders, grouped under a device in the UI; `--kind local\|optical\|removable\|network`), or a legacy `.ivc`/`.mpcatalog` (via crate `ivc`) |
+| `import <catalogue> --path <path>` | EXISTS for raster directories (D13); legacy `.ivc` not built. Import a photo/media directory (creating a source and mirroring its directory tree into folders, grouped under a device in the UI; `--kind local\|optical\|removable\|network`), or a legacy `.ivc`/`.mpcatalog` (via crate `ivc`) |
 | `list` / `find <query>` | Browse and search items (name, path, generated description, keyword, rating, category, date); substring searches handle Unicode case variants (D83); `find --rating 0` includes all assets and `--label 0` includes assets without annotations |
 | `update <catalogue> [--path <dir>]` | EXISTS (D14): rescan folders for added/changed/missing files |
 | `source <catalogue> <action>` | EXISTS (D143): list/show imported roots, rename, relink with verified originals, or forget and keep/remove catalogue entries. Relink and Forget require preview confirmation. Desktop Folders → Manage Sources… uses the same commands. |
@@ -106,7 +106,7 @@ Requirements: start and update a catalogue from a CLI, and install that CLI on a
 | `collection <catalogue> <action>` | EXISTS (D25/D35/D36/D37/D38/D125): manual and Smart Collections; `list`, `create --name <name>`, `create-smart --name <name> <rules>`, `preview-smart <rules>` (read-only count/summary, D37), `rename --id <collection> --name <name>`, `delete --id <collection>`, `rules --id <collection>`, `set-rules --id <collection> [--name <name>] <rules>`, `show --id <collection>`, `add/remove --id <collection> --asset <asset>` (manual only); `list`/`find --collection <id>` browse members |
 | `previews <catalogue> status\|generate\|external\|embed` | EXISTS (D20/D44): generate oriented 1920-pixel JPEG previews and convert embedded/external storage |
 | `preview <catalogue> --id <asset>` | EXISTS (D101): verify and decode a stored preview; CLI prints its details, desktop displays pixels |
-| `describe <catalogue> generate/show` | D163 prototype. Generate locally for selected IDs, a Collection or all images with the native `blip` feature. All builds support show and `find --description-only`. |
+| `describe <catalogue> generate/show` | D163/D164 prototype. Generate locally for selected IDs, a Collection or all images with the native `blip` feature. Choose `--model blip` (default) or `--model florence2`. All builds support show and `find --description-only`. |
 | `clone <catalogue> --url <server>` | EXISTS (D45): download and validate a new local replica, ready for edits; refuses existing destinations |
 | `sync` | EXISTS (D20/D44): push user-edit deltas and pull the NAS catalogue; `--preview <sha>` fetches one referenced preview |
 | `sync-check` | EXISTS (D99): inspect server reachability/generation, pending edits and durable conflicts |
@@ -150,7 +150,8 @@ Priorities: format knowledge first (tracked in `ivc-file-research/AGENTS.md`), t
 4. egui browser (desktop shell EXISTS in `icatalog-ui`, D15; wasm later).
 
 [Searchable local descriptions](docs/development.md#local-image-descriptions) exist
-as a native BLIP prototype (D161/D163). Use `task model:blip`, `task cli:describe`,
+as a native BLIP Base and Florence-2 Base FT prototype (D161/D163/D164).
+Use `task model:blip` or `task model:florence2`, then `task cli:describe`,
 `task ui:blip` and `task benchmark:descriptions`. Generate on authoritative or
 standalone catalogues using verified previews. Replicas receive descriptions
 in pulls. People and hosted analysis remain proposals.

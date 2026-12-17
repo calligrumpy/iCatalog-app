@@ -120,6 +120,29 @@ fn smart_batch_retries_after_a_failed_write_and_regenerates_for_a_new_model() {
 }
 
 #[test]
+fn a_failed_switch_or_concurrent_generation_preserves_the_saved_description() {
+    let (_root, mut ctx) = fixture();
+    let mut writer = Context::open_existing(ctx.path()).unwrap();
+    let mut params = Params::new();
+    params.set("assets", "1");
+    let summary = generate(&mut ctx, &params, "blip", |_| {
+        generate(&mut writer, &params, "florence2", |_| Ok("First".into()))?;
+        Ok("Late".into())
+    })
+    .unwrap();
+    assert!(summary.render().contains("changed assets 1"));
+    let before = ctx.catalog().generation().unwrap();
+    assert!(generate(&mut ctx, &params, "blip", |_| {
+        Err(EngineError::Unsupported("Unavailable weights".into()))
+    })
+    .is_err());
+    assert_eq!(ctx.catalog().generation().unwrap(), before);
+    let saved = ctx.catalog().description(1).unwrap().unwrap();
+    assert_eq!(saved.model, "florence2");
+    assert_eq!(saved.text, "First");
+}
+
+#[test]
 fn concurrent_replacement_during_inference_cannot_receive_the_old_result() {
     let (_root, mut ctx) = fixture();
     let writer = Context::open_existing(ctx.path()).unwrap();

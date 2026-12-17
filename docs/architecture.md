@@ -307,11 +307,14 @@ interaction remains valid. Existing engine command dispatch and annotation/repli
 permissions remain authoritative. egui/eframe and kittest remain at 0.37 with the
 existing pinned egui/winit patches; no media dependency revision changes.
 
-### Local descriptions (D161/D163)
+### Local descriptions (D161/D163/D164)
 
 The native `blip` feature enables CPU inference in `icatalog-media`. The
-explicit model setup example downloads pinned BLIP Base weights and a
-tokenizer. Generation uses the local cache and verified, already oriented
+explicit setup example verifies pinned weights and a tokenizer for each
+model. BLIP Base uses Candle Transformers. Florence-2 Base FT uses a Rust
+DaViT encoder and BART language model built with Candle. It resizes the
+whole frame to 768 × 768 and runs the detailed caption task with bounded
+greedy decoding. Generation uses the local cache and verified, already oriented
 JPEG previews. No original file is opened. The desktop worker and CLI
 dispatch the same `describe` command.
 
@@ -321,7 +324,8 @@ loading and inference run outside SQLite transactions. Each result takes
 a fresh writer reservation, checks catalogue and Collection identity,
 asset UID, source and preview hashes, then saves one record. Cancellation
 between images preserves completed results. A retry skips current results
-from the same model and pipeline. The media layer resets decoder state
+from the same model and pipeline. Switching models replaces a result
+only if it is still the one seen before inference. The media layer resets decoder state
 between images.
 
 All builds can read descriptions. Catalogue queries match current text

@@ -2122,7 +2122,9 @@ to confirm GitHub serves that release.
 
 ## D161 — Local image descriptions and People
 
-**Status:** D163 implements the first local description prototype. People remains proposed.
+**Status:** D163 implements the first local description prototype.
+D164 adds Florence-2 Base FT and the [Apple Silicon comparison](description-comparison.md).
+CPU-only NAS testing remains open. People remains proposed.
 Hosted captioning is optional and depends on what the local prototype shows.
 
 Start with downloadable local model weights so captioning can run offline
@@ -2176,3 +2178,17 @@ in general search and provide a CLI description-only filter. Snapshot the
 selection, release the reader for inference and commit each verified result
 individually so cancellation and failure allow resumption. See the
 [prototype workflow](development.md#local-image-descriptions).
+
+## D164 — Compare local description models (2026-12-17)
+
+Keep BLIP Base as the default. Offer Florence-2 Base FT detailed captions
+through the same native feature, verified preview path and command. The CLI
+accepts a model per generation job. Desktop Settings applies the choice
+until quit. Each asset retains one current result. Changing the selection
+alone leaves saved text untouched. A successful regeneration replaces that
+asset's previous result, with a check for concurrent changes.
+
+Measure both pipelines on the same 50 public-domain images, with an option
+to rerun the original nine. The [Mac comparison](description-comparison.md)
+covers search, caption errors, time and memory. Production selection and NAS
+qualification remain open.

@@ -91,7 +91,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task test:scale`: opt-in 10,000-image workflow and 10,000-asset HTTP sync round trip; prints timings and needs localhost listener permission. Uses generated media in temporary directories; run separately from the normal gate.
 - `task cli:run -- <args>`: run the `icatalog` CLI, e.g. `task cli:run -- init my.sqlite` or `task cli:run -- collection my.sqlite list`.
 - `task cli:clone -- local.sqlite --url http://nas:8080`: initialise a new local replica from the server.
-- [Local image descriptions](#local-image-descriptions) use `task model:blip`, `task cli:describe`, `task ui:blip` and `task benchmark:descriptions`.
+- [Local image descriptions](#local-image-descriptions) use `task model:blip` or `task model:florence2`, then `task cli:describe`, `task ui:blip` and `task benchmark:descriptions`.
 - `task cli:previews -- <catalogue> status|generate|external|embed`: generate and manage preview storage.
 - `task media:ptg-preview -- input.ptg new-output.png [export.png]`: extract a saved PTG canvas PNG to a new file and optionally compare an export; [format evidence](ptg-format.md).
 - `task media:procreate-preview -- input.procreate new-output.png [export.png]`: extract the saved QuickLook PNG from observed Procreate/ProCraft documents (`.procraft` also accepted); [format evidence](procreate-format.md). Refuses existing output files.
@@ -348,22 +348,31 @@ Ratings (D56/D57) share five-star components across List, Details and the Minimu
 
 ### Local image descriptions
 
-The native BLIP Base prototype generates English descriptions on the CPU.
+The native prototype generates English descriptions on the CPU.
 Use a standalone catalogue or the authoritative catalogue on the server.
-The first command downloads about 991 MB of pinned weights and tokenizer
-data into `target/blip`. Set `ICATALOG_BLIP_DIR` for both setup and use to
-keep a dedicated cache elsewhere. Loading a batch also uses about 990 MB
-of temporary disk space while verifying and reading a private weights copy.
+Install either model or both. Each setup task verifies its own cache and
+downloads missing files. Use the same directory override for setup and use.
+
+| Model | Setup | Download | Cache | Override |
+|---|---|---:|---|---|
+| BLIP Base (default) | `task model:blip` | 991 MB | `target/blip` | `ICATALOG_BLIP_DIR` |
+| Florence-2 Base FT | `task model:florence2` | 465 MB | `target/florence2` | `ICATALOG_FLORENCE2_DIR` |
+
+BLIP uses about 990 MB of temporary disk space to verify and read a private
+weights copy. Florence-2 verifies its weights in memory. The original
+`blip` feature and `ui:blip` task enable both models.
 Generation runs offline and uses only verified, oriented stored previews.
 
 ```sh
-task model:blip
+task model:florence2
 task cli:previews -- photos.icatalog generate
 task ui:blip -- photos.icatalog
 ```
 
 Preview generation needs access to the originals. Skip that step if the
-catalogue already has current previews. In Grid or List, select images and
+catalogue already has current previews. In **Settings → Descriptions**, choose
+**Florence-2 Base FT** to try detailed captions. The setting applies across
+catalogues until you quit. In Grid or List, select images and
 choose **Generate descriptions** from the context menu. The same action is
 available on a manual or Smart Collection. **File → Generate descriptions
 for all images** works through the catalogue. Cancel stops between images.
@@ -372,15 +381,19 @@ and changed items. Run Update for changed originals, then regenerate their
 previews before trying again.
 
 ```sh
-task cli:describe -- photos.icatalog generate --assets 1,2,3
-task cli:describe -- photos.icatalog generate --collection 7
-task cli:describe -- photos.icatalog generate --all
+task cli:describe -- photos.icatalog generate --assets 1,2,3 --model florence2
+task cli:describe -- photos.icatalog generate --collection 7 --model florence2
+task cli:describe -- photos.icatalog generate --all --model florence2
 task cli:run -- describe photos.icatalog show --id 1
 task cli:run -- find photos.icatalog "green eyes"
 task cli:run -- find photos.icatalog coffee --description-only
 ```
 
-Choose one generation scope. The CLI prints progress on stderr. Each result
+Choose one generation scope. Omitting `--model` selects BLIP. Each asset
+keeps one generated description. A successful run with another model
+replaces it. To resume a batch, select the same model again.
+
+The CLI prints progress on stderr. Each result
 commits independently, so an interrupted command can resume. Selection
 accepts up to 32,000 explicit IDs. Catalogue and Collection batches snapshot
 up to one million identities within a 128 MiB budget.
@@ -395,34 +408,35 @@ to search.
 
 #### Measuring description quality and speed
 
-After model setup, run `task benchmark:descriptions`. The first run caches
-nine [public-domain samples](../ATTRIBUTION.md) in `target/description-images`.
+After installing the models, run the two benchmarks separately on an idle
+machine. Run the same commands on a CPU-only NAS with a native Rust toolchain
+to collect comparison data. The packaged NAS binary lacks model support.
+
+```sh
+task benchmark:descriptions -- blip
+task benchmark:descriptions -- florence2
+```
+
+Append `--original` after the model name for the original nine images.
+The full run caches 50 [public-domain samples](description-samples.md) in
+`target/description-images` (about 87 MiB). Allow several minutes for the
+first download. The benchmark spaces Commons requests three seconds apart.
+If the server rate limits a download, wait and rerun to reuse verified files.
+
 The benchmark verifies image digests, assigns numeric filenames, creates a
 temporary catalogue and removes its copies of the originals after preview
 generation. It measures time to the first saved result including model
 loading, total generation time and subsequent throughput. It reopens the
 catalogue, searches for each preset term, prints all descriptions for review
-and checks that rerunning generation performs zero writes.
-
-On Apple Silicon (macOS arm64, release CPU build, 2026-12-17), BLIP Base
-produced its first result in 5.09 s and all nine in 14.85 s. The remaining
-eight averaged 49.2 images/minute. Running
-`/usr/bin/time -l target/release/examples/benchmark_descriptions` measured
-1.48 GiB maximum resident set size for the entire process. The cached model
-files total 990,532,245 bytes. During a separate run alongside the workspace
-tests the same nine descriptions took 31.08 s, so compare throughput on an
-idle machine.
-
-| Search result | Observations |
-|---|---|
-| 5 intended matches, zero extra matches | cat, coffee, horse, rocket, mountain |
-| 4 missed terms | astronaut, camera, clock, stars |
-| Review of misses | The model misidentified the astronaut as a young man, described taking a photo without naming the camera, called the blurred clock a circular object and used galaxies for the deep field. |
+and checks that rerunning generation performs zero writes. See the
+[Mac comparison](description-comparison.md) for memory measurement, search
+results and a review of both sets of captions.
 
 For feature checks, run `cargo test -p icatalog-ui --features blip description_tests`.
-With the benchmark samples and weights installed, run
-`cargo test --release -p icatalog-ui --features blip real_description_survives_desktop_reopen_and_search -- --ignored`
-to drive a real desktop generation, reopen and search through the headless widgets.
+With the samples and both models installed, run
+`cargo test --release -p icatalog-ui --features blip description_tests::real_ -- --ignored --test-threads=1`
+to generate with each model, reopen the catalogue and search through the
+headless desktop widgets.
 
 ## 4a. Driving the GUI
 

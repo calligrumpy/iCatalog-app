@@ -1,9 +1,33 @@
 use super::*;
 
 #[cfg(feature = "blip")]
+fn choose_florence(h: &mut Harness<'_, App>) {
+    h.state_mut().open_settings();
+    settle(h);
+    h.get_by_label("Descriptions").click();
+    settle(h);
+    h.get_by_label("Florence-2 Base FT").click();
+    settle(h);
+    h.get_by_label("Close").click();
+    settle(h);
+}
+
+#[cfg(feature = "blip")]
 #[test]
 #[ignore = "requires task model:blip, task benchmark:descriptions and release-mode CPU inference"]
 fn real_description_survives_desktop_reopen_and_search() {
+    verify_desktop_generation(icatalog_media::caption_model::Model::Blip);
+}
+
+#[cfg(feature = "blip")]
+#[test]
+#[ignore = "requires task model:florence2, task benchmark:descriptions and release-mode CPU inference"]
+fn real_florence_description_survives_desktop_reopen_and_search() {
+    verify_desktop_generation(icatalog_media::caption_model::Model::Florence2);
+}
+
+#[cfg(feature = "blip")]
+fn verify_desktop_generation(model: icatalog_media::caption_model::Model) {
     let fixture = Fixture {
         dir: tempfile::tempdir().unwrap(),
     };
@@ -34,6 +58,9 @@ fn real_description_survives_desktop_reopen_and_search() {
     drop(ctx);
 
     let mut h = fixture.harness([1100.0, 720.0]);
+    if model == icatalog_media::caption_model::Model::Florence2 {
+        choose_florence(&mut h);
+    }
     h.get_by_label("01.png").click();
     settle(&mut h);
     open_asset_menu(&mut h, "01.png");
@@ -46,8 +73,10 @@ fn real_description_survives_desktop_reopen_and_search() {
         h.step();
     }
     settle(&mut h);
-    let description = h.state().description.as_ref().unwrap().text.clone();
-    assert!(description.contains("cat"), "{description}");
+    let generated = h.state().description.as_ref().unwrap();
+    assert_eq!(generated.model, model.id());
+    let description = generated.text.clone();
+    assert!(description.to_lowercase().contains("cat"), "{description}");
     drop(h);
 
     let mut reopened = fixture.harness([1100.0, 720.0]);
@@ -59,9 +88,13 @@ fn real_description_survives_desktop_reopen_and_search() {
     reopened.get_by_label("01.png").click();
     settle(&mut reopened);
     assert!(reopened.query_by_label(&description).is_some());
+    assert_eq!(
+        reopened.state().description.as_ref().unwrap().model,
+        model.id()
+    );
 }
 
-fn add_description(catalog: &icatalog_catalog::Catalog, text: &str) {
+fn add_description(catalog: &icatalog_catalog::Catalog, text: &str, model: &str) {
     let mut asset = catalog.asset(1).unwrap().unwrap();
     let source = icatalog_media::content_hash(b"synthetic image");
     asset.content_hash = Some(source.clone());
@@ -82,7 +115,7 @@ fn add_description(catalog: &icatalog_catalog::Catalog, text: &str) {
             asset.id,
             &icatalog_catalog::Description {
                 text: text.into(),
-                model: "fixture".into(),
+                model: model.into(),
                 asset_uid: asset.uid,
                 source_hash: source,
                 preview_hash: hash,
@@ -96,7 +129,7 @@ fn search_and_inspect_generated_text_without_originals_or_model() {
     let fixture = Fixture::new();
     let ctx = open_catalogue(&fixture.path()).unwrap();
     let text = "A bicycle next to a tree";
-    add_description(ctx.catalog(), text);
+    add_description(ctx.catalog(), text, "fixture");
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         for scale in [1.0, 1.5, 2.0] {
             let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
@@ -121,18 +154,59 @@ fn search_and_inspect_generated_text_without_originals_or_model() {
 fn external_regeneration_refreshes_details_and_keeps_the_keyword_draft() {
     let fixture = Fixture::new();
     let ctx = open_catalogue(&fixture.path()).unwrap();
-    add_description(ctx.catalog(), "Old description");
+    add_description(ctx.catalog(), "Old description", "fixture");
     let mut h = fixture.harness([1100.0, 720.0]);
     h.get_by_label("Red.bmp").click();
     settle(&mut h);
     assert!(h.query_by_label("Old description").is_some());
     h.state_mut().keyword_input = "draft".into();
-    add_description(ctx.catalog(), "New description");
+    add_description(ctx.catalog(), "New description", "fixture");
     h.state_mut().dirty = true;
     settle(&mut h);
     assert!(h.query_by_label("Old description").is_none());
     assert!(h.query_by_label("New description").is_some());
     assert_eq!(h.state().keyword_input, "draft");
+}
+
+#[test]
+fn description_model_settings_are_available_only_with_generation() {
+    let fixture = Fixture::new();
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        for scale in [1.0, 1.5, 2.0] {
+            let mut h = fixture.harness_with_display([640.0, 480.0], scale, theme);
+            h.state_mut().keyword_input = "draft".into();
+            h.state_mut().open_settings();
+            settle(&mut h);
+            if !cfg!(feature = "blip") {
+                assert!(h.query_by_label("Descriptions").is_none());
+                return;
+            }
+            h.get_by_label("Descriptions").click();
+            settle(&mut h);
+            for label in ["BLIP Base", "Florence-2 Base FT", "Close"] {
+                let rect = h.get_by_label(label).rect();
+                assert!(
+                    h.ctx.viewport_rect().contains_rect(rect),
+                    "{label}: {rect:?}"
+                );
+            }
+            assert_eq!(h.state().description_model.id(), "blip");
+            h.get_by_label("Florence-2 Base FT").focus();
+            h.run_steps(2);
+            h.key_press(egui::Key::Space);
+            settle(&mut h);
+            h.get_by_label("Close").click();
+            settle(&mut h);
+            assert_eq!(h.state().description_model.id(), "florence2");
+            assert_eq!(h.state().keyword_input, "draft");
+            assert!(!h.state().can_describe());
+            assert!(h.state().last_scan_result.is_none());
+            h.state_mut().keyword_input.clear();
+            h.state_mut()
+                .open_selected_catalogue(fixture.path(), false, false);
+            assert_eq!(h.state().description_model.id(), "florence2");
+        }
+    }
 }
 
 #[cfg(feature = "blip")]
@@ -244,12 +318,18 @@ fn whole_catalogue_generation_rejects_a_replaced_file() {
 
 #[cfg(feature = "blip")]
 #[test]
-fn generation_actions_report_unavailable_previews_for_the_requested_scope() {
+fn generation_actions_use_the_session_model_for_the_requested_scope() {
     let fixture = Fixture::new();
     let ctx = open_catalogue(&fixture.path()).unwrap();
     let album = ctx.catalog().insert_collection("Album").unwrap();
-    ctx.catalog().add_to_collection(album, 2).unwrap();
+    ctx.catalog().add_to_collection(album, 1).unwrap();
+    add_description(
+        ctx.catalog(),
+        "Saved description",
+        icatalog_media::blip::MODEL_ID,
+    );
     let mut h = fixture.harness([1100.0, 720.0]);
+    choose_florence(&mut h);
     h.get_by_label("Red.bmp").click();
     settle(&mut h);
     h.get_by_label("Blue.bmp").click_modifiers(egui::Modifiers {
@@ -277,4 +357,14 @@ fn generation_actions_report_unavailable_previews_for_the_requested_scope() {
     h.get_by_label("File").click();
     h.run_steps(3);
     generate(&mut h, descriptions::ALL, 3);
+    assert_eq!(
+        ctx.catalog().description(1).unwrap().unwrap().text,
+        "Saved description"
+    );
+
+    // A fresh launch defaults to BLIP, so the existing BLIP description is current.
+    let mut fresh = fixture.harness([1100.0, 720.0]);
+    fresh.get_by_label("File").click();
+    fresh.run_steps(3);
+    generate(&mut fresh, descriptions::ALL, 2);
 }

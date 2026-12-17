@@ -27,6 +27,18 @@ impl Command for Describe {
                 doc: "blip (default) or florence2. Generating with another model replaces each successfully processed description",
             },
             ParamSpec {
+                name: "regenerate",
+                required: false,
+                positional: false,
+                doc: "run the model again even for current descriptions",
+            },
+            ParamSpec {
+                name: "expected-description",
+                required: false,
+                positional: false,
+                doc: "JSON description shown before regenerating a single selected asset",
+            },
+            ParamSpec {
                 name: "id",
                 required: false,
                 positional: false,
@@ -78,6 +90,8 @@ impl Command for Describe {
             "show" => {
                 if [
                     "model",
+                    "regenerate",
+                    "expected-description",
                     "assets",
                     "collection",
                     "all",

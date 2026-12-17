@@ -63,21 +63,30 @@ fn verify_desktop_generation(model: icatalog_media::caption_model::Model) {
     }
     h.get_by_label("01.png").click();
     settle(&mut h);
-    h.get_by_label("Generate description").click();
-    h.run_steps(3);
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while h.state().worker.is_some() {
-        assert!(Instant::now() < deadline, "{}", h.state().status);
-        std::thread::sleep(Duration::from_millis(25));
-        h.step();
-    }
-    settle(&mut h);
+    let run = |h: &mut Harness<'_, App>, label: &str| {
+        h.get_by_label(label).click();
+        h.run_steps(3);
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while h.state().worker.is_some() {
+            assert!(Instant::now() < deadline, "{}", h.state().status);
+            std::thread::sleep(Duration::from_millis(25));
+            h.step();
+        }
+        settle(h);
+    };
+    run(&mut h, "Generate description");
     let generated = h.state().description.as_ref().unwrap();
     assert_eq!(generated.model, model.id());
     let description = generated.text.clone();
     assert!(description.to_lowercase().contains("cat"), "{description}");
     assert!(h.query_by_label(&description).is_some());
     assert!(h.query_by_label("Generate description").is_none());
+    let generation = h.state().ctx.catalog().generation().unwrap();
+    run(&mut h, "Regenerate description");
+    let result = &h.state().last_scan_result.as_ref().unwrap().details;
+    assert!(result.contains("Identical results: 1"), "{result}");
+    assert_eq!(h.state().ctx.catalog().generation().unwrap(), generation);
+    assert!(h.query_by_label(&description).is_some());
     drop(h);
 
     let mut reopened = fixture.harness([1100.0, 720.0]);
@@ -167,10 +176,15 @@ fn details_show_the_selected_images_description_before_file_information() {
         let caption = h.get_by_label(text).rect();
         assert!(caption.bottom() < h.get_by_label("Format: BMP  64x32").rect().top());
         assert!(h.query_by_label("Generate description").is_none());
+        assert_eq!(
+            h.query_by_label("Regenerate description").is_some(),
+            cfg!(feature = "blip")
+        );
         h.get(By::new().label("Blue.bmp").role(egui::Role::Button))
             .click();
         settle(&mut h);
         assert!(h.query_by_label(text).is_none());
+        assert!(h.query_by_label("Regenerate description").is_none());
         assert_eq!(
             h.query_by_label("Generate description").is_some(),
             cfg!(feature = "blip")
@@ -204,6 +218,45 @@ fn details_generation_protects_drafts_and_rejects_a_replaced_asset() {
     assert_eq!(result.title, "Description generation failed");
     assert!(result.details.contains("asset"), "{}", result.details);
     assert!(ctx.catalog().description(1).unwrap().is_none());
+}
+
+#[test]
+#[cfg(feature = "blip")]
+fn regenerate_only_replaces_the_description_shown_in_details() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    add_description(ctx.catalog(), "Saved text", icatalog_media::blip::MODEL_ID);
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get_by_label("Red.bmp").click();
+    settle(&mut h);
+    h.state_mut().keyword_input = "draft".into();
+    h.run_steps(2);
+    assert!(h
+        .get_by_label("Regenerate description")
+        .accesskit_node()
+        .is_disabled());
+    h.state_mut().keyword_input.clear();
+    h.run_steps(2);
+    h.get_by_label("Regenerate description").click();
+    settle(&mut h);
+    let result = &h.state().last_scan_result.as_ref().unwrap().details;
+    assert!(result.contains("unavailable previews 1"), "{result}");
+    assert!(h.query_by_label("Saved text").is_some());
+
+    add_description(
+        ctx.catalog(),
+        "Other worker",
+        icatalog_media::blip::MODEL_ID,
+    );
+    h.get_by_label("Regenerate description").click();
+    settle(&mut h);
+    let result = &h.state().last_scan_result.as_ref().unwrap().details;
+    assert!(result.contains("description changed"), "{result}");
+    assert!(h.query_by_label("Other worker").is_some());
+    assert_eq!(
+        ctx.catalog().description(1).unwrap().unwrap().text,
+        "Other worker"
+    );
 }
 
 #[test]

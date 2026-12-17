@@ -120,6 +120,58 @@ fn smart_batch_retries_after_a_failed_write_and_regenerates_for_a_new_model() {
 }
 
 #[test]
+fn regeneration_reruns_the_current_model_and_only_writes_changed_text() {
+    let (_root, mut ctx) = fixture();
+    let mut params = Params::new();
+    params.set("assets", "1");
+    generate(&mut ctx, &params, "model", |_| Ok("Original".into())).unwrap();
+    let saved = ctx.catalog().description(1).unwrap().unwrap();
+    let before = ctx.catalog().generation().unwrap();
+    params.set("regenerate", "true").set(
+        "expected-description",
+        serde_json::to_string(&saved).unwrap(),
+    );
+    let identical = generate(&mut ctx, &params, "model", |_| Ok("Original".into())).unwrap();
+    assert!(identical.render().contains("Identical results: 1"));
+    assert_eq!(ctx.catalog().generation().unwrap(), before);
+    assert!(generate(&mut ctx, &params, "model", |_| Err(
+        EngineError::Unsupported("model unavailable".into())
+    ))
+    .is_err());
+    assert_eq!(ctx.catalog().description(1).unwrap(), Some(saved));
+
+    let result = generate(&mut ctx, &params, "model", |image| {
+        assert_eq!(image.asset_id, 1);
+        Ok("Revised".into())
+    })
+    .unwrap();
+    assert!(result.render().contains("Generated 1, current 0"));
+    assert!(ctx.catalog().generation().unwrap() > before);
+    assert!(generate(&mut ctx, &params, "model", |_| panic!("stale selection")).is_err());
+    assert_eq!(
+        ctx.catalog().description(1).unwrap().unwrap().text,
+        "Revised"
+    );
+    assert!(ctx.catalog().description(2).unwrap().is_none());
+}
+
+#[test]
+fn concurrent_same_model_regeneration_preserves_the_first_published_change() {
+    let (_root, mut ctx) = fixture();
+    let mut params = Params::new();
+    params.set("assets", "1").set("regenerate", "true");
+    generate(&mut ctx, &params, "model", |_| Ok("Before".into())).unwrap();
+    let mut writer = Context::open_existing(ctx.path()).unwrap();
+    let summary = generate(&mut ctx, &params, "model", |_| {
+        generate(&mut writer, &params, "model", |_| Ok("First".into()))?;
+        Ok("Late".into())
+    })
+    .unwrap();
+    assert!(summary.render().contains("changed assets 1"));
+    assert_eq!(ctx.catalog().description(1).unwrap().unwrap().text, "First");
+}
+
+#[test]
 fn a_failed_switch_or_concurrent_generation_preserves_the_saved_description() {
     let (_root, mut ctx) = fixture();
     let mut writer = Context::open_existing(ctx.path()).unwrap();

@@ -116,7 +116,7 @@ tasks:
       - cargo run --release -p icatalog-media --features blip --example fetch_blip -- florence2
 
   cli:describe:
-    desc: Generate or inspect image descriptions (e.g. -- photos.icatalog generate --all)
+    desc: Generate or inspect image descriptions (e.g. -- photos.icatalog generate --assets 1 --regenerate)
     cmds:
       - cargo run -q --release -p icatalog-cli --features blip -- describe {{.CLI_ARGS}}
 

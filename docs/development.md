@@ -374,8 +374,13 @@ catalogue already has current previews. In **Settings → Descriptions**, choose
 **Florence-2 Base FT** to try detailed captions. The setting applies across
 catalogues until you quit. Select one image in Grid or List. If it has no
 current description, click **Generate description** under the thumbnail in
-Details. To regenerate or process several images, select them and choose
-**Generate descriptions** from the context menu. The same action is
+Details. For an image with saved text, click **Regenerate description**
+below the text to run the selected model again. The model may return the
+same words. If the result is identical, iCatalog reports this and leaves
+the saved record unchanged. A failed attempt keeps the previous description.
+
+To process several images, select them and choose **Generate descriptions**
+from the context menu. The same action is
 available on a manual or Smart Collection. **File → Generate descriptions
 for all images** works through the catalogue. Cancel stops between images.
 Rerun the action to resume. The summary counts saved, current, unavailable
@@ -384,6 +389,7 @@ previews before trying again.
 
 ```sh
 task cli:describe -- photos.icatalog generate --assets 1,2,3 --model florence2
+task cli:describe -- photos.icatalog generate --assets 1 --model florence2 --regenerate
 task cli:describe -- photos.icatalog generate --collection 7 --model florence2
 task cli:describe -- photos.icatalog generate --all --model florence2
 task cli:run -- describe photos.icatalog show --id 1
@@ -393,7 +399,9 @@ task cli:run -- find photos.icatalog coffee --description-only
 
 Choose one generation scope. Omitting `--model` selects BLIP. Each asset
 keeps one generated description. A successful run with another model
-replaces it. To resume a batch, select the same model again.
+replaces it. To resume a batch, select the same model again. Ordinary batches
+skip current results from that model. Pass `--regenerate` to run it again for
+the entire requested scope. Generation still requires a stored preview.
 
 The CLI prints progress on stderr. Each result
 commits independently, so an interrupted command can resume. Selection

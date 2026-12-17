@@ -37,6 +37,8 @@ struct Selection {
     catalogue: String,
     collection: Option<(i64, String)>,
     targets: Vec<Target>,
+    regenerate: bool,
+    expected_description: Option<Description>,
 }
 
 fn selection(ctx: &Context, params: &Params) -> Result<Selection> {
@@ -46,6 +48,11 @@ fn selection(ctx: &Context, params: &Params) -> Result<Selection> {
         ));
     }
     let catalogue = check_catalogue(ctx, params)?;
+    let regenerate = match params.get("regenerate") {
+        None | Some("false") => false,
+        Some("true") => true,
+        _ => return Err(EngineError::BadParam("invalid regenerate flag".into())),
+    };
     if params.get("id").is_some()
         || (params.get("asset-uids").is_some() && params.get("assets").is_none())
         || (params.get("collection-uid").is_some() && params.get("collection").is_none())
@@ -111,16 +118,36 @@ fn selection(ctx: &Context, params: &Params) -> Result<Selection> {
             ))
         }
     };
+    let expected_description = if let Some(raw) = params.get("expected-description") {
+        if !regenerate
+            || params.get("assets").is_none()
+            || targets.len() != 1
+            || raw.len() > 16 * 1024
+        {
+            return Err(EngineError::BadParam(
+                "expected-description requires regeneration of one selected asset".into(),
+            ));
+        }
+        Some(
+            serde_json::from_str(raw)
+                .map_err(|_| EngineError::BadParam("invalid expected description".into()))?,
+        )
+    } else {
+        None
+    };
     Ok(Selection {
         catalogue,
         collection,
         targets,
+        regenerate,
+        expected_description,
     })
 }
 
 #[derive(Default)]
 struct Counts {
     generated: u64,
+    unchanged: u64,
     current: u64,
     unavailable: u64,
     changed: u64,
@@ -137,6 +164,12 @@ impl Counts {
             "{prefix} Generated {}, current {}, unavailable previews {}, changed assets {}.",
             self.generated, self.current, self.unavailable, self.changed
         );
+        if self.unchanged > 0 {
+            text.push_str(&format!(
+                " Identical results: {}. Kept the saved descriptions.",
+                self.unchanged
+            ));
+        }
         if self.unavailable > 0 {
             text.push_str(
                 " Run previews <catalogue> generate where the originals are available, then retry.",
@@ -167,7 +200,7 @@ fn generate(
         if ctx.check_cancelled().is_err() {
             return Ok(counts.summary(true));
         }
-        if let Some((image, previous)) = prepare(ctx, target, model, &mut counts)? {
+        if let Some((image, previous)) = prepare(ctx, &selection, target, model, &mut counts)? {
             let (id, uid, source_hash) = target;
             let text = caption(&image)?;
             let description = Description {
@@ -197,6 +230,7 @@ fn generate(
 
 fn prepare(
     ctx: &Context,
+    selection: &Selection,
     (id, uid, hash): &Target,
     model: &str,
     counts: &mut Counts,
@@ -210,7 +244,16 @@ fn prepare(
         return Ok(None);
     };
     let previous = ctx.catalog().description(*id)?;
-    if previous.as_ref().is_some_and(|d| d.model == model) {
+    if selection
+        .expected_description
+        .as_ref()
+        .is_some_and(|expected| previous.as_ref() != Some(expected))
+    {
+        return Err(EngineError::BadParam(
+            "The saved description changed. Review it and try again.".into(),
+        ));
+    }
+    if !selection.regenerate && previous.as_ref().is_some_and(|d| d.model == model) {
         counts.current += 1;
         return Ok(None);
     }
@@ -266,12 +309,15 @@ fn publish(
     }) {
         counts.changed += 1;
     } else {
-        // Another worker may have published a different model while we
+        // Another worker may have published a different result while we
         // decoded this preview. Preserve its result and report the change.
         let current = catalog.description(id)?;
         match current.as_ref() {
-            Some(d) if d.model == description.model => counts.current += 1,
             result if result != previous => counts.changed += 1,
+            Some(d) if d == description => {
+                counts.generated += 1;
+                counts.unchanged += 1;
+            }
             _ => {
                 catalog.store_description(id, description)?;
                 counts.generated += 1;

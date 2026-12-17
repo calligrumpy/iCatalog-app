@@ -13,7 +13,7 @@ pub struct Invocation {
 pub fn is_flag(command: &str, name: &str) -> bool {
     matches!(
         (command, name),
-        ("find", "description-only") | ("describe", "all")
+        ("find", "description-only") | ("describe", "all" | "regenerate")
     )
 }
 

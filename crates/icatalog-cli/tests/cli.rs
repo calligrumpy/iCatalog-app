@@ -32,6 +32,11 @@ fn description_flags_and_read_only_inspection_reach_the_engine() {
     let batch = icatalog(&["describe", name, "generate", "--all"]);
     if cfg!(feature = "blip") {
         assert!(batch.status.success(), "{}", s(&batch.stderr));
+        assert!(
+            icatalog(&["describe", name, "generate", "--regenerate", "--all"])
+                .status
+                .success()
+        );
         for model in ["blip", "florence2", "unknown"] {
             let result = icatalog(&["describe", name, "generate", "--all", "--model", model]);
             assert_eq!(
@@ -45,6 +50,8 @@ fn description_flags_and_read_only_inspection_reach_the_engine() {
         assert!(s(&batch.stderr).contains("blip feature"));
     }
     let show = icatalog(&["describe", name, "show", "--id", "1", "--model", "blip"]);
+    assert!(s(&show.stderr).contains("show requires only"));
+    let show = icatalog(&["describe", name, "show", "--id", "1", "--regenerate"]);
     assert!(s(&show.stderr).contains("show requires only"));
     assert!(
         !icatalog(&["describe", name, "generate", "--all", "--assets", "1"])

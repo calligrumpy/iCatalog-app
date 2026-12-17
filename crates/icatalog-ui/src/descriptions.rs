@@ -52,36 +52,51 @@ impl App {
         if self.detail_for != Some(asset.id) {
             return;
         }
-        if let Some(description) = self.description.as_ref().filter(|description| {
+        let saved = self.description.as_ref().filter(|description| {
             description.asset_uid == asset.uid
                 && Some(&description.source_hash) == asset.content_hash.as_ref()
-        }) {
-            super::spacing::section(ui);
+        });
+        let show_action = cfg!(feature = "blip") && !self.replica && self.can_edit_catalogue();
+        if saved.is_none() && !show_action {
+            return;
+        }
+        super::spacing::section(ui);
+        if let Some(description) = saved {
             ui.heading("Generated description");
             ui.add(egui::Label::new(&description.text).wrap().selectable(true))
                 .on_hover_text(&description.model);
-        } else if cfg!(feature = "blip") && !self.replica && self.can_edit_catalogue() {
-            super::spacing::section(ui);
-            ui.push_id(&asset.uid, |ui| {
-                if ui
-                    .add_enabled(
-                        self.can_describe(),
-                        egui::Button::new("Generate description"),
-                    )
+        }
+        if !show_action {
+            return;
+        }
+        let label = if saved.is_some() {
+            "Regenerate description"
+        } else {
+            "Generate description"
+        };
+        let clicked = ui
+            .push_id((&asset.uid, label), |ui| {
+                ui.add_enabled(self.can_describe(), egui::Button::new(label))
                     .on_hover_text(self.description_model.help())
                     .clicked()
-                {
-                    let Ok(uids) = serde_json::to_string(&[&asset.uid]) else {
-                        self.status = "Cannot encode selected asset.".into();
-                        return;
-                    };
-                    self.describe(super::selection_edit_params(
-                        &[asset.id],
-                        "asset-uids",
-                        &uids,
-                    ));
-                }
-            });
+            })
+            .inner;
+        if clicked {
+            let Ok(uids) = serde_json::to_string(&[&asset.uid]) else {
+                self.status = "Cannot encode selected asset.".into();
+                return;
+            };
+            let mut params = super::selection_edit_params(&[asset.id], "asset-uids", &uids);
+            if let Some(description) = saved {
+                let Ok(expected) = serde_json::to_string(description) else {
+                    self.status = "Cannot encode the saved description.".into();
+                    return;
+                };
+                params
+                    .set("regenerate", "true")
+                    .set("expected-description", expected);
+            }
+            self.describe(params);
         }
     }
 

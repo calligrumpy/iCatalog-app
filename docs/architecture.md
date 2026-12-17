@@ -324,8 +324,10 @@ loading and inference run outside SQLite transactions. Each result takes
 a fresh writer reservation, checks catalogue and Collection identity,
 asset UID, source and preview hashes, then saves one record. Cancellation
 between images preserves completed results. A retry skips current results
-from the same model and pipeline. Switching models replaces a result
-only if it is still the one seen before inference. The media layer resets decoder state
+from the same model and pipeline unless the caller requests regeneration.
+Details passes the displayed record for comparison before regeneration.
+The writer rechecks the previous record after inference and avoids a write
+when the new record is identical. The media layer resets decoder state
 between images.
 
 All builds can read descriptions. Catalogue queries match current text

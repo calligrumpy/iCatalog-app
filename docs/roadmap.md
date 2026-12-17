@@ -32,8 +32,8 @@ Desktop asset context menus can open an accessible original in the system defaul
 
 **Searchable image descriptions (D163/D164 prototype).** CLI and desktop
 generate English descriptions from verified previews with BLIP Base or
-Florence-2 Base FT in the optional CPU build. Details offers generation for
-one undescribed image on writable standalone or server catalogues. All builds
+Florence-2 Base FT in the optional CPU build. Details offers generation and
+regeneration for one image on writable standalone or server catalogues. All builds
 show saved descriptions under the thumbnail and search them, including on
 synced replicas. See [setup](development.md#local-image-descriptions)
 and the [50-image Apple Silicon comparison](description-comparison.md).

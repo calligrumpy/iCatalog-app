@@ -8,6 +8,10 @@ colours, yet omitted the word “coffee”.
 
 ## Results on 17 December 2026
 
+These results use the original v1 pipelines. The [v2 pipelines](development.md#local-image-descriptions)
+remove common introductory phrases before saving, so new runs can produce
+shorter captions and different search matches.
+
 | Set | Model | Intended hits | Other matches | Mean words | First saved | Total | After first | Peak RSS |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | 50 | BLIP Base | 37/50 | 5 | 7.9 | 4.52 s | 55.17 s | 58.0/min | 2.26 GiB |

@@ -13,7 +13,7 @@ use crate::{MediaError, Result};
 
 /// Bump the pipeline suffix when changing preprocessing or decoding.
 pub const MODEL_ID: &str =
-    "Salesforce/blip-image-captioning-base@82a37760796d32b1411fe092ab5d4e227313294b:cpu-v1";
+    "Salesforce/blip-image-captioning-base@82a37760796d32b1411fe092ab5d4e227313294b:cpu-v2";
 
 pub fn model_dir() -> PathBuf {
     crate::caption_model::Model::Blip.directory()
@@ -70,10 +70,8 @@ impl Blip {
         self.model.reset_kv_cache();
         let ids = self.generate(&image).map_err(model_error)?;
         let caption = self.tokenizer.decode(&ids, true).map_err(model_error)?;
-        if caption.trim().is_empty() {
-            return Err(model_error("empty description"));
-        }
-        Ok(caption.trim().to_owned())
+        crate::caption_model::clean_caption(&caption)
+            .ok_or_else(|| model_error("empty description"))
     }
 
     fn generate(&mut self, image: &Tensor) -> candle_core::Result<Vec<u32>> {

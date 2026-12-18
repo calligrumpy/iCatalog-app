@@ -365,8 +365,11 @@ Generation runs offline and uses only verified, oriented stored previews.
 
 For model maintenance, edit [caption constants](../crates/icatalog-media/src/caption_model/constants.rs).
 Florence-2 uses a detailed caption prompt. BLIP starts with a decoder token
-and no text prefix. If you change the inputs, bump that model's `MODEL_ID`
-pipeline suffix so generation recognises results from the previous version.
+and no text prefix. Both models strip the openings in `CAPTION_PREFIXES`
+before saving. Matching ignores case and stops at word boundaries. For
+example, “In this image we can see a horse.” becomes “A horse.” Phrases
+inside a caption stay intact. Bump the affected `MODEL_ID` pipeline suffix
+when changing the prompt or cleanup rules.
 
 ```sh
 task model:florence2
@@ -407,6 +410,8 @@ keeps one generated description. A successful run with another model
 replaces it. To resume a batch, select the same model again. Ordinary batches
 skip current results from that model. Pass `--regenerate` to run it again for
 the entire requested scope. Generation still requires a stored preview.
+Existing text stays visible until you generate again. Both models now use
+pipeline v2, so ordinary generation also refreshes v1 results in its scope.
 
 The CLI prints progress on stderr. Each result
 commits independently, so an interrupted command can resume. Selection

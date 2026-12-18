@@ -91,6 +91,29 @@ impl Captioner {
     }
 }
 
+/// Strip only complete opening phrases. A phrase inside the description
+/// may describe a real object, such as a framed photo on a wall.
+pub(crate) fn clean_caption(raw: &str) -> Option<String> {
+    let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut subject = text.as_str();
+    while let Some(rest) = constants::CAPTION_PREFIXES.iter().find_map(|prefix| {
+        let (opening, rest) = subject.split_at_checked(prefix.len())?;
+        if !opening.eq_ignore_ascii_case(prefix) || !rest.starts_with([' ', ',', ':']) {
+            return None;
+        }
+        let rest = rest.trim_start_matches([' ', ',', ':']);
+        rest.chars().any(char::is_alphanumeric).then_some(rest)
+    }) {
+        subject = rest;
+    }
+    let mut chars = subject.chars();
+    let first = chars.next()?;
+    if subject.len() == text.len() {
+        return Some(text);
+    }
+    Some(first.to_uppercase().chain(chars).collect())
+}
+
 /// The downloader and the offline loader enforce the same revision and digests.
 pub struct ModelFile {
     pub name: &'static str,
@@ -148,6 +171,40 @@ impl ModelFile {
 mod tests {
     use super::*;
     use constants::*;
+
+    #[test]
+    fn removes_caption_openings_and_preserves_the_subject() {
+        for prefix in CAPTION_PREFIXES {
+            assert_eq!(
+                clean_caption(&format!("{prefix} a horse.")).as_deref(),
+                Some("A horse.")
+            );
+        }
+        assert_eq!(
+            clean_caption("  IN this image,\nwe can see: a Photo of  two cats. One is asleep.")
+                .as_deref(),
+            Some("Two cats. One is asleep.")
+        );
+        assert_eq!(
+            clean_caption("An image of été in Paris").as_deref(),
+            Some("Été in Paris")
+        );
+    }
+
+    #[test]
+    fn retains_internal_phrases_whole_words_and_nonempty_text() {
+        for text in [
+            "A wall with a picture of a bird.",
+            "A photo office",
+            "In this image we can see.",
+            "A picture of",
+            "A photo of ...",
+            "a cat with green eyes",
+        ] {
+            assert_eq!(clean_caption(text).as_deref(), Some(text));
+        }
+        assert_eq!(clean_caption(" \n "), None);
+    }
 
     #[test]
     #[ignore = "requires the tokenizers from task model:blip and task model:florence2"]

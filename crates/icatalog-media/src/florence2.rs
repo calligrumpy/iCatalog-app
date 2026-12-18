@@ -11,7 +11,7 @@ use candle_nn::VarBuilder;
 use tokenizers::Tokenizer;
 
 pub const MODEL_ID: &str =
-    "microsoft/Florence-2-base-ft@f6c1a25888ffc1d945ee8a1a77ac833c7303d46e:detailed-cpu-v1";
+    "microsoft/Florence-2-base-ft@f6c1a25888ffc1d945ee8a1a77ac833c7303d46e:detailed-cpu-v2";
 
 pub(crate) const WEIGHTS: ModelFile = ModelFile {
     name: "model.safetensors",
@@ -70,10 +70,6 @@ impl Florence {
             .generate(&image, &self.prompt)
             .map_err(model_error)?;
         let raw = self.tokenizer.decode(&ids, true).map_err(model_error)?;
-        let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() {
-            return Err(model_error("empty description"));
-        }
-        Ok(text)
+        crate::caption_model::clean_caption(&raw).ok_or_else(|| model_error("empty description"))
     }
 }

@@ -38,6 +38,245 @@ fn open_from_menu(h: &mut Harness<'_, App>) {
     assert!(h.state().preview.is_open());
 }
 
+fn fixture_with_originals() -> Fixture {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    for (id, color) in [(1, [40, 50, 220]), (2, [220, 70, 40]), (3, [40, 170, 50])] {
+        let mut asset = ctx.catalog().asset(id).unwrap().unwrap();
+        let original = fixture.dir.path().join(&asset.name);
+        let bytes = bmp(color);
+        std::fs::write(&original, &bytes).unwrap();
+        asset.path = original.to_str().unwrap().to_owned();
+        asset.content_hash = Some(icatalog_media::content_hash(&bytes));
+        ctx.catalog().update_asset(&asset).unwrap();
+    }
+    fixture
+}
+
+#[test]
+fn file_generates_the_entire_catalogue_while_filtered_with_protected_originals() {
+    let fixture = fixture_with_originals();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().protect_launch = true;
+    h.state_mut().apply_media_protection();
+    h.get_by_label("Search name or path").click();
+    h.get_by_label("Search name or path").type_text("Blue.bmp");
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().assets.len(), 1);
+    h.get(By::new().label("Blue.bmp").role(egui::Role::Button))
+        .click();
+    settle(&mut h);
+    h.get_by_label("File").click();
+    settle(&mut h);
+    h.get_by_label(preview_generation::ALL).click();
+    settle(&mut h);
+    assert!(h
+        .query_by_label("Generated 3 · Cached 0 · Unavailable 0")
+        .is_some());
+    assert_eq!(h.state().search, "Blue.bmp");
+    assert_eq!(h.state().assets.len(), 1);
+    assert_eq!(h.state().selection.primary, Some(2));
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    for id in 1..=3 {
+        let asset = ctx.catalog().asset(id).unwrap().unwrap();
+        let reference = ctx.catalog().preview(id).unwrap().unwrap();
+        assert_eq!(asset.content_hash.as_ref(), Some(&reference.source_hash));
+        assert_eq!(
+            icatalog_media::content_hash(&std::fs::read(asset.path).unwrap()),
+            reference.source_hash
+        );
+    }
+}
+
+#[test]
+fn grid_and_list_generate_only_the_keyboard_or_pointer_selection() {
+    use egui::{Key, Role};
+    for mode in [ViewMode::Grid, ViewMode::List] {
+        let fixture = fixture_with_originals();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.state_mut().view_mode = mode;
+        settle(&mut h);
+        navigate_to(&mut h, Key::Tab, "Blue.bmp", Role::Button);
+        h.key_press_modifiers(egui::Modifiers::SHIFT, Key::F10);
+        h.run_steps(4);
+        navigate_to(&mut h, Key::ArrowDown, "Generate preview", Role::Button);
+        h.key_press(Key::Enter);
+        settle(&mut h);
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        let catalogue = ctx.catalog();
+        assert!(catalogue.preview(1).unwrap().is_none());
+        let blue = catalogue.preview(2).unwrap().unwrap();
+        assert!(catalogue.preview(3).unwrap().is_none());
+
+        h.get(By::new().label("Red.bmp").role(Role::Button)).click();
+        settle(&mut h);
+        h.get(By::new().label("Blue.bmp").role(Role::Button))
+            .click_modifiers(egui::Modifiers::CTRL);
+        settle(&mut h);
+        open_asset_menu(&mut h, "Red.bmp");
+        h.get_by_label("Generate previews").click();
+        settle(&mut h);
+        assert!(h
+            .query_by_label("Generated 1 · Cached 1 · Unavailable 0")
+            .is_some());
+        assert_eq!(h.state().selection.ordered(&h.state().assets), vec![1, 2]);
+        assert!(catalogue.preview(1).unwrap().is_some());
+        assert_eq!(catalogue.preview(2).unwrap(), Some(blue));
+        assert!(catalogue.preview(3).unwrap().is_none());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn queued_native_generation_rejects_a_replacement_catalogue_at_the_same_path() {
+    let fixture = fixture_with_originals();
+    let replacement = fixture_with_originals();
+    let mut h = fixture.harness([800.0, 600.0]);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    h.state_mut().menu_events = receiver;
+    sender.send(preview_generation::MENU_ID.into()).unwrap();
+    std::fs::rename(replacement.path(), fixture.path()).unwrap();
+    settle(&mut h);
+    assert!(h
+        .get_all_by_label_contains("catalogue changed")
+        .next()
+        .is_some());
+    let reopened = open_catalogue(&fixture.path()).unwrap();
+    assert!(reopened.catalog().preview_hashes().unwrap().is_empty());
+}
+
+#[test]
+fn viewer_generates_only_on_request_and_reloads_after_retry() {
+    let fixture = fixture_with_originals();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    ctx.catalog().set_preview_mode("external").unwrap();
+    let mut h = fixture.harness_with_display([800.0, 600.0], 1.5, egui::Theme::Light);
+    open_from_menu(&mut h);
+    assert!(ctx.catalog().preview(1).unwrap().is_none());
+    let original = fixture.dir.path().join("Red.bmp");
+    let bytes = std::fs::read(&original).unwrap();
+    std::fs::remove_file(&original).unwrap();
+    h.get_by_label("Generate preview").click();
+    settle(&mut h);
+    assert!(h.state().preview.is_open());
+    assert!(h.query_by_label("Stored preview").is_none());
+    assert!(ctx.catalog().preview(1).unwrap().is_none());
+    assert!(h
+        .get_all_by_label_contains("Check that the original is accessible")
+        .next()
+        .is_some());
+    std::fs::write(original, bytes).unwrap();
+    h.get_by_label("Generate preview").click();
+    settle(&mut h);
+    assert!(h.query_by_label("Stored preview").is_some());
+    let reference = ctx.catalog().preview(1).unwrap().unwrap();
+    assert!(fixture
+        .dir
+        .path()
+        .join("previews")
+        .join(format!("{}.jpg", reference.hash))
+        .is_file());
+    assert!(ctx.catalog().preview(2).unwrap().is_none());
+    assert!(ctx.catalog().preview(3).unwrap().is_none());
+}
+
+#[test]
+fn preview_generation_rejects_reused_asset_ids_in_the_menu_and_viewer() {
+    for viewer in [false, true] {
+        let fixture = fixture_with_originals();
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        let catalogue = ctx.catalog();
+        catalogue.set_preview_mode("external").unwrap();
+        let mut h = fixture.harness([800.0, 600.0]);
+        if viewer {
+            open_from_menu(&mut h);
+        } else {
+            open_asset_menu(&mut h, "Red.bmp");
+        }
+        // Reuse the row number, original path and content, changing only identity.
+        let asset = catalogue.asset(1).unwrap().unwrap();
+        catalogue.delete_asset(1).unwrap();
+        catalogue
+            .connection()
+            .execute(
+                "INSERT INTO asset(id,uid,path,name,format,content_hash)
+                 VALUES(1,'replacement',?1,'Red.bmp','BMP',?2)",
+                (asset.path, asset.content_hash),
+            )
+            .unwrap();
+        h.get_by_label("Generate preview").click();
+        settle(&mut h);
+        assert!(catalogue.preview_hashes().unwrap().is_empty());
+        assert!(!fixture.dir.path().join("previews").exists());
+        assert!(h
+            .get_all_by_label_contains("selected asset changed")
+            .next()
+            .is_some());
+        if viewer {
+            assert!(h.query_by_label("Preview unavailable").is_some());
+            assert!(h.query_by_label("Stored preview").is_none());
+        }
+    }
+}
+
+#[test]
+fn preview_actions_respect_replicas_read_only_catalogues_and_keyword_drafts() {
+    for state in ["replica", "read-only", "draft"] {
+        let fixture = fixture_with_originals();
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        if state == "replica" {
+            ctx.catalog().set_replica_base(0, b"synthetic").unwrap();
+        }
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        if state == "read-only" {
+            h.state_mut().backup_return_path = Some(fixture.path());
+        } else if state == "draft" {
+            h.state_mut().keyword_input = "draft".into();
+        }
+        h.get_by_label("File").click();
+        settle(&mut h);
+        assert!(
+            h.get_by_label(preview_generation::ALL)
+                .accesskit_node()
+                .is_disabled(),
+            "{state}"
+        );
+        assert!(
+            h.get_by_label(preview_removal::ALL)
+                .accesskit_node()
+                .is_disabled(),
+            "{state}"
+        );
+        h.key_press(egui::Key::Escape);
+        settle(&mut h);
+        open_asset_menu(&mut h, "Red.bmp");
+        assert!(
+            h.get_by_label("Remove preview…")
+                .accesskit_node()
+                .is_disabled(),
+            "{state}"
+        );
+        assert!(
+            h.get_by_label("Generate preview")
+                .accesskit_node()
+                .is_disabled(),
+            "{state}"
+        );
+        h.get_by_label("View preview").click();
+        settle(&mut h);
+        assert!(h.query_by_label("Preview unavailable").is_some());
+        assert!(h.query_by_label("Generate preview").is_none(), "{state}");
+        assert!(ctx.catalog().preview_hashes().unwrap().is_empty());
+        if state == "draft" {
+            assert_eq!(h.state().keyword_input, "draft");
+        }
+    }
+}
+
 #[test]
 fn preview_refuses_a_reused_asset_id_on_open_and_after_fetch() {
     for after_fetch in [false, true] {
@@ -209,6 +448,10 @@ fn unavailable_and_corrupt_previews_show_errors_without_reading_originals() {
         let mut h = fixture.harness([800.0, 600.0]);
         open_from_menu(&mut h);
         assert!(h.query_by_label("Preview unavailable").is_some());
+        assert!(!h
+            .get_by_label("Generate preview")
+            .accesskit_node()
+            .is_disabled());
         assert!(h.query_by_label("Stored preview").is_none());
         h.get_by_label("Close").click();
         settle(&mut h);
@@ -255,6 +498,25 @@ pub(super) fn visual_snapshots(results: &mut egui_kittest::SnapshotResults) {
         &linux_pixel_rounding_options,
     );
     results.extend(h.take_snapshot_results());
+
+    let mut h = absent.harness_with_display([800.0, 600.0], 1.0, egui::Theme::Light);
+    open_from_menu(&mut h);
+    h.event(egui::Event::PointerGone);
+    h.run();
+    h.snapshot("catalogue-preview-unavailable-light");
+    results.extend(h.take_snapshot_results());
+
+    for (theme, name) in [
+        (egui::Theme::Dark, "catalogue-remove-previews"),
+        (egui::Theme::Light, "catalogue-remove-previews-light"),
+    ] {
+        let mut h = fixture.harness_with_display([800.0, 600.0], 1.0, theme);
+        open_remove_all(&mut h);
+        h.event(egui::Event::PointerGone);
+        h.run();
+        h.snapshot(name);
+        results.extend(h.take_snapshot_results());
+    }
 
     let remote = Fixture::new();
     make_uncached_replica(&remote);
@@ -345,6 +607,7 @@ fn explicit_preview_fetch_is_get_only_persists_cache_and_reopens_offline() {
     let mut h = fixture.harness([800.0, 600.0]);
     h.state_mut().sync_url = url;
     open_from_menu(&mut h);
+    assert!(h.query_by_label("Generate preview").is_none());
     assert!(
         requests.try_recv().is_err(),
         "opening must never fetch automatically"
@@ -495,4 +758,356 @@ fn preview_uses_session_only_security_for_the_matching_server() {
     h.state_mut().sync_url = "https://other.example".into();
     let source = h.state_mut().preview_fetch_source(1).unwrap();
     assert!(source.token_file.is_none() && source.ca_file.is_none());
+}
+
+#[test]
+fn cancelling_preview_generation_waits_for_rollback_in_browser_and_viewer() {
+    for viewer in [false, true] {
+        let fixture = fixture_with_originals();
+        let mut h = fixture.harness([800.0, 600.0]);
+        if viewer {
+            open_from_menu(&mut h);
+        }
+        let (release, receiver) = std::sync::mpsc::channel();
+        let app = h.state_mut();
+        app.worker = Some(worker::Worker::blocked_for_test(receiver));
+        app.scan_command = Some("previews");
+        app.scan_progress = Some(icatalog_engine::ScanProgress {
+            phase: icatalog_engine::ScanPhase::Processing,
+            completed: 0,
+            total: Some(1),
+        });
+        h.run_steps(3);
+        assert!(h.query_by_label("Generating previews: 0 of 1").is_some());
+        h.get_by_label("Cancel").click();
+        h.run_steps(3);
+        assert!(h.state().scan_cancel_requested);
+        assert!(h.get_by_label("Cancel").accesskit_node().is_disabled());
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert_eq!(h.state().preview.is_open(), viewer);
+        assert!(!h.state_mut().close_allowed());
+        assert!(!h.state().can_switch_catalogue());
+        assert!(!h.state().can_manage_previews());
+        release.send(()).unwrap();
+        settle(&mut h);
+        assert!(h
+            .get_all_by_label_contains("Preview generation cancelled")
+            .next()
+            .is_some());
+        assert!(h.state().ctx.catalog().preview_hashes().unwrap().is_empty());
+        if viewer {
+            assert!(h.query_by_label("Generate preview").is_some());
+        } else {
+            assert!(h.state().can_manage_previews());
+        }
+    }
+}
+
+#[test]
+fn generation_never_overwrites_a_catalogued_original_in_the_preview_directory() {
+    let fixture = fixture_with_originals();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    ctx.catalog().set_preview_mode("external").unwrap();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().protect_launch = true;
+    open_asset_menu(&mut h, "Red.bmp");
+    h.get_by_label("Generate preview").click();
+    settle(&mut h);
+    let reference = ctx.catalog().preview(1).unwrap().unwrap();
+    let destination = fixture
+        .dir
+        .path()
+        .join("previews")
+        .join(format!("{}.jpg", reference.hash));
+    let mut other = ctx.catalog().asset(2).unwrap().unwrap();
+    let original = std::fs::read(&other.path).unwrap();
+    std::fs::write(&destination, &original).unwrap();
+    other.path = destination.to_str().unwrap().to_owned();
+    ctx.catalog().update_asset(&other).unwrap();
+    open_asset_menu(&mut h, "Red.bmp");
+    h.get_by_label("Generate preview").click();
+    settle(&mut h);
+    assert!(h
+        .get_all_by_label_contains("catalogued original")
+        .next()
+        .is_some());
+    assert_eq!(std::fs::read(destination).unwrap(), original);
+    assert_eq!(ctx.catalog().preview(1).unwrap(), Some(reference));
+}
+
+#[test]
+fn generation_does_not_submit_a_search_draft() {
+    let fixture = fixture_with_originals();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+        .click();
+    settle(&mut h);
+    h.get_by_label("Search name or path").click();
+    h.get_by_label("Search name or path").type_text("Blue.bmp");
+    settle(&mut h);
+    assert_eq!(h.state().assets.len(), 3);
+    h.get_by_label("File").click();
+    settle(&mut h);
+    h.get_by_label(preview_generation::ALL).click();
+    settle(&mut h);
+    assert_eq!(h.state().search, "Blue.bmp");
+    assert_eq!(h.state().assets.len(), 3);
+    assert_eq!(h.state().selection.primary, Some(1));
+}
+
+#[cfg(unix)]
+#[test]
+fn queued_generation_does_not_migrate_a_replacement() {
+    let fixture = fixture_with_originals();
+    let replacement = fixture_with_originals();
+    let mut h = fixture.harness([800.0, 600.0]);
+    let ctx = open_catalogue(&replacement.path()).unwrap();
+    ctx.catalog().connection().execute_batch(
+        "DELETE FROM schema_migrations WHERE version=(SELECT max(version) FROM schema_migrations)"
+    ).unwrap();
+    drop(ctx);
+    let before = std::fs::read(replacement.path()).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    h.state_mut().menu_events = receiver;
+    sender.send(preview_generation::MENU_ID.into()).unwrap();
+    std::fs::rename(replacement.path(), fixture.path()).unwrap();
+    settle(&mut h);
+    assert!(h
+        .get_all_by_label_contains("catalogue schema changed")
+        .next()
+        .is_some());
+    assert_eq!(std::fs::read(fixture.path()).unwrap(), before);
+}
+
+#[test]
+fn viewer_repairs_mismatched_preview_dimensions() {
+    let fixture = fixture_with_originals();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let mut h = fixture.harness([800.0, 600.0]);
+    open_from_menu(&mut h);
+    h.get_by_label("Generate preview").click();
+    settle(&mut h);
+    assert!(h.query_by_label("Stored preview").is_some());
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
+    let reference = ctx.catalog().preview(1).unwrap().unwrap();
+    ctx.catalog()
+        .connection()
+        .execute("UPDATE preview SET width=width+1 WHERE asset_id=1", [])
+        .unwrap();
+    open_from_menu(&mut h);
+    h.get_by_label("Generate preview").click();
+    settle(&mut h);
+    assert!(h.query_by_label("Stored preview").is_some());
+    assert_eq!(ctx.catalog().preview(1).unwrap(), Some(reference));
+}
+
+fn open_remove_all(h: &mut Harness<'_, App>) {
+    h.get_by_label("File").click();
+    settle(h);
+    h.get_by_label(preview_removal::ALL).click();
+    settle(h);
+    assert!(h.query_by_label("Remove Previews").is_some());
+}
+
+#[test]
+fn remove_all_requires_confirmation_ignores_filters_and_allows_regeneration() {
+    let fixture = fixture_with_originals();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().protect_launch = true;
+    h.state_mut().apply_media_protection();
+    h.state_mut().generate_all_previews();
+    settle(&mut h);
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let catalogue = ctx.catalog();
+    assert_eq!(catalogue.preview_hashes().unwrap().len(), 3);
+    let before = catalogue.stats().unwrap();
+    h.get_by_label("Search name or path").click();
+    h.get_by_label("Search name or path").type_text("Red.bmp");
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().assets.len(), 1);
+    open_remove_all(&mut h);
+    assert!(!h.state().can_close_catalogue());
+    assert!(!h.state().can_manage_previews());
+    assert!(!h.state().can_open_settings());
+    assert!(!h.state().can_open_preview());
+    h.state_mut().open_sync_dialog(false);
+    assert!(h.state().sync_dialog.is_none());
+    h.key_press(egui::Key::Escape);
+    settle(&mut h);
+    assert!(h.state().preview_removal.is_none());
+    assert_eq!(catalogue.generation().unwrap(), before.generation);
+
+    open_remove_all(&mut h);
+    h.get_by_label("Remove").click();
+    settle(&mut h);
+    assert_eq!(h.state().status, "Removed 3 previews.");
+    assert_eq!(h.state().search, "Red.bmp");
+    assert_eq!(h.state().assets.len(), 1);
+    assert!(catalogue.preview_hashes().unwrap().is_empty());
+    let after = catalogue.stats().unwrap();
+    assert_eq!(before.assets, after.assets);
+    assert_eq!(before.thumbnails, after.thumbnails);
+    open_from_menu(&mut h);
+    h.get_by_label("Generate preview").click();
+    settle(&mut h);
+    assert!(h.query_by_label("Stored preview").is_some());
+    assert_eq!(catalogue.preview_hashes().unwrap().len(), 1);
+}
+
+#[test]
+fn removal_targets_only_the_grid_or_list_selection_and_retains_external_files() {
+    for (mode, multiple) in [(ViewMode::Grid, false), (ViewMode::List, true)] {
+        let fixture = fixture_with_originals();
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        let catalogue = ctx.catalog();
+        catalogue.set_preview_mode("external").unwrap();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.state_mut().view_mode = mode;
+        h.state_mut().generate_all_previews();
+        settle(&mut h);
+        let reference = catalogue.preview(1).unwrap().unwrap();
+        let path = fixture
+            .dir
+            .path()
+            .join("previews")
+            .join(format!("{}.jpg", reference.hash));
+        let bytes = std::fs::read(&path).unwrap();
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        if multiple {
+            h.get(By::new().label("Blue.bmp").role(egui::Role::Button))
+                .click_modifiers(egui::Modifiers::CTRL);
+            settle(&mut h);
+        }
+        open_asset_menu(&mut h, "Red.bmp");
+        h.get_by_label(if multiple {
+            "Remove previews…"
+        } else {
+            "Remove preview…"
+        })
+        .click();
+        settle(&mut h);
+        assert!(catalogue.preview(1).unwrap().is_some());
+        h.get_by_label("Remove").click();
+        settle(&mut h);
+        assert!(catalogue.preview(1).unwrap().is_none());
+        assert_eq!(catalogue.preview(2).unwrap().is_none(), multiple);
+        assert!(catalogue.preview(3).unwrap().is_some());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(h.state().selection.ids.len(), if multiple { 2 } else { 1 });
+    }
+}
+
+#[test]
+fn removal_refuses_replaced_assets_and_previews_after_confirmation_opens() {
+    for whole in [false, true] {
+        let fixture = fixture_with_originals();
+        seed(&fixture, false);
+        let mut h = fixture.harness([800.0, 600.0]);
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        let catalogue = ctx.catalog();
+        if whole {
+            open_remove_all(&mut h);
+            // Another client removes and re-creates the same preview.
+            catalogue
+                .connection()
+                .execute("DELETE FROM preview WHERE asset_id=1", [])
+                .unwrap();
+        } else {
+            open_asset_menu(&mut h, "Red.bmp");
+            h.get_by_label("Remove preview…").click();
+            settle(&mut h);
+            let asset = catalogue.asset(1).unwrap().unwrap();
+            catalogue.delete_asset(1).unwrap();
+            catalogue
+                .connection()
+                .execute(
+                    "INSERT INTO asset(id,uid,path,name) VALUES(1,'replacement',?1,?2)",
+                    (&asset.path, &asset.name),
+                )
+                .unwrap();
+        }
+        seed(&fixture, false);
+        let replacement = catalogue.preview(1).unwrap().unwrap();
+        let generation = catalogue.generation().unwrap();
+        h.get_by_label("Remove").click();
+        settle(&mut h);
+        assert!(
+            h.state().status.contains(if whole {
+                "catalogue changed"
+            } else {
+                "selected asset changed"
+            }),
+            "{}",
+            h.state().status
+        );
+        assert_eq!(catalogue.generation().unwrap(), generation);
+        assert_eq!(catalogue.preview(1).unwrap(), Some(replacement.clone()));
+        assert!(catalogue
+            .preview_bytes(&replacement.hash)
+            .unwrap()
+            .is_some());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn removal_rejects_a_copy_with_the_same_identity_and_generation_at_the_reviewed_path() {
+    for whole in [false, true] {
+        let fixture = fixture_with_originals();
+        let copy = fixture.dir.path().join("copy.icatalog");
+        std::fs::copy(fixture.path(), &copy).unwrap();
+        seed(&fixture, false);
+        let mut h = fixture.harness([800.0, 600.0]);
+        if whole {
+            open_remove_all(&mut h);
+        } else {
+            open_asset_menu(&mut h, "Red.bmp");
+            h.get_by_label("Remove preview…").click();
+            settle(&mut h);
+        }
+        let mut other = open_catalogue(&copy).unwrap();
+        let mut params = Params::new();
+        params
+            .set("action", "generate")
+            .set("assets", if whole { "2" } else { "1" });
+        dispatch_guarded(&mut other, "previews", &params).unwrap();
+        let expected = other.catalog().preview_hashes().unwrap();
+        assert_ne!(expected, h.state().ctx.catalog().preview_hashes().unwrap());
+        let original_row = h.state().ctx.catalog().catalogue().unwrap().unwrap();
+        let mut other_row = other.catalog().catalogue().unwrap().unwrap();
+        // Match the original generation even though the producer also wrote a marker.
+        assert_eq!(original_row.id, other_row.id);
+        if other_row.generation != original_row.generation {
+            other
+                .catalog()
+                .connection()
+                .execute(
+                    "UPDATE catalogue SET generation=?1",
+                    [original_row.generation],
+                )
+                .unwrap();
+            other_row = other.catalog().catalogue().unwrap().unwrap();
+        }
+        assert_eq!(original_row.generation, other_row.generation);
+        drop(other);
+        std::fs::rename(&copy, fixture.path()).unwrap();
+        h.get_by_label("Remove").click();
+        settle(&mut h);
+        assert!(
+            h.state().status.contains("catalogue changed"),
+            "{}",
+            h.state().status
+        );
+        let after = open_catalogue(&fixture.path()).unwrap();
+        assert_eq!(after.catalog().preview_hashes().unwrap(), expected);
+        assert_eq!(
+            after.catalog().generation().unwrap(),
+            Some(original_row.generation)
+        );
+    }
 }

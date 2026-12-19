@@ -42,7 +42,7 @@ replacement. The engine enforces the process media policy for both shells.
 | `icatalog-engine` | L2 | L0-L1 | Session `Context` + command registry; commands `init`, `open`, `import`, `list`, `find`, `status`, `update`, `refresh`, `source`, `folder`, `edit`, `collection`, `previews`, `preview`; `dispatch_guarded` panic guard (D12, D14, D16) | EXISTS |
 | `icatalog-sync` | L3 | L0-L2, `tiny_http`, `ureq`, Rustls and security configuration helpers | Protocol v2 (D20/D44): NAS-side `serve`, verified replica `clone` (D45), revision-checked annotation/Collection uploads, catalogue/preview pulls, embedded replica baseline, per-entity conflict backups, verified atomic replacement; exposes its own command registry | EXISTS |
 | `icatalog-cli` | L4 | `icatalog-engine`, `icatalog-sync` | Binary `icatalog`: thin wrapper dispatching engine + sync commands by id (`init/open/import/list/find/status/update/refresh/source/folder/edit/collection/previews/preview/clone/sync/sync-check/sync-resolve/serve`, `--help`, `--version`, `commands`); only `init` creates a missing catalogue (D72) | EXISTS |
-| `icatalog-ui` | L4 | `icatalog-catalog`, `icatalog-engine`, `icatalog-media`, `icatalog-sync`, `eframe`/`egui`, `rfd`, `muda` (native macOS menu), `fmv-macos-events` (Finder document/quit events), `chrono` (date validation/locales), Foundation/Windows native regional date APIs | Binary `icatalog-ui`: thin native egui desktop shell (browse, thumbnail, metadata, `init`/`import`/`update`/`edit`/`collection`); desktop Connect/Clone and explicit Sync dialogs (D46); wasm PLANNED | EXISTS (native) |
+| `icatalog-ui` | L4 | `icatalog-catalog`, `icatalog-engine`, `icatalog-media`, `icatalog-sync`, `eframe`/`egui`, `rfd`, `muda` (native macOS menu), `fmv-macos-events` (Finder document/quit events), `chrono` (date validation/locales), Foundation/Windows native regional date APIs | Binary `icatalog-ui`: thin native egui desktop shell (browse, thumbnail, metadata, `init`/`import`/`update`/`edit`/`collection`/`previews`/`preview`); desktop Connect/Clone and explicit Sync dialogs (D46); wasm PLANNED | EXISTS (native) |
 | `testkit` | test-only | as needed | Test helpers | PLANNED |
 | `xtask/` (repo root) | tooling | none | `cargo xtask layers`, `ci` | PLANNED |
 | `packaging/` | tooling | OS archivers, FPM for desktop Linux, musl-tools/binutils for NAS, Docker/Podman for containers | Desktop archives/packages and Linux launcher (D34); native static x86-64/ARM64 musl CLI builds/archives and ELF checks (D58); static CLI scratch image and Compose example (D60) | EXISTS |
@@ -211,7 +211,7 @@ The same UI-only formatting module exposes `exposure_time` for Details (D55). It
 
 The UI-only `dates::DateFormatter` (D53/D54) is shared by List and Details. It presents numeric regional dates with padded day/month and four-digit years, joined to the system-format time with at. Foundation uses a localized ddMMyyyy template; Windows normalizes native short-date pattern fields; Linux normalizes regional date tokens without changing order/separators. It validates epoch timestamps and ISO local capture values with Chrono, then formats through Foundation on macOS, Windows.Globalization on Windows, or Chrono's regional locale data on Linux (LC_ALL, LC_TIME, LANG precedence; system local zone). Modified is an instant rendered in local time; Captured remains a wall-clock value even in a daylight-saving gap. A 512-entry cache expires after 30 seconds of use so native preferences are re-read. Native failures use an explicit ISO fallback (UTC marked for Modified); invalid input shows —. Test fixtures inject fixed locale/offset settings without process-global changes. No engine, storage or command change.
 
-D20/D44 adds v7 catalogue revision/replica/preview tables without a new crate or dependency. Catalogue triggers track generations and entity revisions; the sync layer owns the bounded binary wire codec and baseline comparisons. Collection UIDs and asset UIDs identify wire state; local row IDs remain local. Preview byte decoding/hashing stays in `icatalog-media`; the engine's shared `previews` module manages embedded/external files and verification, and the `previews` command generates/converts them. Generation uses the imported asset format to select the shared adapter, distinguishing raster TIFF decoding from RAW preview extraction/basic conversion because TIFF signatures alone do not distinguish them. Sync calls that same storage seam to serve/cache referenced previews using GET only. D57 keeps the v2 envelope and legacy records intact, adding Collection kind 3 only for rules with a maximum; new readers still decode kind 2 baselines with no maximum. Older readers reject kind 3 before applying a batch, preserving the client draft. D117 adds grouped Collection kind 4 and schema v9; D125 adds deletion kind 5 and schema v10. Server and clients must support v10 to exchange current catalogues. D101 adds a native stored-preview viewer; automatic background sync remains unbuilt. Desktop media commands disable on established replicas; Collection and annotation commands remain editable.
+D20/D44 adds v7 catalogue revision/replica/preview tables without a new crate or dependency. Catalogue triggers track generations and entity revisions; the sync layer owns the bounded binary wire codec and baseline comparisons. Collection UIDs and asset UIDs identify wire state; local row IDs remain local. Preview byte decoding/hashing stays in `icatalog-media`; the engine's shared `previews` module manages embedded/external files and verification, and the `previews` command generates, removes and converts stored previews. Generation uses the imported asset format to select the shared adapter, distinguishing raster TIFF decoding from RAW preview extraction/basic conversion because TIFF signatures alone do not distinguish them. Sync calls that same storage seam to serve/cache referenced previews using GET only. D57 keeps the v2 envelope and legacy records intact, adding Collection kind 3 only for rules with a maximum; new readers still decode kind 2 baselines with no maximum. Older readers reject kind 3 before applying a batch, preserving the client draft. D117 adds grouped Collection kind 4 and schema v9; D125 adds deletion kind 5 and schema v10. Server and clients must support v10 to exchange current catalogues. D101 adds a native stored-preview viewer; automatic background sync remains unbuilt. Desktop media commands disable on established replicas; Collection and annotation commands remain editable.
 
 D162 adds an optional block transfer inside L3. The NAS hashes a consistent
 SQLite snapshot and serves requested 4 KiB blocks. The client uses matching
@@ -395,7 +395,30 @@ catalogue update path are unchanged. Patch details and attribution live beside
 the source and in `ATTRIBUTION.md`. Native HTTPS, authentication, malformed
 configuration and interrupted/rejected upload regressions run with sync tests.
 
-## Stored-preview viewing (D101)
+## Stored-preview generation, removal and viewing (D101/D102/D167/D168)
+
+The desktop sends `previews generate` to the background command worker. It
+reopens the current schema without applying migrations. The engine verifies
+the expected catalogue ID and any selected asset UIDs inside the transaction
+before reading originals or writing previews. Whole-catalogue jobs visit
+512 assets at a time. The existing scan channel carries progress and
+cooperative cancellation. `Outcome::PreviewGeneration` supplies generated,
+cached and unavailable counts while preserving the CLI summary.
+
+File and selection jobs use the scan result card. The viewer offers an
+explicit single-asset job for missing previews, checksum failures and invalid
+headers or dimensions. On success it reloads the same asset UID through
+`preview`. The generator checks JPEG header dimensions before reusing
+hash-verified cache entries. External writes check for a catalogued original
+at the destination. Cancellation rolls back SQLite changes and may leave
+external cache files for reuse.
+
+For both generation and removal, the worker compares the file identity captured
+by the open session with the file it reopened. A copy can share a catalogue
+ID and generation. The removal dialog captures the scope and generation
+before confirmation. The command rechecks the catalogue ID, generation and
+any selected UIDs in the transaction before deleting preview references,
+generator markers and unreferenced blobs. The command never deletes files.
 
 The read-only `preview --id` engine command returns typed `PreviewImage` pixels, identity and dimensions. It reads only referenced SHA-256-verified embedded/external bytes through the shared preview store. `icatalog-media::decode_preview_rgba` accepts JPEG only with a 1920-pixel edge limit and a bounded decoder allocation; the engine checks dimensions against the reference. Stored orientation is already applied. No original media, migration, generation or network operation is attempted. The CLI opens a read-only Context and prints metadata. The desktop uses a read-only worker and keeps one texture, with Fit/100% viewing, scrolling, and Close/Escape. D102 adds an explicit Fetch preview control on editable replicas with an external reference. It dispatches the existing GET-only `sync --preview` command on a worker, then retries the read-only preview command. The initial request and retry both carry the selected asset UID, so reusing a row ID cannot display the replacement’s preview. Ephemeral security-file selections remain in the viewer; read-only and recovery states can view cache but cannot fetch because the current cache operation may write SQLite. CLI fetching remains available.
 

@@ -183,10 +183,7 @@ fn import_update_and_offline_preview(extension: &str, format: &str) {
             .catalog()
             .delete_metadata_raw_for_asset_scheme(1, "preview_generator")
             .unwrap();
-        let Outcome::Text(summary) = run(&mut context, "previews", &[("action", "generate")])
-        else {
-            panic!("expected preview generation summary")
-        };
+        let summary = run(&mut context, "previews", &[("action", "generate")]).render();
         assert!(
             summary.contains("generated 0; cached 0; unavailable, changed or unsupported 1"),
             "{summary}"

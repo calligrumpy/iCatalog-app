@@ -18,7 +18,7 @@ fn rows(outcome: Outcome) -> Vec<Vec<String>> {
     match outcome {
         Outcome::Table { rows, .. } => rows,
         Outcome::Text(text) => panic!("expected table, got {text}"),
-        Outcome::Sync(_) | Outcome::Preview(_) => panic!("unexpected typed outcome"),
+        _ => panic!("unexpected typed outcome"),
     }
 }
 

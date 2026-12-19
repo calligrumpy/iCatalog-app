@@ -392,15 +392,30 @@ impl Catalog {
     /// migrations. Refuse special in-memory/temporary paths and treat filenames
     /// literally rather than interpreting SQLite URI parameters.
     pub fn open_existing(path: impl AsRef<Path>) -> Result<Self> {
-        let path = path.as_ref();
+        Self::from_conn(Self::existing_writer(path.as_ref())?, true)
+    }
+
+    /// Open a second writer for an already migrated catalogue. A background
+    /// command must never upgrade another file that appeared at the same path.
+    pub fn open_current(path: impl AsRef<Path>) -> Result<Self> {
+        let catalog = Self::from_existing_connection(Self::existing_writer(path.as_ref())?)?;
+        if catalog.schema_version()? != latest_version() {
+            return Err(CatalogError::InvalidQuery(
+                "catalogue schema changed, reopen the intended catalogue",
+            ));
+        }
+        Ok(catalog)
+    }
+
+    fn existing_writer(path: &Path) -> Result<Connection> {
         if path == Path::new(":memory:") || !path.is_file() {
             return Err(rusqlite::Error::InvalidPath(path.to_path_buf()).into());
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        Self::from_conn(
-            Connection::open_with_flags(sqlite_literal_path(path), flags)?,
-            true,
-        )
+        Ok(Connection::open_with_flags(
+            sqlite_literal_path(path),
+            flags,
+        )?)
     }
 
     /// Open and validate an existing catalogue without migrations or write access.

@@ -31,6 +31,7 @@ impl App {
         self.worker.is_none()
             && !self.pickers.pending()
             && self.settings_dialog.is_none()
+            && self.preview_removal.is_none()
             && self.create_collection.is_none()
             && self.source_dialog.is_none()
             && self.folder_dialog.is_none()

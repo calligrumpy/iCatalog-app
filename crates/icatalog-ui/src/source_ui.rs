@@ -203,6 +203,7 @@ impl App {
             "source".into(),
             params,
             self.protect_launch || self.appearance.protect_originals(),
+            self.ctx.opened_catalogue_identity(),
         );
         match worker {
             Ok(worker) => {

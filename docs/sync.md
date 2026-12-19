@@ -295,11 +295,12 @@ Explicit staged recovery reserves a fresh connection to the current pathname, va
 
 ## Preview storage and commands
 
-Grid thumbnails stay embedded. A `preview` row links an asset to a SHA-256 JPEG hash, oriented dimensions and source content hash. Previews use a 1920-pixel maximum long edge, JPEG quality 80, no upscaling and the existing EXIF orientation/media decoder; RAW uses its embedded JPEG preview without demosaicing. Generation is explicit and runs on the machine holding the original media:
+Grid thumbnails stay embedded. A `preview` row links an asset to a SHA-256 JPEG hash, oriented dimensions and source content hash. Previews use a 1920-pixel maximum long edge, JPEG quality 80, no upscaling and the existing EXIF orientation/media decoder; RAW prefers an embedded JPEG with a basic conversion fallback (D105). Generation is explicit and runs on the machine holding the original media:
 
 ```sh
 task cli:previews -- photos.sqlite status
 task cli:previews -- photos.sqlite generate
+task cli:previews -- photos.sqlite generate --assets 1,2
 task cli:previews -- nas.sqlite external
 task cli:previews -- nas.sqlite generate
 task cli:previews -- photos.sqlite embed
@@ -308,6 +309,12 @@ task cli:previews -- photos.sqlite embed
 The per-catalogue default is **embedded**, giving a standalone portable SQLite file usable without the originals. **External** stores verified bytes in `previews/<sha>.jpg` beside the catalogue; choose this for a NAS so catalogue downloads contain references and grid thumbnails, while previews arrive lazily. External directories must be real directories, not symlinks. Writes use exclusive temporary files and rename; filenames derive only from validated hashes.
 
 Import and Update skip SHA-named cache JPEGs in the preview store beside the catalogue, including files left after switching to embedded storage. Other media files in that directory remain eligible. Under an alternate store directory left by an earlier catalogue alias, scans skip a cache file when its filename and bytes both match a preview hash recorded in the catalogue. Conversion verifies every referenced blob before committing the new mode. Missing/corrupt bytes or write failures leave the previous database representation intact. Generate counts unreadable or non-regular originals as unavailable and continues processing the other assets. Catalogue or preview storage errors still stop the command. Generate repairs corrupt cached bytes when the original media still matches its recorded hash; `sync --preview` downloads a verified replacement for a corrupt local cache (D86). External files are retained after embedding and harmless unreferenced files may remain after failed generation/conversion; automatic garbage collection is not implemented. Updating an asset's content hash invalidates its old preview reference. Missing/changed/unsupported source files are counted and reported by Generate; changed sources require Update first.
+
+On the server or a standalone catalogue, `previews remove --assets 1,2`
+or `previews remove --all true` removes stored references (D168).
+The next pull carries these changes to replicas. Unreferenced embedded
+blobs are pruned, and external files stay on disk. Replicas cannot upload
+preview removals.
 
 A replica fetches a referenced preview explicitly with:
 
@@ -319,7 +326,7 @@ This performs GET only, verifies SHA-256 before caching and makes no request whe
 
 ## Remaining work
 
-Automatic background sync; manual/Smart Collection conversion; preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/atwright147/iCatalog/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
+Automatic background sync; manual/Smart Collection conversion; external preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/atwright147/iCatalog/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
 
 The [proposed image analysis workflow](roadmap.md#local-image-descriptions-and-people-d161-proposed)
 starts with generation on the authoritative catalogue and distributes searchable

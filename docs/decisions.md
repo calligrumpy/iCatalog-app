@@ -2161,3 +2161,31 @@ Full pulls cover older peers, first sync, clones, small estimated savings and
 expired or superseded snapshots. The transfer uses the existing authentication
 and SQLite model. The NAS still prepares a full snapshot. See
 [the protocol and limits](sync.md#incremental-catalogue-transfer-d162).
+
+## D167 — Generate stored previews from the desktop (2026-12-19)
+
+File offers whole-catalogue generation regardless of the current filter.
+Grid/List context menus use the captured selection. An unavailable viewer can
+generate its own preview and reload it. All three require an explicit action
+and an editable standalone or server catalogue. Viewing alone stays read-only.
+Replicas keep the existing Fetch preview action.
+
+Extend `previews generate` with selected IDs and optional expected identities.
+The desktop binds jobs to the open catalogue and selected asset UIDs.
+Generation reuses valid previews, respects the existing storage mode and
+reports progress and counts. Cancel rolls back the command transaction.
+External cache files may remain. No change to Import, Update, schema or sync
+protocol.
+
+## D168 — Remove stored previews (2026-12-19)
+
+Use the existing `previews` command with `remove --assets 1,2` or
+`remove --all true`. File and Grid/List require confirmation. The worker
+checks the open file identity for both generation and removal. Removal
+revalidates the reviewed catalogue generation, catalogue ID and selected
+asset UIDs inside the command transaction.
+
+Remove the targeted preview references and generation markers and prune
+unreferenced blobs. External files may be shared across catalogues and
+stay on disk. Generation will rebuild missing references from originals.
+Replicas receive the change on their next pull. No migration or protocol change.

@@ -41,6 +41,15 @@ pub enum Outcome {
     Sync(SyncOutcome),
     /// Verified stored preview pixels for a native viewer; CLI renders metadata only.
     Preview(PreviewImage),
+    /// Counts for the completed preview generation job.
+    PreviewGeneration(PreviewGeneration),
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PreviewGeneration {
+    pub generated: u64,
+    pub cached: u64,
+    pub failed: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,7 +195,7 @@ pub struct SyncProgress {
     pub total: Option<u64>,
 }
 
-/// Bounded progress for a local import or update. Paths are never sent to the UI.
+/// Bounded progress for local media jobs. Paths are never sent to the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScanPhase {
     Discovering,
@@ -216,6 +225,9 @@ impl Outcome {
     pub fn render(&self) -> String {
         match self {
             Outcome::Text(s) => s.clone(),
+            Outcome::PreviewGeneration(PreviewGeneration { generated, cached, failed }) => format!(
+                "previews: generated {generated}; cached {cached}; unavailable, changed or unsupported {failed} (run update for changed media)"
+            ),
             Outcome::Preview(image) => format!(
                 "preview: {} ({} × {} pixels); asset {}; SHA-256 {}",
                 image.filename, image.width, image.height, image.asset_id, image.hash

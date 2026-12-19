@@ -20,6 +20,8 @@ mod middle_ellipsis;
 mod navigation;
 mod pickers;
 mod preview;
+mod preview_generation;
+mod preview_removal;
 mod rating;
 mod recent;
 mod search_control;
@@ -351,6 +353,8 @@ struct NativeMenu {
     close: muda::MenuItem,
     import: muda::MenuItem,
     update: muda::MenuItem,
+    generate_previews: muda::MenuItem,
+    remove_previews: muda::MenuItem,
     connect: muda::MenuItem,
     sync: muda::MenuItem,
     panels: Vec<(workspace::Panel, muda::CheckMenuItem)>,
@@ -423,6 +427,7 @@ struct App {
     edit_generations: Option<worker::EditGenerations>,
     thumbnail_loader: thumbnail_loader::Loader,
     preview: preview::Viewer,
+    preview_removal: Option<preview_removal::Confirmation>,
     original_open: Option<std::sync::mpsc::Receiver<OriginalResult>>,
     pending_original_app: Option<(i64, String, PathBuf)>,
     annotation: Option<Annotation>,
@@ -553,6 +558,9 @@ struct ScanResult {
 
 impl ScanResult {
     fn from_outcome(command: &str, outcome: &icatalog_engine::Outcome) -> Self {
+        if let icatalog_engine::Outcome::PreviewGeneration(report) = outcome {
+            return Self::previews(report);
+        }
         let title = if command == "import" {
             "Import complete"
         } else {
@@ -603,11 +611,18 @@ impl ScanResult {
     }
 
     fn from_error(command: &str, error: &icatalog_engine::EngineError) -> Self {
-        let operation = if command == "import" {
-            "Import"
-        } else {
-            "Update"
+        let operation = match command {
+            "import" => "Import",
+            "previews" => "Preview generation",
+            _ => "Update",
         };
+        if command == "previews" && matches!(error, icatalog_engine::EngineError::Cancelled) {
+            return Self {
+                title: "Preview generation cancelled".into(),
+                details: "Catalogue changes were rolled back.".into(),
+                needs_attention: false,
+            };
+        }
         let cancelled = error.to_string().to_lowercase().contains("cancel");
         let title = if cancelled {
             format!("{operation} cancelled")
@@ -697,6 +712,18 @@ fn install_native_menu(
         );
         let import = MenuItem::with_id("file.import", "Import…", true, None::<Accelerator>);
         let update = MenuItem::with_id("file.update", "Update", true, None::<Accelerator>);
+        let generate_previews = MenuItem::with_id(
+            preview_generation::MENU_ID,
+            preview_generation::ALL,
+            false,
+            None::<Accelerator>,
+        );
+        let remove_previews = MenuItem::with_id(
+            preview_removal::MENU_ID,
+            preview_removal::ALL,
+            false,
+            None::<Accelerator>,
+        );
         let connect = MenuItem::with_id(
             "file.connect",
             "Connect to Server…",
@@ -715,7 +742,17 @@ fn install_native_menu(
         );
         let built = app_menu.append_items(&[&about, &settings, &quit]).is_ok()
             && file_menu
-                .append_items(&[&new, &open, &close, &import, &update, &connect, &sync])
+                .append_items(&[
+                    &new,
+                    &open,
+                    &close,
+                    &import,
+                    &update,
+                    &generate_previews,
+                    &remove_previews,
+                    &connect,
+                    &sync,
+                ])
                 .is_ok()
             && menu
                 .append_items(&[&app_menu, &file_menu, &view_menu])
@@ -756,6 +793,8 @@ fn install_native_menu(
             close,
             import,
             update,
+            generate_previews,
+            remove_previews,
             connect,
             sync,
             panels,
@@ -872,6 +911,7 @@ impl App {
             edit_generations: None,
             thumbnail_loader: thumbnail_loader::Loader::new(),
             preview: preview::Viewer::default(),
+            preview_removal: None,
             original_open: None,
             pending_original_app: None,
             annotation: None,
@@ -1018,6 +1058,11 @@ impl App {
     }
 
     fn try_refresh(&mut self) -> icatalog_engine::Result<()> {
+        let search = self.search.trim();
+        self.refresh_with_query((!search.is_empty()).then(|| search.to_owned()))
+    }
+
+    fn refresh_with_query(&mut self, text_like: Option<String>) -> icatalog_engine::Result<()> {
         self.apply_media_protection();
         let replica = self.ctx.catalog().is_replica()?;
         match self.ctx.media_operation_pending() {
@@ -1068,11 +1113,7 @@ impl App {
                 _ => None,
             },
             source_ids,
-            text_like: if self.search.trim().is_empty() {
-                None
-            } else {
-                Some(self.search.trim().to_string())
-            },
+            text_like,
             ..Default::default()
         };
         const PAGE_SIZE: i64 = 512;
@@ -1221,12 +1262,19 @@ impl App {
         id: &str,
         params: Params,
     ) -> std::io::Result<worker::Worker> {
-        worker::Worker::start_with_media_protection(path, id.into(), params, self.media_protected())
+        worker::Worker::start_with_media_protection(
+            path,
+            id.into(),
+            params,
+            self.media_protected(),
+            self.ctx.opened_catalogue_identity(),
+        )
     }
 
     fn run_command(&mut self, id: &str, params: &Params) {
         if self.worker.is_some()
             || self.preview.is_fetching()
+            || self.preview_removal.is_some()
             || self.pickers.pending()
             || self.source_dialog.is_some()
             || self.folder_dialog.is_some()
@@ -1295,12 +1343,18 @@ impl App {
             && params.get("keyword-exact") == Some(self.keyword_input.trim())
             && !self.keyword_input.is_empty())
         .then(|| self.keyword_input.clone());
+        let generating = id == "previews" && params.get("action") == Some("generate");
         match self.start_worker(self.path.clone(), id, params) {
             Ok(worker) => {
                 self.worker = Some(worker);
                 self.pending_keyword = keyword;
-                if matches!(id, "import" | "update") {
-                    self.scan_command = Some(if id == "import" { "import" } else { "update" });
+                self.scan_command = match id {
+                    "import" => Some("import"),
+                    "update" => Some("update"),
+                    "previews" if generating => Some("previews"),
+                    _ => None,
+                };
+                if self.scan_command.is_some() {
                     self.scan_result_visible = false;
                 }
                 self.scan_progress = None;
@@ -1308,7 +1362,11 @@ impl App {
                 self.selection_membership_for = None;
                 self.selection_membership_loaded = false;
                 self.set_menu_enabled(false);
-                self.status = format!("Running {id}…");
+                self.status = if generating {
+                    String::new()
+                } else {
+                    format!("Running {id}…")
+                };
             }
             Err(error) => self.status = format!("Cannot start {id}: {error}"),
         }
@@ -1359,6 +1417,7 @@ impl App {
             && self.settings_dialog.is_none()
             && self.create_collection.is_none()
             && self.delete_collection.is_none()
+            && self.preview_removal.is_none()
             && self.source_dialog.is_none()
             && self.folder_dialog.is_none()
             && !self.preview.is_open()
@@ -1370,6 +1429,7 @@ impl App {
             && self.settings_dialog.is_none()
             && self.create_collection.is_none()
             && self.delete_collection.is_none()
+            && self.preview_removal.is_none()
             && self.source_dialog.is_none()
             && self.folder_dialog.is_none()
             && self.sync_dialog.is_none()
@@ -1491,8 +1551,6 @@ impl App {
         let remembered = self.sync_preferences.url == url;
         Some(preview::FetchSource {
             path: self.path.clone(),
-            asset_id: id,
-            asset_uid: selected.uid.clone(),
             hash: reference.hash,
             url,
             token_file: remembered
@@ -1689,6 +1747,7 @@ impl App {
 
     fn set_menu_enabled(&self, enabled: bool) {
         let enabled = enabled
+            && self.preview_removal.is_none()
             && !self.pickers.pending()
             && self.settings_dialog.is_none()
             && self.source_dialog.is_none()
@@ -1708,6 +1767,9 @@ impl App {
                 .set_enabled(enabled && !self.replica && self.can_edit_catalogue());
             menu.update
                 .set_enabled(enabled && !self.replica && self.can_edit_catalogue());
+            let previews_enabled = enabled && self.can_manage_previews();
+            menu.generate_previews.set_enabled(previews_enabled);
+            menu.remove_previews.set_enabled(previews_enabled);
             menu.connect
                 .set_enabled(enabled && self.catalogue_error.is_none() && !self.ctx.is_read_only());
             menu.sync
@@ -1779,6 +1841,7 @@ impl App {
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()
             || self.delete_collection.is_some()
+            || self.preview_removal.is_some()
             || self.source_dialog.is_some()
             || self.folder_dialog.is_some()
             || self.sync_dialog.is_some()
@@ -1885,6 +1948,7 @@ impl App {
             return;
         };
         let annotation_edit = worker.annotation_edit;
+        let removing_previews = worker.removing_previews;
         self.edit_generations = worker.edit_generations();
         self.worker = None;
         if let Some(draft) = self.pending_keyword.take() {
@@ -2019,6 +2083,27 @@ impl App {
         }
         self.set_menu_enabled(self.create_collection.is_none() && self.delete_collection.is_none());
         let finished_scan = self.scan_command.take();
+        if finished_scan == Some("previews") || removing_previews {
+            // Refresh the catalogue generation and selected identities without
+            // submitting a search draft or cancelling a queued navigation.
+            if !self.dirty {
+                let applied = self.asset_filter.as_ref().and_then(|q| q.text_like.clone());
+                if self.refresh_with_query(applied).is_err() {
+                    self.dirty = true;
+                }
+            }
+            if removing_previews {
+                self.status = match result {
+                    Ok(outcome) => outcome.render(),
+                    Err(error) => format!("Cannot remove previews: {error}"),
+                };
+                return;
+            }
+            if self.preview.is_open() {
+                self.preview.finish_generation(&self.path, result);
+                return;
+            }
+        }
         if let Some(command) = finished_scan {
             let scan_result = match &result {
                 Ok(outcome) => ScanResult::from_outcome(command, outcome),
@@ -2043,6 +2128,9 @@ impl App {
             Ok(outcome) => outcome.render(),
             Err(error) => error.to_string(),
         };
+        if finished_scan == Some("previews") {
+            return;
+        }
         self.dirty = true;
         if !annotation_edit {
             self.textures.clear();
@@ -2927,6 +3015,7 @@ impl App {
                 self.open_preview(id);
                 ui.close();
             }
+            self.preview_actions_menu(ui, response.id);
             if ui
                 .add_enabled(
                     can_edit && !self.replica && !self.workspace_blocked() && self.keyword_input.is_empty(),
@@ -3979,6 +4068,7 @@ impl eframe::App for App {
             }
             if self.pickers.pending()
                 || self.worker.is_some()
+                || self.preview_removal.is_some()
                 || self.settings_dialog.is_some()
                 || self.create_collection.is_some()
                 || self.source_dialog.is_some()
@@ -4002,6 +4092,8 @@ impl eframe::App for App {
                 "file.update" if !self.replica && self.can_edit_catalogue() => {
                     action = Some(Action::Update)
                 }
+                preview_generation::MENU_ID => self.generate_all_previews(),
+                preview_removal::MENU_ID => self.request_remove_all_previews(),
                 "app.settings" => self.open_settings(),
                 "file.connect" => self.open_sync_dialog(true),
                 "file.sync" => self.open_sync_dialog(false),
@@ -4093,6 +4185,27 @@ impl eframe::App for App {
                         {
                             ui.close();
                             action = Some(Action::Update);
+                        }
+                        if ui
+                            .add_enabled(
+                                self.can_manage_previews(),
+                                egui::Button::new(preview_generation::ALL),
+                            )
+                            .on_hover_text(preview_generation::HELP)
+                            .clicked()
+                        {
+                            ui.close();
+                            self.generate_all_previews();
+                        }
+                        if ui
+                            .add_enabled(
+                                self.can_manage_previews(),
+                                egui::Button::new(preview_removal::ALL),
+                            )
+                            .clicked()
+                        {
+                            ui.close();
+                            self.request_remove_all_previews();
                         }
                     });
                     ui.menu_button("View", |ui| self.workspace_menu(ui));
@@ -4249,7 +4362,11 @@ impl eframe::App for App {
                 if self.worker.is_some() {
                     ui.spinner();
                 }
-                if let Some(progress) = self.scan_progress {
+                if let Some(progress) = self.preview_progress() {
+                    if !self.preview.is_open() && progress.show(ui) {
+                        self.cancel_preview_generation();
+                    }
+                } else if let Some(progress) = self.scan_progress {
                     let phase = match progress.phase {
                         icatalog_engine::ScanPhase::Discovering => "Finding files",
                         icatalog_engine::ScanPhase::Processing => "Processing files",
@@ -4271,11 +4388,11 @@ impl eframe::App for App {
                         self.status = "Cancelling scan…".into();
                     }
                 }
-                ui.label(if self.status.is_empty() {
-                    "Ready".to_string()
-                } else {
-                    self.status.clone()
-                });
+                if !self.status.is_empty() {
+                    ui.label(&self.status);
+                } else if self.worker.is_none() {
+                    ui.label("Ready");
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let name = self
                         .path
@@ -4325,7 +4442,8 @@ impl eframe::App for App {
         self.folder_modal(&ctx);
         self.sync_modal(&ctx);
         self.conflict_modal(&ctx);
-        self.preview.show(&ctx, &mut self.pickers);
+        self.show_preview(&ctx);
+        self.preview_removal_modal(&ctx);
         self.show_scan_result(&ctx);
         self.sync_check_consent(&ctx);
         if self.pickers.pending() {

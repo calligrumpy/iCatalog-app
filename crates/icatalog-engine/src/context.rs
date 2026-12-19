@@ -106,25 +106,22 @@ impl Context {
 
     /// Open (creating if absent) the catalogue at `path`.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let path = path.as_ref().to_path_buf();
-        let (catalog, migrations_deferred, catalogue_file) = open_catalogue(&path, true)?;
-        Ok(Context {
-            path,
-            catalog,
-            catalogue_file,
-            read_only: false,
-            media_read_only: false,
-            migrations_deferred,
-            progress: None,
-            scan_progress: None,
-            cancel: None,
-        })
+        Self::open_with_mode(path.as_ref(), OpenMode::Create)
     }
 
     /// Open an existing on-disk catalogue without creating a missing file.
     pub fn open_existing(path: impl AsRef<Path>) -> Result<Self> {
-        let path = path.as_ref().to_path_buf();
-        if !path.is_file() {
+        Self::open_with_mode(path.as_ref(), OpenMode::Existing)
+    }
+
+    /// Reopen a current catalogue without creating or migrating a replacement.
+    pub fn open_current(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with_mode(path.as_ref(), OpenMode::Current)
+    }
+
+    fn open_with_mode(path: &Path, mode: OpenMode) -> Result<Self> {
+        let path = path.to_path_buf();
+        if mode != OpenMode::Create && !path.is_file() {
             return Err(crate::error::EngineError::BadParam(
                 "catalogue must be an existing file; check its path and mounts, or run init explicitly"
                     .into(),
@@ -132,7 +129,7 @@ impl Context {
         }
         // Removing SQLite's create flag also covers removal between the check
         // above and opening the connection.
-        let (catalog, migrations_deferred, catalogue_file) = open_catalogue(&path, false)?;
+        let (catalog, migrations_deferred, catalogue_file) = open_catalogue(&path, mode)?;
         Ok(Context {
             path,
             catalog,
@@ -216,7 +213,7 @@ impl Context {
     /// Restore the normal catalogue connection only after the sync journal no
     /// longer needs the pre-migration bytes for digest/generation verification.
     pub fn resume_after_sync_recovery(&mut self) -> Result<()> {
-        let (catalog, deferred, catalogue_file) = open_catalogue(&self.path, false)?;
+        let (catalog, deferred, catalogue_file) = open_catalogue(&self.path, OpenMode::Existing)?;
         self.catalog = catalog;
         self.catalogue_file = catalogue_file;
         self.migrations_deferred = deferred;
@@ -329,6 +326,12 @@ impl Context {
     /// Replacing a linked pathname would detach the new replica from its aliases.
     pub fn ensure_replaceable_path(&self) -> Result<()> {
         self.catalogue_file_identity().map(|_| ())
+    }
+
+    /// Identity captured when this connection opened, independent of subsequent
+    /// path replacements. Compare with a worker's connection before dispatch.
+    pub fn opened_catalogue_identity(&self) -> Option<CatalogueFileIdentity> {
+        self.catalogue_file
     }
 
     /// Inspect the replaceable file currently found at the catalogue path.
@@ -491,7 +494,7 @@ impl Context {
                 "the local catalogue path changed after the database connection closed; reopen the intended catalogue before syncing".into(),
             ));
         }
-        let (catalog, deferred, catalogue_file) = open_catalogue(&self.path, false)?;
+        let (catalog, deferred, catalogue_file) = open_catalogue(&self.path, OpenMode::Existing)?;
         self.catalog = catalog;
         self.catalogue_file = catalogue_file;
         self.migrations_deferred = deferred;
@@ -506,20 +509,29 @@ fn catalogue_path_changed() -> EngineError {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenMode {
+    Create,
+    Existing,
+    Current,
+}
+
 fn open_catalogue(
     path: &Path,
-    create: bool,
+    mode: OpenMode,
 ) -> Result<(
     icatalog_catalog::Catalog,
     bool,
     Option<CatalogueFileIdentity>,
 )> {
     let before = CatalogueFileIdentity::at_path(path);
-    let (catalogue, deferred) = open_catalogue_contents(path, create)?;
+    let (catalogue, deferred) = open_catalogue_contents(path, mode)?;
     let after = CatalogueFileIdentity::at_path(path).ok();
     let identity = match before {
         Ok(before) => after.filter(|after| *after == before),
-        Err(error) if create && error.kind() == std::io::ErrorKind::NotFound => after,
+        Err(error) if mode == OpenMode::Create && error.kind() == std::io::ErrorKind::NotFound => {
+            after
+        }
         Err(_) => None,
     };
     Ok((catalogue, deferred, identity))
@@ -529,7 +541,10 @@ fn open_catalogue(
 /// state cannot be inspected, keep the main file untouched and let sync-check /
 /// sync-resolve report the original error. This also preserves existing desktop
 /// behavior: a damaged companion permits browsing but never enables edits.
-fn open_catalogue_contents(path: &Path, create: bool) -> Result<(icatalog_catalog::Catalog, bool)> {
+fn open_catalogue_contents(
+    path: &Path,
+    mode: OpenMode,
+) -> Result<(icatalog_catalog::Catalog, bool)> {
     let companion = icatalog_catalog::sync_state::companion_path(path)?;
     let companion_exists = match std::fs::symlink_metadata(&companion) {
         Ok(_) => true,
@@ -547,10 +562,10 @@ fn open_catalogue_contents(path: &Path, create: bool) -> Result<(icatalog_catalo
             return Ok((catalog, true));
         }
     }
-    let catalog = if create {
-        icatalog_catalog::Catalog::open(path)?
-    } else {
-        icatalog_catalog::Catalog::open_existing(path)?
+    let catalog = match mode {
+        OpenMode::Create => icatalog_catalog::Catalog::open(path)?,
+        OpenMode::Existing => icatalog_catalog::Catalog::open_existing(path)?,
+        OpenMode::Current => icatalog_catalog::Catalog::open_current(path)?,
     };
     Ok((catalog, false))
 }

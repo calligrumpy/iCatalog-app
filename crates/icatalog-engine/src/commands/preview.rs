@@ -3,6 +3,12 @@ use crate::{Command, Context, EngineError, Outcome, ParamSpec, Params, PreviewIm
 
 pub(crate) struct Preview;
 
+pub(super) fn matches_header(reference: &icatalog_catalog::Preview, bytes: &[u8]) -> bool {
+    icatalog_media::preview_dimensions(bytes).is_ok_and(|(width, height)| {
+        i64::from(width) == reference.width && i64::from(height) == reference.height
+    })
+}
+
 impl Command for Preview {
     fn id(&self) -> &'static str {
         "preview"
@@ -44,24 +50,31 @@ impl Command for Preview {
             ));
         }
         let reference = ctx.catalog().preview(id)?.ok_or_else(|| {
-            EngineError::Unsupported(
+            EngineError::MissingPreview(
                 "No stored preview. Run `previews <catalogue> generate` on the server or standalone catalogue with the originals available; then sync replicas.".into(),
             )
         })?;
         if !(1..=1920).contains(&reference.width) || !(1..=1920).contains(&reference.height) {
-            return Err(EngineError::Unsupported("Stored preview dimensions are invalid; regenerate the preview on the server or standalone catalogue.".into()));
+            return Err(EngineError::InvalidPreview("Stored preview dimensions are invalid; regenerate the preview on the server or standalone catalogue.".into()));
         }
         let bytes = crate::previews::read(ctx.catalog(), ctx.path(), &reference.hash)?
-            .ok_or_else(|| EngineError::Unsupported(format!(
+            .ok_or_else(|| EngineError::MissingPreview(format!(
                 "Preview is not cached. Fetch it with `sync <catalogue> --url <server> --preview {}` (include your security file options), or generate previews where the originals are available.", reference.hash
             )))?;
         // Preview generation already applied orientation. Never rotate it a second time.
-        let decoded = icatalog_media::decode_preview_rgba(&bytes)
-            .map_err(|error| EngineError::Unsupported(format!("Cannot decode stored preview: {error}. Regenerate previews on the server or standalone catalogue.")))?;
+        let decoded = icatalog_media::decode_preview_rgba(&bytes).map_err(|error| {
+            let message = format!("Cannot decode stored preview: {error}. Regenerate previews on the server or standalone catalogue.");
+            // Offer regeneration only for failures the cache check can detect.
+            if matches_header(&reference, &bytes) {
+                EngineError::Unsupported(message)
+            } else {
+                EngineError::InvalidPreview(message)
+            }
+        })?;
         if i64::from(decoded.width) != reference.width
             || i64::from(decoded.height) != reference.height
         {
-            return Err(EngineError::Unsupported("Stored preview dimensions do not match its pixels; regenerate the preview on the server or standalone catalogue.".into()));
+            return Err(EngineError::InvalidPreview("Stored preview dimensions do not match its pixels; regenerate the preview on the server or standalone catalogue.".into()));
         }
         Ok(Outcome::Preview(PreviewImage {
             asset_id: id,

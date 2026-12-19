@@ -291,17 +291,21 @@ impl App {
     }
 
     pub(crate) fn workspace_blocked(&self) -> bool {
+        self.preview.is_open() || self.workspace_blocked_except_preview()
+    }
+
+    pub(super) fn workspace_blocked_except_preview(&self) -> bool {
         self.worker.is_some()
             || self.pickers.pending()
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()
+            || self.preview_removal.is_some()
             || self.delete_collection.is_some()
             || self.source_dialog.is_some()
             || self.folder_dialog.is_some()
             || self.sync_dialog.is_some()
             || self.conflict_dialog.is_some()
             || self.sync_decision.is_some()
-            || self.preview.is_open()
             || self.sync_job.is_some()
             || self.recovering_snapshot
             || self.catalogue_error.is_some()

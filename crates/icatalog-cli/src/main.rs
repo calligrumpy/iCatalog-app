@@ -138,6 +138,9 @@ fn dispatch_cli(cmd: &str, rest: &[OsString], protect_originals: bool) -> ExitCo
         {
             icatalog_engine::Context::open_read_only(&inv.catalogue)
         }
+        "previews" if inv.params.get("expected-catalogue-id").is_some() => {
+            icatalog_engine::Context::open_current(&inv.catalogue)
+        }
         _ => icatalog_engine::Context::open_existing(&inv.catalogue),
     };
     let mut ctx = match session {

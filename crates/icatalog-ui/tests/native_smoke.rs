@@ -332,9 +332,42 @@ fn native_menu_dialog_update_and_quit() {
         );
         context.catalog().stats().unwrap().assets == 2
     });
+    assert!(context.catalog().preview_hashes().unwrap().is_empty());
     automate(
         pid,
         r#"
+        repeat 200 times
+            if enabled of menu item "Generate Previews for Entire Catalogue" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
+            delay 0.05
+        end repeat
+        click menu bar item "File" of menu bar 1
+        click menu item "Generate Previews for Entire Catalogue" of menu "File" of menu bar item "File" of menu bar 1
+        log "Generate Previews for Entire Catalogue clicked"
+    "#,
+    );
+    wait_for("native preview generation for both originals", || {
+        assert!(
+            app.0.try_wait().unwrap().is_none(),
+            "{APP_NAME} exited; see target/ui-smoke/native-stderr.log"
+        );
+        context.catalog().preview_hashes().unwrap().len() == 2
+    });
+    automate(
+        pid,
+        r#"
+        repeat 200 times
+            if enabled of menu item "Remove Previews from Entire Catalogue…" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
+            delay 0.05
+        end repeat
+        click menu bar item "File" of menu bar 1
+        click menu item "Remove Previews from Entire Catalogue…" of menu "File" of menu bar item "File" of menu bar 1
+        repeat 200 times
+            if not (enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1) then exit repeat
+            delay 0.05
+        end repeat
+        if enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then error "Preview removal confirmation did not open"
+        key code 53
+        log "Preview removal cancelled"
         repeat 200 times
             if enabled of menu item "Import…" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
             delay 0.05
@@ -392,6 +425,7 @@ fn native_menu_dialog_update_and_quit() {
     });
     assert!(app.0.wait().unwrap().success());
     let reopened = Context::open(&path).unwrap();
+    assert_eq!(reopened.catalog().preview_hashes().unwrap().len(), 2);
     assert_eq!(
         reopened.catalog().stats().unwrap().assets,
         2,

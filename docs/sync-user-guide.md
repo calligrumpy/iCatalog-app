@@ -263,7 +263,7 @@ initialise a replacement file (D75).
 | Rating, category, keywords | Any established client copy or the server, including photos with captions or credits; those text fields are preserved |
 | Collection creation, rename, Smart rules, manual membership | Any established client copy or the server |
 | Import new media, rescan files, refresh extracted metadata | Server |
-| Generate larger previews or change their storage mode | Server |
+| Generate or remove larger previews or change their storage mode | Server |
 
 Import and Update are disabled on client copies. Original media is not copied by sync. Collection deletion is available on client copies (D125); conversion between manual and Smart Collections is not supported.
 
@@ -386,9 +386,21 @@ Clients receive the catalogue changes on their next sync. Generate reports unava
 
 Use `icatalog previews <catalogue> status` on the server to see its storage mode and count. `external` stores JPEG files beside the catalogue; `embed` copies referenced preview bytes back inside SQLite for a portable file. Conversion verifies the bytes before committing and retains external files afterward.
 
-Double-click an asset in Grid or List, or choose **View preview** in its context menu. **Fit** shows the whole stored preview; **100%** shows one image pixel per display pixel with scrolling. Close it with **Close** or Escape. The viewer works offline with embedded or cached previews, including read-only catalogues, and never reads original media. Stored previews are at most 1920 pixels on the long edge, rather than full-resolution originals.
+Double-click an asset in Grid or List, or choose **View preview** in its context menu. **Fit** shows the whole stored preview; **100%** shows one image pixel per display pixel with scrolling. Close it with **Close** or Escape. The viewer works offline with embedded or cached previews, including read-only catalogues. Opening it never reads original media. Stored previews are at most 1920 pixels on the long edge, rather than full-resolution originals.
 
-If no preview was generated, generate it on the server with originals available, then sync the catalogue. If an external preview is not cached, open it in the desktop and choose **Fetch preview**. The viewer offers token and CA file pickers when needed; selections for that preview stay in the dialog. Fetching is available for an editable replica with a configured server address. A catalogue opened read-only, or awaiting a sync check or recovery, can still view cached previews but cannot fetch new bytes. The fetch only downloads that preview; it does not send pending edits or refresh catalogue data.
+On a standalone catalogue or on the server with the originals available, choose one of these desktop actions.
+
+- **File → Generate Previews for Entire Catalogue** includes every asset, even when a search or Collection shows only part of the catalogue.
+- Select one or more items in Grid or List, then right-click and choose **Generate preview** or **Generate previews**.
+- In the viewer, choose **Generate preview** when a preview is missing or damaged. The image opens when generation finishes.
+
+Valid previews are reused. **Protect originals** can stay enabled. The progress display offers **Cancel**, which rolls back catalogue changes. External cache files already written may remain. Review batch counts in **View → Last scan result**. For unavailable images, check that the drive is connected and run **Update** if the originals have changed.
+
+To remove previews, select items in Grid or List, right-click and choose **Remove preview…** or **Remove previews…**. For every item, choose **File → Remove Previews from Entire Catalogue…**. Review the scope and choose **Remove**. The status bar reports how many previews were removed. You can now open the viewer to test generation again.
+
+Removal keeps your originals, grid thumbnails and annotations. External preview files remain on disk because other catalogues may share them. You need access to the originals to generate previews again. Server changes reach replicas on the next sync.
+
+On a replica, sync after generating previews on the server. If an external preview is not cached, open it in the desktop and choose **Fetch preview**. The viewer offers token and CA file pickers when needed; selections for that preview stay in the dialog. Fetching is available for an editable replica with a configured server address. A catalogue opened read-only, or awaiting a sync check or recovery, can still view cached previews but cannot fetch new bytes. The fetch only downloads that preview; it does not send pending edits or refresh catalogue data.
 
 The CLI remains available when the desktop fetch is unavailable or a script needs the preview:
 

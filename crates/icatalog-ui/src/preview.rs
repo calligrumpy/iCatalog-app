@@ -1,6 +1,6 @@
 //! Stored-preview presentation. Verification and decoding stay in the engine.
 use eframe::egui;
-use icatalog_engine::{Outcome, Params, PreviewImage};
+use icatalog_engine::{EngineError, Outcome, Params, PreviewImage};
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
@@ -12,12 +12,17 @@ pub(super) struct Viewer {
     actual_size: bool,
     fetch: Option<FetchSource>,
     fetching: bool,
+    target: Option<(i64, String)>,
+    can_rebuild: bool,
+}
+
+pub(super) enum Action {
+    Generate(Params),
+    Cancel,
 }
 
 pub(super) struct FetchSource {
     pub path: PathBuf,
-    pub asset_id: i64,
-    pub asset_uid: String,
     pub hash: String,
     pub url: String,
     pub token_file: Option<PathBuf>,
@@ -92,11 +97,43 @@ impl Viewer {
         self.actual_size = false;
         self.fetch = fetch;
         self.fetching = false;
-        let params = preview_params(asset_id, asset_uid);
+        self.target = Some((asset_id, asset_uid.to_owned()));
+        self.load(path);
+    }
+
+    fn load(&mut self, path: &Path) {
+        self.can_rebuild = false;
+        self.error = None;
+        let Some((id, uid)) = &self.target else {
+            self.error = Some("Reopen the preview to select this asset again.".into());
+            return;
+        };
+        let params = preview_params(*id, uid);
         match super::worker::Worker::start(path.to_owned(), "preview".into(), params) {
             Ok(worker) => self.worker = Some(worker),
             Err(error) => self.error = Some(format!("Cannot load preview: {error}")),
         }
+    }
+
+    pub(super) fn generation_error(&mut self, error: String) {
+        self.error = Some(error);
+    }
+
+    pub(super) fn finish_generation(
+        &mut self,
+        path: &Path,
+        result: icatalog_engine::Result<Outcome>,
+    ) {
+        self.error = Some(match result {
+            Ok(Outcome::PreviewGeneration(report)) if report.failed == 0 => {
+                self.load(path);
+                return;
+            }
+            Ok(Outcome::PreviewGeneration(_)) => "Check that the original is accessible and supported. Run Update if the file has changed.".into(),
+            Ok(_) => "Unexpected preview generation result.".into(),
+            Err(EngineError::Cancelled) => "Preview generation cancelled. Catalogue changes were rolled back.".into(),
+            Err(error) => format!("Cannot generate preview: {error}"),
+        });
     }
 
     pub(super) fn poll(&mut self, ctx: &egui::Context) {
@@ -107,21 +144,22 @@ impl Viewer {
                 if let Err(error) = result {
                     self.error = Some(format!("Cannot fetch preview: {error}"));
                 } else if let Some(source) = &self.fetch {
-                    let params = preview_params(source.asset_id, &source.asset_uid);
-                    match super::worker::Worker::start(
-                        source.path.clone(),
-                        "preview".into(),
-                        params,
-                    ) {
-                        Ok(worker) => self.worker = Some(worker),
-                        Err(error) => {
-                            self.error = Some(format!("Cannot load fetched preview: {error}"))
-                        }
-                    }
+                    self.load(&source.path.clone());
                 }
             } else if self.open {
+                self.can_rebuild = matches!(
+                    &result,
+                    Err(EngineError::MissingPreview(_)
+                        | EngineError::CorruptPreview
+                        | EngineError::InvalidPreview(_))
+                );
                 let image = result
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| match error {
+                        EngineError::MissingPreview(_) if self.fetch.is_none() => {
+                            "Generating a preview requires access to the original file.".into()
+                        }
+                        _ => error.to_string(),
+                    })
                     .and_then(|outcome| match outcome {
                         Outcome::Preview(image) => load_texture(ctx, image),
                         _ => Err("Cannot read preview response".into()),
@@ -155,17 +193,27 @@ impl Viewer {
         }
     }
 
-    pub(super) fn show(&mut self, ctx: &egui::Context, pickers: &mut super::pickers::Pickers) {
+    pub(super) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        pickers: &mut super::pickers::Pickers,
+        generation_allowed: bool,
+        progress: Option<super::preview_generation::Progress>,
+    ) -> Option<Action> {
         let picking = pickers.pending();
         if !self.open {
-            return;
+            return None;
         }
+        let mut generate = false;
+        let mut cancel = false;
+        let offer_generation = generation_allowed && self.can_rebuild && self.fetch.is_none();
         let screen = ctx.content_rect().size();
         let width = (screen.x - 64.0).clamp(160.0, 1000.0);
         let height = (screen.y - 190.0).clamp(80.0, 700.0);
         let mut close = false;
         let mut fetch = false;
         let fetching = self.is_fetching();
+        let busy = fetching || progress.is_some();
         let response = egui::Modal::new(egui::Id::unique("asset_preview"))
             .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(12))
             .show(ctx, |ui| {
@@ -174,8 +222,13 @@ impl Viewer {
                 }
                 super::spacing::dialog(ui);
                 ui.set_width(width);
-                close = super::dialog::header(ui, "Preview", !fetching);
-                if let Some(image) = &self.image {
+                close = super::dialog::header(ui, "Preview", !busy);
+                if let Some(progress) = &progress {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        cancel = progress.show(ui);
+                    });
+                } else if let Some(image) = &self.image {
                     ui.add(egui::Label::new(&image.filename).truncate())
                         .on_hover_text(&image.filename);
                     ui.horizontal(|ui| {
@@ -218,6 +271,9 @@ impl Viewer {
                         .show(ui, |ui| {
                             ui.add(egui::Label::new(error).wrap().selectable(true));
                         });
+                    if self.can_rebuild && !offer_generation && self.fetch.is_none() {
+                        ui.label("Use an editable standalone or server catalogue. For a replica, sync after generating on the server.");
+                    }
                     if let Some(source) = &mut self.fetch {
                         ui.separator();
                         ui.add(egui::Label::new(format!("Server: {}", source.url)).truncate());
@@ -258,15 +314,38 @@ impl Viewer {
                     });
                 }
                 ui.separator();
-                close |= ui
-                    .add_enabled(!fetching, egui::Button::new("Close"))
-                    .clicked();
+                if offer_generation {
+                    ui.horizontal_wrapped(|ui| {
+                        generate = ui.button("Generate preview").on_hover_text(super::preview_generation::HELP).clicked();
+                        close |= ui.button("Close").clicked();
+                    });
+                } else {
+                    close |= ui.add_enabled(!busy, egui::Button::new("Close")).clicked();
+                }
             });
-        if !picking && !pickers.pending() && !fetching && (close || response.should_close()) {
-            self.dismiss();
-        } else if fetch && !pickers.pending() {
-            self.start_fetch();
+        if cancel {
+            return Some(Action::Cancel);
         }
+        if !picking && !pickers.pending() && !busy {
+            if close || response.should_close() {
+                self.dismiss();
+            } else if fetch {
+                self.start_fetch();
+            } else if generate && offer_generation {
+                let (id, uid) = self.target.as_ref()?;
+                match serde_json::to_string(&[uid]) {
+                    Ok(uids) => {
+                        return Some(Action::Generate(super::selection_edit_params(
+                            &[*id],
+                            "asset-uids",
+                            &uids,
+                        )))
+                    }
+                    Err(_) => self.error = Some("Cannot encode selected asset.".into()),
+                }
+            }
+        }
+        None
     }
     fn start_fetch(&mut self) {
         let Some(source) = &self.fetch else {
@@ -317,6 +396,8 @@ impl Viewer {
         self.image = None;
         self.error = None;
         self.fetch = None;
+        self.target = None;
+        self.can_rebuild = false;
     }
 }
 

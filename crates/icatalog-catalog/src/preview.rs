@@ -118,6 +118,39 @@ impl Catalog {
         self.conn.execute("INSERT INTO preview_blob(hash,bytes) VALUES(?1,?2) ON CONFLICT(hash) DO UPDATE SET bytes=excluded.bytes WHERE bytes IS NOT excluded.bytes",params![hash,bytes])?;
         Ok(())
     }
+
+    /// Remove stored previews in the caller's command transaction. None targets
+    /// the whole catalogue. Count asset references, even when JPEGs are shared.
+    /// External files can be shared by multiple catalogues and stay on disk.
+    pub fn remove_previews(&self, asset_ids: Option<&[i64]>) -> Result<usize> {
+        if self.conn.is_autocommit() {
+            return Err(CatalogError::InvalidQuery(
+                "preview removal requires a transaction",
+            ));
+        }
+        let removed = if let Some(ids) = asset_ids {
+            let mut reference = self.conn.prepare("DELETE FROM preview WHERE asset_id=?1")?;
+            let mut marker = self.conn.prepare(
+                "DELETE FROM metadata_raw WHERE asset_id=?1 AND scheme='preview_generator'",
+            )?;
+            let mut count = 0usize;
+            for &id in ids {
+                count = count.saturating_add(reference.execute([id])?);
+                marker.execute([id])?;
+            }
+            count
+        } else {
+            let count = self.conn.execute("DELETE FROM preview", [])?;
+            self.conn.execute(
+                "DELETE FROM metadata_raw WHERE scheme='preview_generator'",
+                [],
+            )?;
+            count
+        };
+        self.prune_unreferenced_preview_blobs()?;
+        Ok(removed)
+    }
+
     /// Remove preview bytes no longer referenced by any asset. Keep shared
     /// blobs while at least one asset still refers to their hash.
     pub fn prune_unreferenced_preview_blobs(&self) -> Result<usize> {

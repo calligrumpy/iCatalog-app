@@ -373,7 +373,7 @@ impl Context {
     }
 
     /// In-place writes follow the original path even when it is an alias.
-    #[cfg(any(test, all(feature = "blip", not(target_arch = "wasm32"))))]
+    #[cfg(any(test, all(feature = "descriptions", not(target_arch = "wasm32"))))]
     pub(crate) fn verify_in_place_catalogue(&self) -> Result<()> {
         if self.path == Path::new(":memory:") && self.catalogue_file.is_none() {
             return Ok(());

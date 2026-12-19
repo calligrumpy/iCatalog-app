@@ -309,7 +309,7 @@ existing pinned egui/winit patches; no media dependency revision changes.
 
 ### Local descriptions (D161/D163/D164/D165)
 
-The native `blip` feature enables CPU inference in `icatalog-media`. The
+The native `descriptions` feature enables CPU inference in `icatalog-media`. The
 explicit setup example verifies pinned weights and a tokenizer for each
 model. BLIP Base uses Candle Transformers. Florence-2 Base FT uses a Rust
 DaViT encoder and BART language model built with Candle. It resizes the

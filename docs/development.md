@@ -91,7 +91,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task test:scale`: opt-in 10,000-image workflow and 10,000-asset HTTP sync round trip; prints timings and needs localhost listener permission. Uses generated media in temporary directories; run separately from the normal gate.
 - `task cli:run -- <args>`: run the `icatalog` CLI, e.g. `task cli:run -- init my.sqlite` or `task cli:run -- collection my.sqlite list`.
 - `task cli:clone -- local.sqlite --url http://nas:8080`: initialise a new local replica from the server.
-- [Local image descriptions](#local-image-descriptions) use `task model:blip`, `task model:florence2` or `task model:smolvlm`, then `task cli:describe`, `task ui:blip` and `task benchmark:descriptions`.
+- [Local image descriptions](#local-image-descriptions) use `task model:blip`, `task model:florence2` or `task model:smolvlm`, then `task cli:describe`, `task ui:descriptions` and `task benchmark:descriptions`.
 - `task cli:previews -- <catalogue> status|generate|external|embed`: generate and manage preview storage.
 - `task media:ptg-preview -- input.ptg new-output.png [export.png]`: extract a saved PTG canvas PNG to a new file and optionally compare an export; [format evidence](ptg-format.md).
 - `task media:procreate-preview -- input.procreate new-output.png [export.png]`: extract the saved QuickLook PNG from observed Procreate/ProCraft documents (`.procraft` also accepted); [format evidence](procreate-format.md). Refuses existing output files.
@@ -355,13 +355,13 @@ downloads missing files. Use the same directory override for setup and use.
 
 | Model | Setup | Download | Cache | Override |
 |---|---|---:|---|---|
-| BLIP Base (default) | `task model:blip` | 991 MB | `target/blip` | `ICATALOG_BLIP_DIR` |
+| SmolVLM-500M-Instruct (default) | `task model:smolvlm` | 1.02 GB | `target/smolvlm` | `ICATALOG_SMOLVLM_DIR` |
+| BLIP Base | `task model:blip` | 991 MB | `target/blip` | `ICATALOG_BLIP_DIR` |
 | Florence-2 Base FT | `task model:florence2` | 465 MB | `target/florence2` | `ICATALOG_FLORENCE2_DIR` |
-| SmolVLM-500M-Instruct | `task model:smolvlm` | 1.02 GB | `target/smolvlm` | `ICATALOG_SMOLVLM_DIR` |
 
 BLIP uses about 990 MB of temporary disk space to verify and read a private
 weights copy. Florence-2 and SmolVLM verify their weights in memory. The
-`blip` feature and `ui:blip` task enable all three models.
+`descriptions` feature and `ui:descriptions` task enable all three models.
 Generation runs offline and uses only verified, oriented stored previews.
 
 For model maintenance, edit [caption constants](../crates/icatalog-media/src/caption_model/constants.rs).
@@ -380,14 +380,15 @@ after editing constants. Use **Regenerate description** to retry one image.
 ```sh
 task model:smolvlm
 task cli:previews -- photos.icatalog generate
-task ui:blip -- photos.icatalog
+task ui:descriptions -- photos.icatalog
 ```
 
 Preview generation needs access to the originals. Skip that step if the
-catalogue already has current previews. In **Settings → Descriptions**, choose
-**SmolVLM-500M-Instruct** to try the single-sentence prompt or **Florence-2
-Base FT** to try detailed captions. The setting applies across
-catalogues until you quit. Select one image in Grid or List. If it has no
+catalogue already has current previews. Each launch starts with
+**SmolVLM-500M-Instruct**. In **Settings → Descriptions**, you can choose
+**BLIP Base** for faster batches or **Florence-2 Base FT** for detailed
+captions. The choice applies across catalogues until you quit.
+Select one image in Grid or List. If it has no
 current description, click **Generate description** under the thumbnail in
 Details. For an image with saved text, click **Regenerate description**
 below the text to run the selected model again. The model may return the
@@ -403,7 +404,8 @@ and changed items. Run Update for changed originals, then regenerate their
 previews before trying again.
 
 ```sh
-task cli:describe -- photos.icatalog generate --assets 1 --model smolvlm
+task cli:describe -- photos.icatalog generate --assets 1
+task cli:describe -- photos.icatalog generate --assets 1,2,3 --model blip
 task cli:describe -- photos.icatalog generate --assets 1,2,3 --model florence2
 task cli:describe -- photos.icatalog generate --assets 1 --model florence2 --regenerate
 task cli:describe -- photos.icatalog generate --collection 7 --model florence2
@@ -413,7 +415,7 @@ task cli:run -- find photos.icatalog "green eyes"
 task cli:run -- find photos.icatalog coffee --description-only
 ```
 
-Choose one generation scope. Omitting `--model` selects BLIP. Each asset
+Choose one generation scope. Omitting `--model` selects SmolVLM. Each asset
 keeps one generated description. A successful run with another model
 replaces it. To resume a batch, select the same model again. Ordinary batches
 skip current results from that model. Pass `--regenerate` to run it again for
@@ -445,10 +447,12 @@ to collect comparison data. The packaged NAS binary lacks model support.
 ```sh
 task benchmark:descriptions -- blip
 task benchmark:descriptions -- florence2
-task benchmark:descriptions -- smolvlm
+task benchmark:descriptions
 ```
 
-Append `--original` after the model name for the original nine images.
+With no model argument the benchmark uses SmolVLM. For the nine-image
+subset, use `task benchmark:descriptions -- --original` or append
+`--original` after a model name.
 The full run caches 50 [public-domain samples](description-samples.md) in
 `target/description-images` (about 87 MiB). Allow several minutes for the
 first download. The benchmark spaces Commons requests three seconds apart.
@@ -463,9 +467,9 @@ and checks that rerunning generation performs zero writes. See the
 [Mac comparison](description-comparison.md) for memory measurement, search
 results and a review of the captions.
 
-For feature checks, run `cargo test -p icatalog-ui --features blip description_tests`.
+For feature checks, run `cargo test -p icatalog-ui --features descriptions description_tests`.
 With the samples and all three models installed, run
-`cargo test --release -p icatalog-ui --features blip description_tests::real_ -- --ignored --test-threads=1`
+`cargo test --release -p icatalog-ui --features descriptions description_tests::real_ -- --ignored --test-threads=1`
 to generate with each model, reopen the catalogue and search through the
 headless desktop widgets.
 

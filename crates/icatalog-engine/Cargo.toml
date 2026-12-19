@@ -9,11 +9,11 @@ license = "MIT"
 workspace = true
 
 [features]
-blip = ["icatalog-media/blip"]
+descriptions = ["icatalog-media/descriptions"]
 
 [[example]]
 name = "benchmark_descriptions"
-required-features = ["blip"]
+required-features = ["descriptions"]
 
 [dependencies]
 icatalog-catalog = { path = "../icatalog-catalog" }

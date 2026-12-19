@@ -471,7 +471,7 @@ fn replica_browsing_keeps_user_edits_available_and_disables_media_import_update(
     settle(&mut h);
     assert!(h.get_by_label("Import…").accesskit_node().is_disabled());
     assert!(h.get_by_label("Update").accesskit_node().is_disabled());
-    if cfg!(feature = "blip") {
+    if cfg!(feature = "descriptions") {
         assert!(h
             .get_by_label(descriptions::ALL)
             .accesskit_node()
@@ -481,7 +481,7 @@ fn replica_browsing_keeps_user_edits_available_and_disables_media_import_update(
     settle(&mut h);
     open_asset_menu(&mut h, "Red.bmp");
     assert!(h.get_by_label("Refresh").accesskit_node().is_disabled());
-    if cfg!(feature = "blip") {
+    if cfg!(feature = "descriptions") {
         assert!(h
             .get_by_label(descriptions::GENERATE)
             .accesskit_node()

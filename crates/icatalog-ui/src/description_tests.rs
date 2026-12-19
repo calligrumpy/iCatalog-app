@@ -1,6 +1,6 @@
 use super::*;
 
-#[cfg(feature = "blip")]
+#[cfg(feature = "descriptions")]
 fn choose_model(h: &mut Harness<'_, App>, label: &str) {
     h.state_mut().open_settings();
     settle(h);
@@ -12,28 +12,28 @@ fn choose_model(h: &mut Harness<'_, App>, label: &str) {
     settle(h);
 }
 
-#[cfg(feature = "blip")]
+#[cfg(feature = "descriptions")]
 #[test]
 #[ignore = "requires task model:blip, task benchmark:descriptions and release-mode CPU inference"]
 fn real_description_survives_desktop_reopen_and_search() {
     verify_desktop_generation(icatalog_media::caption_model::Model::Blip);
 }
 
-#[cfg(feature = "blip")]
+#[cfg(feature = "descriptions")]
 #[test]
 #[ignore = "requires task model:florence2, task benchmark:descriptions and release-mode CPU inference"]
 fn real_florence_description_survives_desktop_reopen_and_search() {
     verify_desktop_generation(icatalog_media::caption_model::Model::Florence2);
 }
 
-#[cfg(feature = "blip")]
+#[cfg(feature = "descriptions")]
 #[test]
 #[ignore = "requires task model:smolvlm, task benchmark:descriptions and release-mode CPU inference"]
 fn real_smolvlm_description_survives_desktop_reopen_and_search() {
     verify_desktop_generation(icatalog_media::caption_model::Model::SmolVlm);
 }
 
-#[cfg(feature = "blip")]
+#[cfg(feature = "descriptions")]
 fn verify_desktop_generation(model: icatalog_media::caption_model::Model) {
     let fixture = Fixture {
         dir: tempfile::tempdir().unwrap(),
@@ -67,9 +67,9 @@ fn verify_desktop_generation(model: icatalog_media::caption_model::Model) {
     let mut h = fixture.harness([1100.0, 720.0]);
     use icatalog_media::caption_model::Model;
     match model {
-        Model::Blip => {}
+        Model::Blip => choose_model(&mut h, "BLIP Base"),
         Model::Florence2 => choose_model(&mut h, "Florence-2 Base FT"),
-        Model::SmolVlm => choose_model(&mut h, "SmolVLM-500M-Instruct"),
+        Model::SmolVlm => {}
     }
     h.get_by_label("01.png").click();
     settle(&mut h);
@@ -188,7 +188,7 @@ fn details_show_the_selected_images_description_before_file_information() {
         assert!(h.query_by_label("Generate description").is_none());
         assert_eq!(
             h.query_by_label("Regenerate description").is_some(),
-            cfg!(feature = "blip")
+            cfg!(feature = "descriptions")
         );
         h.get(By::new().label("Blue.bmp").role(egui::Role::Button))
             .click();
@@ -197,12 +197,12 @@ fn details_show_the_selected_images_description_before_file_information() {
         assert!(h.query_by_label("Regenerate description").is_none());
         assert_eq!(
             h.query_by_label("Generate description").is_some(),
-            cfg!(feature = "blip")
+            cfg!(feature = "descriptions")
         );
     }
 }
 
-#[cfg(feature = "blip")]
+#[cfg(feature = "descriptions")]
 #[test]
 fn details_generation_protects_drafts_and_rejects_a_replaced_asset() {
     let fixture = Fixture::new();
@@ -231,7 +231,7 @@ fn details_generation_protects_drafts_and_rejects_a_replaced_asset() {
 }
 
 #[test]
-#[cfg(feature = "blip")]
+#[cfg(feature = "descriptions")]
 fn regenerate_only_replaces_the_description_shown_in_details() {
     let fixture = Fixture::new();
     let ctx = open_catalogue(&fixture.path()).unwrap();
@@ -296,7 +296,7 @@ fn description_model_settings_are_available_only_with_generation() {
             h.state_mut().keyword_input = "draft".into();
             h.state_mut().open_settings();
             settle(&mut h);
-            if !cfg!(feature = "blip") {
+            if !cfg!(feature = "descriptions") {
                 assert!(h.query_by_label("Descriptions").is_none());
                 return;
             }
@@ -314,31 +314,31 @@ fn description_model_settings_are_available_only_with_generation() {
                     "{label}: {rect:?}"
                 );
             }
-            assert_eq!(h.state().description_model.id(), "blip");
+            assert_eq!(h.state().description_model.id(), "smolvlm");
             h.get_by_label("Florence-2 Base FT").focus();
             h.run_steps(2);
             h.key_press(egui::Key::Space);
             settle(&mut h);
             assert_eq!(h.state().description_model.id(), "florence2");
-            h.get_by_label("SmolVLM-500M-Instruct").focus();
+            h.get_by_label("BLIP Base").focus();
             h.run_steps(2);
             h.key_press(egui::Key::Space);
             settle(&mut h);
             h.get_by_label("Close").click();
             settle(&mut h);
-            assert_eq!(h.state().description_model.id(), "smolvlm");
+            assert_eq!(h.state().description_model.id(), "blip");
             assert_eq!(h.state().keyword_input, "draft");
             assert!(!h.state().can_describe());
             assert!(h.state().last_scan_result.is_none());
             h.state_mut().keyword_input.clear();
             h.state_mut()
                 .open_selected_catalogue(fixture.path(), false, false);
-            assert_eq!(h.state().description_model.id(), "smolvlm");
+            assert_eq!(h.state().description_model.id(), "blip");
         }
     }
 }
 
-#[cfg(feature = "blip")]
+#[cfg(feature = "descriptions")]
 #[test]
 fn generation_menu_protects_drafts_and_rejects_a_replaced_asset() {
     for mode in ["Grid", "List"] {
@@ -399,7 +399,7 @@ fn description_progress_can_be_cancelled_in_a_narrow_window() {
     assert!(h.query_by_label("Cancel generation").is_none());
 }
 
-#[cfg(feature = "blip")]
+#[cfg(feature = "descriptions")]
 #[test]
 fn collection_menu_requires_the_collection_that_was_shown() {
     let fixture = Fixture::new();
@@ -424,7 +424,7 @@ fn collection_menu_requires_the_collection_that_was_shown() {
     assert!(catalog.description(2).unwrap().is_none());
 }
 
-#[cfg(all(feature = "blip", unix))]
+#[cfg(all(feature = "descriptions", unix))]
 #[test]
 fn whole_catalogue_generation_rejects_a_replaced_file() {
     let fixture = Fixture::new();
@@ -445,7 +445,7 @@ fn whole_catalogue_generation_rejects_a_replaced_file() {
     assert!(ctx.catalog().description(1).unwrap().is_none());
 }
 
-#[cfg(feature = "blip")]
+#[cfg(feature = "descriptions")]
 #[test]
 fn generation_actions_use_the_session_model_for_the_requested_scope() {
     let fixture = Fixture::new();
@@ -455,7 +455,7 @@ fn generation_actions_use_the_session_model_for_the_requested_scope() {
     add_description(
         ctx.catalog(),
         "Saved description",
-        icatalog_media::blip::MODEL_ID,
+        icatalog_media::smolvlm::MODEL_ID,
     );
     let mut h = fixture.harness([1100.0, 720.0]);
     choose_model(&mut h, "Florence-2 Base FT");
@@ -491,7 +491,7 @@ fn generation_actions_use_the_session_model_for_the_requested_scope() {
         "Saved description"
     );
 
-    // A fresh launch defaults to BLIP, so the existing BLIP description is current.
+    // A fresh launch returns to SmolVLM and skips its current description.
     let mut fresh = fixture.harness([1100.0, 720.0]);
     fresh.get_by_label("File").click();
     fresh.run_steps(3);

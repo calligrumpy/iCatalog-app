@@ -33,6 +33,22 @@ fn fixture() -> (tempfile::TempDir, Context) {
 }
 
 #[test]
+#[cfg(all(feature = "descriptions", not(target_arch = "wasm32")))]
+fn omitted_model_reuses_a_current_smolvlm_description() {
+    let (_root, mut ctx) = fixture();
+    let mut params = Params::new();
+    params.set("action", "generate").set("assets", "1");
+    generate(&mut ctx, &params, icatalog_media::smolvlm::MODEL_ID, |_| {
+        Ok("Saved description".into())
+    })
+    .unwrap();
+    let before = ctx.catalog().generation().unwrap();
+    let result = dispatch_guarded(&mut ctx, "describe", &params).unwrap();
+    assert!(result.render().contains("Generated 0, current 1"));
+    assert_eq!(ctx.catalog().generation().unwrap(), before);
+}
+
+#[test]
 fn cancellation_preserves_work_and_resume_skips_it_without_originals() {
     let (_root, mut ctx) = fixture();
     let cancel = Arc::new(AtomicBool::new(false));

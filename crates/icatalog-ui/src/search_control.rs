@@ -41,7 +41,7 @@ pub fn show(ui: &mut egui::Ui, search: &mut String) -> bool {
                 let response = ui.add(
                     egui::TextEdit::singleline(search)
                         .id(id)
-                        .hint_text(if cfg!(feature = "blip") {
+                        .hint_text(if cfg!(feature = "descriptions") {
                             "Search name, path or description"
                         } else {
                             "Search name or path"

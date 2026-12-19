@@ -9,7 +9,7 @@ license = "MIT"
 workspace = true
 
 [features]
-blip = ["icatalog-engine/blip"]
+descriptions = ["icatalog-engine/descriptions"]
 
 [[bin]]
 name = "icatalog"

@@ -96,7 +96,7 @@ impl App {
                     ui.selectable_value(&mut dialog.section, Section::Appearance, "Appearance");
                     ui.selectable_value(&mut dialog.section, Section::Sync, "Sync — current catalogue");
                     ui.selectable_value(&mut dialog.section, Section::Applications, "Applications");
-                    if cfg!(feature = "blip") {
+                    if cfg!(feature = "descriptions") {
                         ui.selectable_value(&mut dialog.section, Section::Descriptions, "Descriptions");
                     }
                 });

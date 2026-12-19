@@ -727,7 +727,7 @@ fn install_native_menu(
             && file_menu
                 .append_items(&[&new, &open, &close, &import, &update, &connect, &sync])
                 .is_ok()
-            && (!cfg!(feature = "blip") || file_menu.append(&describe).is_ok())
+            && (!cfg!(feature = "descriptions") || file_menu.append(&describe).is_ok())
             && menu
                 .append_items(&[&app_menu, &file_menu, &view_menu])
                 .is_ok();
@@ -2499,7 +2499,7 @@ impl App {
                                     ui.close();
                                 }
                             }
-                            if cfg!(feature = "blip")
+                            if cfg!(feature = "descriptions")
                                 && ui
                                     .add_enabled(
                                         self.can_describe(),
@@ -4151,7 +4151,7 @@ impl eframe::App for App {
                             ui.close();
                             action = Some(Action::Update);
                         }
-                        if cfg!(feature = "blip")
+                        if cfg!(feature = "descriptions")
                             && ui
                                 .add_enabled(
                                     self.can_describe(),

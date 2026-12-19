@@ -4,11 +4,15 @@ use crate::registry::run_atomic_with_lock;
 use crate::{Context, EngineError, Outcome, Params, PreviewImage, Result, ScanPhase, ScanProgress};
 use icatalog_catalog::{AssetQuery, Description};
 
-#[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "descriptions", not(target_arch = "wasm32")))]
 pub(super) fn generate_descriptions(ctx: &mut Context, params: &Params) -> Result<Outcome> {
     use icatalog_media::caption_model::Model;
-    let model = Model::parse(params.get("model").unwrap_or("blip"))
-        .map_err(|_| EngineError::BadParam("choose --model blip, florence2 or smolvlm".into()))?;
+    let model = params
+        .get("model")
+        .map(Model::parse)
+        .transpose()
+        .map_err(|_| EngineError::BadParam("choose --model smolvlm, blip or florence2".into()))?
+        .unwrap_or_default();
     let mut loaded = None;
     generate(ctx, params, model.id(), |image| {
         let captioner = match &mut loaded {

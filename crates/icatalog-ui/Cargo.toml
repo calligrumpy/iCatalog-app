@@ -13,7 +13,7 @@ name = "icatalog-ui"
 path = "src/main.rs"
 
 [features]
-blip = ["icatalog-engine/blip"]
+descriptions = ["icatalog-engine/descriptions"]
 
 [dependencies]
 icatalog-catalog = { path = "../icatalog-catalog" }

@@ -20,6 +20,8 @@ fn update_check_is_listed_and_rejects_extra_arguments() {
 
 #[test]
 fn description_flags_and_read_only_inspection_reach_the_engine() {
+    let help = icatalog(&["--help"]);
+    assert!(s(&help.stdout).contains("smolvlm (default)"));
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("test.icatalog");
     let name = path.to_str().unwrap();
@@ -30,7 +32,7 @@ fn description_flags_and_read_only_inspection_reach_the_engine() {
     let missing = icatalog(&["describe", name, "show", "--id", "1"]);
     assert!(s(&missing.stderr).contains("no such asset"));
     let batch = icatalog(&["describe", name, "generate", "--all"]);
-    if cfg!(feature = "blip") {
+    if cfg!(feature = "descriptions") {
         assert!(batch.status.success(), "{}", s(&batch.stderr));
         assert!(
             icatalog(&["describe", name, "generate", "--regenerate", "--all"])
@@ -47,7 +49,7 @@ fn description_flags_and_read_only_inspection_reach_the_engine() {
             );
         }
     } else {
-        assert!(s(&batch.stderr).contains("blip feature"));
+        assert!(s(&batch.stderr).contains("descriptions feature"));
     }
     let show = icatalog(&["describe", name, "show", "--id", "1", "--model", "blip"]);
     assert!(s(&show.stderr).contains("show requires only"));

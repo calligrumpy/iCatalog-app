@@ -108,32 +108,32 @@ tasks:
   model:blip:
     desc: Download and verify BLIP Base for local description generation
     cmds:
-      - cargo run --release -p icatalog-media --features blip --example fetch_blip
+      - cargo run --release -p icatalog-media --features descriptions --example fetch_blip
 
   model:florence2:
     desc: Download and verify Florence-2 Base FT for detailed local descriptions
     cmds:
-      - cargo run --release -p icatalog-media --features blip --example fetch_blip -- florence2
+      - cargo run --release -p icatalog-media --features descriptions --example fetch_blip -- florence2
 
   model:smolvlm:
-    desc: Download and verify SmolVLM-500M-Instruct for local descriptions
+    desc: Download and verify SmolVLM-500M-Instruct (default) for local descriptions
     cmds:
-      - cargo run --release -p icatalog-media --features blip --example fetch_blip -- smolvlm
+      - cargo run --release -p icatalog-media --features descriptions --example fetch_blip -- smolvlm
 
   cli:describe:
     desc: Generate or inspect image descriptions (e.g. -- photos.icatalog generate --assets 1 --regenerate)
     cmds:
-      - cargo run -q --release -p icatalog-cli --features blip -- describe {{.CLI_ARGS}}
+      - cargo run -q --release -p icatalog-cli --features descriptions -- describe {{.CLI_ARGS}}
 
   benchmark:descriptions:
-    desc: Measure local description inference and search (-- blip, -- florence2 or -- smolvlm)
+    desc: Measure local description inference and search (default smolvlm, -- blip or -- florence2)
     cmds:
-      - cargo run --release -p icatalog-engine --features blip --example benchmark_descriptions -- {{.CLI_ARGS}}
+      - cargo run --release -p icatalog-engine --features descriptions --example benchmark_descriptions -- {{.CLI_ARGS}}
 
-  ui:blip:
-    desc: Run the native desktop with local BLIP, Florence-2 and SmolVLM generation enabled
+  ui:descriptions:
+    desc: Run the native desktop with SmolVLM (default), BLIP and Florence-2 generation enabled
     cmds:
-      - cargo run --release -p icatalog-ui --features blip -- {{.CLI_ARGS}}
+      - cargo run --release -p icatalog-ui --features descriptions -- {{.CLI_ARGS}}
 
   # Desktop UI
   ui:run:

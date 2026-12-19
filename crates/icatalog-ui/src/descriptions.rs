@@ -6,9 +6,9 @@ pub(super) const GENERATE: &str = "Generate descriptions";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Model {
-    #[default]
     Blip,
     Florence,
+    #[default]
     SmolVlm,
 }
 
@@ -31,7 +31,7 @@ impl Model {
 
     pub(super) fn settings(&mut self, ui: &mut egui::Ui) {
         ui.label("Local image description model");
-        for model in [Self::Blip, Self::Florence, Self::SmolVlm] {
+        for model in [Self::SmolVlm, Self::Blip, Self::Florence] {
             ui.radio_value(self, model, model.label());
         }
         ui.small("This choice applies to all catalogues until you quit. Choosing a model does not start generation.");
@@ -59,7 +59,8 @@ impl App {
             description.asset_uid == asset.uid
                 && Some(&description.source_hash) == asset.content_hash.as_ref()
         });
-        let show_action = cfg!(feature = "blip") && !self.replica && self.can_edit_catalogue();
+        let show_action =
+            cfg!(feature = "descriptions") && !self.replica && self.can_edit_catalogue();
         if saved.is_none() && !show_action {
             return;
         }
@@ -104,7 +105,7 @@ impl App {
     }
 
     pub(super) fn can_describe(&self) -> bool {
-        cfg!(feature = "blip")
+        cfg!(feature = "descriptions")
             && self.can_edit()
             && !self.replica
             && !self.workspace_blocked()
@@ -118,7 +119,7 @@ impl App {
     }
 
     pub(super) fn description_menu(&mut self, ui: &mut egui::Ui, widget: egui::Id) {
-        if !cfg!(feature = "blip") {
+        if !cfg!(feature = "descriptions") {
             return;
         }
         let Some(target) = self

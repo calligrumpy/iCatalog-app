@@ -1,5 +1,6 @@
 //! Opt-in benchmark using public-domain photographs. See ATTRIBUTION.md.
 use icatalog_engine::{dispatch_guarded, Context, Outcome, Params};
+use icatalog_media::caption_model::Model;
 use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::io::Read;
@@ -62,9 +63,11 @@ fn sample(cache: &Path, name: &str, digest: &str, url: &str) -> Result<Vec<u8>> 
 }
 
 fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
-    let key = args.next().unwrap_or_else(|| "blip".into());
-    let model = icatalog_media::caption_model::Model::parse(key.to_str().ok_or("invalid model")?)?;
+    let mut args = std::env::args_os().skip(1).peekable();
+    let model = match args.next_if(|arg| arg != "--original") {
+        Some(key) => Model::parse(key.to_str().ok_or("invalid model")?)?,
+        None => Model::default(),
+    };
     let samples = match (args.next().as_deref(), args.next()) {
         (None, None) => SAMPLES,
         (Some(flag), None) if flag == "--original" => SAMPLES.get(..9).ok_or("missing samples")?,

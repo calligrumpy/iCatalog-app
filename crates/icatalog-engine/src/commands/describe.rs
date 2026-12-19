@@ -18,13 +18,13 @@ impl Command for Describe {
                 name: "action",
                 required: true,
                 positional: true,
-                doc: "generate (requires the blip feature) | show",
+                doc: "generate (requires the descriptions feature) | show",
             },
             ParamSpec {
                 name: "model",
                 required: false,
                 positional: false,
-                doc: "blip (default), florence2 or smolvlm. Generating with another model replaces each successfully processed description",
+                doc: "smolvlm (default), blip or florence2. Generating with another model replaces each successfully processed description",
             },
             ParamSpec {
                 name: "regenerate",
@@ -139,11 +139,11 @@ fn check_catalogue(ctx: &Context, params: &Params) -> Result<String> {
     Ok(id)
 }
 
-#[cfg(any(test, all(feature = "blip", not(target_arch = "wasm32"))))]
+#[cfg(any(test, all(feature = "descriptions", not(target_arch = "wasm32"))))]
 mod generation;
-#[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "descriptions", not(target_arch = "wasm32")))]
 use generation::generate_descriptions;
-#[cfg(not(all(feature = "blip", not(target_arch = "wasm32"))))]
+#[cfg(not(all(feature = "descriptions", not(target_arch = "wasm32"))))]
 fn generate_descriptions(_ctx: &mut Context, _params: &Params) -> Result<Outcome> {
-    Err(EngineError::Unsupported("Generation requires the blip feature. Use task model:blip, task model:florence2 or task model:smolvlm, then task cli:describe -- <catalogue> generate <selection> --model <name>.".into()))
+    Err(EngineError::Unsupported("Generation requires the descriptions feature. For the default SmolVLM model, run task model:smolvlm, then task cli:describe -- <catalogue> generate <selection>.".into()))
 }

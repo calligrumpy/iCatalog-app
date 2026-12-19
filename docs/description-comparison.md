@@ -2,8 +2,8 @@
 
 **SmolVLM-500M-Instruct found the most subjects** on this Mac. It found
 five more targets than BLIP Base and returned two fewer extra matches.
-BLIP remains the default for fast batches. It finished about 40 seconds
-sooner and used about 1.8 GiB less peak memory.
+SmolVLM is now the default. For faster batches, choose BLIP Base. It
+finished about 40 seconds sooner and used about 1.8 GiB less peak memory.
 
 ## Results on 19 December 2026
 

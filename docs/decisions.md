@@ -2205,3 +2205,12 @@ can lose small subjects and text. Keep BLIP Base as the default.
 Use the same [benchmark](description-comparison.md) and stored preview path
 as D164. Changing models remains explicit. The result is a description only.
 Generated text never changes user keywords or the imported caption.
+
+## D166 — Default to SmolVLM for descriptions (2026-12-19)
+
+The owner chose SmolVLM-500M-Instruct as the prototype default after the
+[50-image comparison](description-comparison.md). This supersedes the BLIP
+default in D164 and D165. New desktop sessions, CLI generation and the
+benchmark use SmolVLM when no model is selected. BLIP Base and Florence-2
+Base FT remain available. Existing descriptions change only when generation
+successfully replaces them.

@@ -30,9 +30,10 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 Desktop asset context menus can open an accessible original in the system default application (D126); double-click continues to show the stored preview. The read-only `original <catalogue> --id <asset>` command reports an accessible local path. Open With adds computer-local preferred applications managed in a Settings table with editable names and paths (D127/D128), plus an Other… chooser or native application picker.
 
-**Searchable image descriptions (D163/D164/D165 prototype).** CLI and desktop
-generate English descriptions from verified previews with BLIP Base,
-Florence-2 Base FT or SmolVLM-500M-Instruct in the optional CPU build.
+**Searchable image descriptions (D163–D166 prototype).** CLI and desktop
+generate English descriptions from verified previews in the optional CPU
+build. SmolVLM-500M-Instruct is the default. BLIP Base and Florence-2 Base FT
+remain available.
 Details offers generation and regeneration for one image on writable
 standalone or server catalogues. All builds
 show saved descriptions under the thumbnail and search them, including on

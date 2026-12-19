@@ -9,11 +9,11 @@ license = "MIT"
 workspace = true
 
 [features]
-blip = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers", "dep:tempfile"]
+descriptions = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers", "dep:tempfile"]
 
 [[example]]
 name = "fetch_blip"
-required-features = ["blip"]
+required-features = ["descriptions"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 candle-core = { version = "0.11.1", optional = true }

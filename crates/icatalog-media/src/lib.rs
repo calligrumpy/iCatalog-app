@@ -1,20 +1,20 @@
 //! Media decode, metadata extraction and thumbnails (decision D8).
 //! Bytes/seekable reader in, plain data out; depends on no other workspace crate.
 
-#[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "descriptions", not(target_arch = "wasm32")))]
 pub mod blip;
-#[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "descriptions", not(target_arch = "wasm32")))]
 pub mod caption_model;
 pub mod clip;
 mod color;
 mod craft_documents;
-#[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "descriptions", not(target_arch = "wasm32")))]
 pub mod florence2;
 mod prepare;
 pub mod procreate;
 pub mod ptg;
 pub mod reb;
-#[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "descriptions", not(target_arch = "wasm32")))]
 pub mod smolvlm;
 pub use prepare::{
     is_raw_extension, prepare_media, prepare_media_with_orientation, supported_extension,

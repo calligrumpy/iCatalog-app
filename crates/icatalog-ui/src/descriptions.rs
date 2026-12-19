@@ -9,6 +9,7 @@ pub(super) enum Model {
     #[default]
     Blip,
     Florence,
+    SmolVlm,
 }
 
 impl Model {
@@ -16,6 +17,7 @@ impl Model {
         match self {
             Self::Blip => "blip",
             Self::Florence => "florence2",
+            Self::SmolVlm => "smolvlm",
         }
     }
 
@@ -23,12 +25,13 @@ impl Model {
         match self {
             Self::Blip => "BLIP Base",
             Self::Florence => "Florence-2 Base FT",
+            Self::SmolVlm => "SmolVLM-500M-Instruct",
         }
     }
 
     pub(super) fn settings(&mut self, ui: &mut egui::Ui) {
         ui.label("Local image description model");
-        for model in [Self::Blip, Self::Florence] {
+        for model in [Self::Blip, Self::Florence, Self::SmolVlm] {
             ui.radio_value(self, model, model.label());
         }
         ui.small("This choice applies to all catalogues until you quit. Choosing a model does not start generation.");

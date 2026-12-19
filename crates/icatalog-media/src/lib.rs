@@ -14,6 +14,8 @@ mod prepare;
 pub mod procreate;
 pub mod ptg;
 pub mod reb;
+#[cfg(all(feature = "blip", not(target_arch = "wasm32")))]
+pub mod smolvlm;
 pub use prepare::{
     is_raw_extension, prepare_media, prepare_media_with_orientation, supported_extension,
     PreparedMedia,

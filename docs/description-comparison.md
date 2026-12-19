@@ -1,10 +1,60 @@
 # Local image description comparison
 
-On this Mac, **BLIP Base is the better default for subject searches**. It
-retrieved five more of the 50 target images and finished in less than half
-the time. Florence-2 Base FT is worth trying on selected images when you
-want more context. For a cup of coffee it named the spoon, saucer and
-colours, yet omitted the word “coffee”.
+**SmolVLM-500M-Instruct found the most subjects** on this Mac. It found
+five more targets than BLIP Base and returned two fewer extra matches.
+BLIP remains the default for fast batches. It finished about 40 seconds
+sooner and used about 1.8 GiB less peak memory.
+
+## Results on 19 December 2026
+
+These runs used the current v2 pipelines on the same 50 public images.
+All three models generated 50 saved descriptions. Repeating each job found
+50 current results and made no writes.
+
+| Model | Intended hits | Other matches | Mean words | First saved | Total | After first | Peak RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| BLIP Base | 37/50 | 5 | 7.9 | 4.47 s | 49.84 s | 64.8/min | 2.25 GiB |
+| Florence-2 Base FT | 32/50 | 7 | 15.6 | 4.07 s | 124.80 s | 24.4/min | 3.09 GiB |
+| SmolVLM-500M-Instruct | 42/50 | 3 | 11.5 | 5.10 s | 89.73 s | 34.7/min | 4.06 GiB |
+
+- **Search coverage.** SmolVLM gained camera, stars, church, skyscraper,
+  pagoda, fountain, giraffe and sailboat over BLIP. SmolVLM missed three
+  targets that BLIP found, including iceberg, rainbow and castle. All three
+  models missed astronaut, clock and volcano.
+- **Extra matches.** SmolVLM returned the volcano for “mountain”. A search
+  for “cat” also returned the church and teapot because both descriptions
+  contained “intricate”. The benchmark counts all other matches, even
+  plausible ones.
+- **Description quality.** SmolVLM named both the coffee and the saucer,
+  and spotted the emblem on the chair. It called the blurred clock a sphere
+  and placed the rocket at a construction site. Review specific claims such
+  as the motorcycle model and the lettering on the helicopter. Check facts
+  before reusing generated text.
+- **Prompt compliance.** All 50 [saved SmolVLM captions](#smolvlm-captions-from-19-december)
+  ended with a full stop and contained no second sentence. Some were short
+  phrases such as “A guitar.” The application helped enforce the length
+  and remove repeated openings.
+
+### Choosing the SmolVLM prompt
+
+We tried three instructions on the original nine images, then used the first
+one for the 50-image run. The nine are part of the 50, so the full set is
+not an independent evaluation. No prompt included a filename or search term.
+All three retrieved seven of nine targets, missing “astronaut” and “clock”.
+
+| Instruction | Mean words | Observation |
+|---|---:|---|
+| Describe the main subject, surroundings, colours and distinctive visible details in one concise sentence. Begin directly with the subject. Avoid speculation. | 14.8 | Mentioned the cat's green eyes and the photographer's tripod. |
+| Write a short caption in one sentence. Name the main object first, then include its colour and setting. Only describe visible details. | 7.1 | Returned “Cat.” and “Mountain Lake.” |
+| Describe this photograph in one sentence, including specific objects, colours and surroundings. | 28.2 | Described a stationary rocket as launching. The caption hit the token limit mid-sentence. |
+
+These trials used the initial SmolVLM decoder. On all 50 images, 23 results
+continued beyond the first sentence and five ended mid-thought. That run
+found 42 targets with nine extra matches, averaged 25.5 words and took
+120.64 seconds. The revised decoder looks for a full stop followed by a
+space, with exceptions for initials and common abbreviations. It shortens
+openings such as “The main subject is” and retains uncertainty by rewriting
+“The main subject appears to be” as “Possibly”.
 
 ## Results on 17 December 2026
 
@@ -47,7 +97,7 @@ and both missed seven. Neither generated any new writes on the second pass.
   “mountain”. BLIP returned the church, pagoda and chair for “clock” but
   missed the clock itself.
 
-### Reproduce the comparison
+## Reproduce the comparison
 
 Tested on an Apple M1 Max with 64 GiB RAM, macOS arm64, Rust release build,
 Candle on CPU. Each run used one model in a fresh process and a separate
@@ -59,7 +109,7 @@ term. A hit means the target image appeared in those results. This measures
 retrieval for the chosen words. The observations above come from visual
 review, with no formal factual accuracy score.
 
-[Install both models](development.md#local-image-descriptions), then run
+[Install the models](development.md#local-image-descriptions), then run
 from the repository root. On macOS, measure the built executable directly
 to exclude compilation from peak memory.
 
@@ -67,6 +117,7 @@ to exclude compilation from peak memory.
 task benchmark:descriptions -- blip
 /usr/bin/time -l target/release/examples/benchmark_descriptions florence2
 /usr/bin/time -l target/release/examples/benchmark_descriptions blip
+/usr/bin/time -l target/release/examples/benchmark_descriptions smolvlm
 ```
 
 Append `--original` to run the nine-image subset. The first-result timer
@@ -76,7 +127,70 @@ import and preview preparation. These are single runs. Timings vary with
 system load. This small collection cannot predict performance on a NAS
 or the distribution of subjects in a personal catalogue.
 
-## Captions as generated
+## SmolVLM captions from 19 December
+
+The hit column reports the result of searching for each term after reopening
+the temporary catalogue. The text is exactly what the v2 pipeline saved.
+
+<details>
+<summary>Show all 50 SmolVLM captions</summary>
+
+| Term | Result | SmolVLM-500M-Instruct |
+|---|---|---|
+| astronaut | Miss | A woman in an orange space suit with a nameplate reading "NASA" is smiling and holding a helmet in her right hand. |
+| camera | Hit | A man is holding a camera on a tripod in front of a grassy field. |
+| cat | Hit | A cat with wide green eyes, a pink nose, and a white and brown striped face. |
+| clock | Miss | A white sphere is in the center of a grey background. |
+| coffee | Hit | A cup of coffee with a saucer on a wooden table. |
+| horse | Hit | A black silhouette of a horse. |
+| stars | Hit | A galaxy filled with stars and galaxies. |
+| rocket | Hit | A rocket is visible in the middle of a construction site. |
+| mountain | Hit | A mountain with trees in front of it. |
+| waterfall | Hit | A waterfall. |
+| desert | Hit | A dry tree in the middle of a desert. |
+| volcano | Miss | A snow-covered mountain with a prominent peak. |
+| beach | Hit | Possibly a beach with people on it. |
+| forest | Hit | A narrow dirt road runs through a dense forest. |
+| canyon | Hit | A high-angle outdoor shot shows a canyon with a flat-topped mesa in the distance, a small patch of green vegetation at the top of the frame, and a vast expanse of red-and-white layered rock strata below. |
+| iceberg | Miss | A large, icy archway in the middle of a vast, expansive body of water. |
+| rainbow | Miss | A picturesque rural landscape dominated by a lush green field stretching towards the horizon. |
+| lighthouse | Hit | Possibly a tall, cylindrical lighthouse with a red and white striped body. |
+| castle | Miss | Possibly a large, multi-storied building with a dark, spooky, gothic-style architecture. |
+| bridge | Hit | A bright red suspension bridge spans a body of water, with a clear blue sky above and green hills in the background. |
+| windmill | Hit | A windmill, which is green and black in color. |
+| church | Hit | A large, historic church with intricate carvings and a tall spire. |
+| skyscraper | Hit | A tall, blue skyscraper with a square window on the left. |
+| pagoda | Hit | A tall, multi-tiered pagoda with a green lawn in front of it. |
+| fountain | Hit | Possibly a fountain in a park. |
+| giraffe | Hit | A giraffe is walking on a dirt ground in front of a wooden fence. |
+| elephant | Hit | An elephant is standing in a grassy area. |
+| zebra | Hit | A zebra is in the foreground, looking left, with grass and blue sky in the background. |
+| butterfly | Hit | A butterfly on a flower. |
+| eagle | Hit | An eagle is perched on a branch of a tree. |
+| owl | Hit | An owl with distinct features such as large round eyes, a white face, and a brown and white body. |
+| squirrel | Hit | A squirrel standing on its hind legs, looking left, with a blurred background. |
+| flamingo | Hit | A large flock of flamingos stand in a shallow body of water, their long pink legs and necks stretching out in various directions. |
+| panda | Hit | A panda bear, sitting on a wooden platform. |
+| bicycle | Hit | A bicycle is parked on a sidewalk. |
+| motorcycle | Hit | A black Harley Davidson Sportster motorcycle is parked on a grey asphalt road. |
+| train | Hit | A train on a railway track. |
+| helicopter | Hit | A yellow helicopter with a red stripe and the word "PARK" on the tail is flying in the sky. |
+| airplane | Miss | A British Airways plane is flying in the sky with clouds below it. |
+| tractor | Hit | A red tractor parked beside a house. |
+| sailboat | Hit | A white sailboat is on a calm body of water. |
+| balloon | Hit | A group of people standing in front of a large number of hot air balloons. |
+| apple | Hit | A red apple sits on a white plate. |
+| teapot | Hit | A teapot with intricate designs on its lid and body. |
+| guitar | Hit | A guitar. |
+| piano | Hit | A piano in a museum. |
+| violin | Hit | A person holding a violin. |
+| umbrella | Miss | A black fabric with a triangular shape is placed against a white background. |
+| scissors | Hit | A pair of scissors placed on a wooden surface. |
+| chair | Hit | Two chairs are placed side by side, with the right chair having a circular emblem on its back. |
+
+</details>
+
+## Original BLIP and Florence-2 captions from 17 December
 
 The second column shows which model retrieved the target using the word
 in the first column. Text includes the original model errors.

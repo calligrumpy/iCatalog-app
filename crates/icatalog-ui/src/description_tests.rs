@@ -1,12 +1,12 @@
 use super::*;
 
 #[cfg(feature = "blip")]
-fn choose_florence(h: &mut Harness<'_, App>) {
+fn choose_model(h: &mut Harness<'_, App>, label: &str) {
     h.state_mut().open_settings();
     settle(h);
     h.get_by_label("Descriptions").click();
     settle(h);
-    h.get_by_label("Florence-2 Base FT").click();
+    h.get_by_label(label).click();
     settle(h);
     h.get_by_label("Close").click();
     settle(h);
@@ -24,6 +24,13 @@ fn real_description_survives_desktop_reopen_and_search() {
 #[ignore = "requires task model:florence2, task benchmark:descriptions and release-mode CPU inference"]
 fn real_florence_description_survives_desktop_reopen_and_search() {
     verify_desktop_generation(icatalog_media::caption_model::Model::Florence2);
+}
+
+#[cfg(feature = "blip")]
+#[test]
+#[ignore = "requires task model:smolvlm, task benchmark:descriptions and release-mode CPU inference"]
+fn real_smolvlm_description_survives_desktop_reopen_and_search() {
+    verify_desktop_generation(icatalog_media::caption_model::Model::SmolVlm);
 }
 
 #[cfg(feature = "blip")]
@@ -58,8 +65,11 @@ fn verify_desktop_generation(model: icatalog_media::caption_model::Model) {
     drop(ctx);
 
     let mut h = fixture.harness([1100.0, 720.0]);
-    if model == icatalog_media::caption_model::Model::Florence2 {
-        choose_florence(&mut h);
+    use icatalog_media::caption_model::Model;
+    match model {
+        Model::Blip => {}
+        Model::Florence2 => choose_model(&mut h, "Florence-2 Base FT"),
+        Model::SmolVlm => choose_model(&mut h, "SmolVLM-500M-Instruct"),
     }
     h.get_by_label("01.png").click();
     settle(&mut h);
@@ -292,7 +302,12 @@ fn description_model_settings_are_available_only_with_generation() {
             }
             h.get_by_label("Descriptions").click();
             settle(&mut h);
-            for label in ["BLIP Base", "Florence-2 Base FT", "Close"] {
+            for label in [
+                "BLIP Base",
+                "Florence-2 Base FT",
+                "SmolVLM-500M-Instruct",
+                "Close",
+            ] {
                 let rect = h.get_by_label(label).rect();
                 assert!(
                     h.ctx.viewport_rect().contains_rect(rect),
@@ -304,16 +319,21 @@ fn description_model_settings_are_available_only_with_generation() {
             h.run_steps(2);
             h.key_press(egui::Key::Space);
             settle(&mut h);
+            assert_eq!(h.state().description_model.id(), "florence2");
+            h.get_by_label("SmolVLM-500M-Instruct").focus();
+            h.run_steps(2);
+            h.key_press(egui::Key::Space);
+            settle(&mut h);
             h.get_by_label("Close").click();
             settle(&mut h);
-            assert_eq!(h.state().description_model.id(), "florence2");
+            assert_eq!(h.state().description_model.id(), "smolvlm");
             assert_eq!(h.state().keyword_input, "draft");
             assert!(!h.state().can_describe());
             assert!(h.state().last_scan_result.is_none());
             h.state_mut().keyword_input.clear();
             h.state_mut()
                 .open_selected_catalogue(fixture.path(), false, false);
-            assert_eq!(h.state().description_model.id(), "florence2");
+            assert_eq!(h.state().description_model.id(), "smolvlm");
         }
     }
 }
@@ -438,7 +458,7 @@ fn generation_actions_use_the_session_model_for_the_requested_scope() {
         icatalog_media::blip::MODEL_ID,
     );
     let mut h = fixture.harness([1100.0, 720.0]);
-    choose_florence(&mut h);
+    choose_model(&mut h, "Florence-2 Base FT");
     h.get_by_label("Red.bmp").click();
     settle(&mut h);
     h.get_by_label("Blue.bmp").click_modifiers(egui::Modifiers {

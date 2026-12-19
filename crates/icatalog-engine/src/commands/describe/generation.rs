@@ -8,7 +8,7 @@ use icatalog_catalog::{AssetQuery, Description};
 pub(super) fn generate_descriptions(ctx: &mut Context, params: &Params) -> Result<Outcome> {
     use icatalog_media::caption_model::Model;
     let model = Model::parse(params.get("model").unwrap_or("blip"))
-        .map_err(|_| EngineError::BadParam("choose --model blip or florence2".into()))?;
+        .map_err(|_| EngineError::BadParam("choose --model blip, florence2 or smolvlm".into()))?;
     let mut loaded = None;
     generate(ctx, params, model.id(), |image| {
         let captioner = match &mut loaded {

@@ -106,7 +106,7 @@ Requirements: start and update a catalogue from a CLI, and install that CLI on a
 | `collection <catalogue> <action>` | EXISTS (D25/D35/D36/D37/D38/D125): manual and Smart Collections; `list`, `create --name <name>`, `create-smart --name <name> <rules>`, `preview-smart <rules>` (read-only count/summary, D37), `rename --id <collection> --name <name>`, `delete --id <collection>`, `rules --id <collection>`, `set-rules --id <collection> [--name <name>] <rules>`, `show --id <collection>`, `add/remove --id <collection> --asset <asset>` (manual only); `list`/`find --collection <id>` browse members |
 | `previews <catalogue> status\|generate\|external\|embed` | EXISTS (D20/D44): generate oriented 1920-pixel JPEG previews and convert embedded/external storage |
 | `preview <catalogue> --id <asset>` | EXISTS (D101): verify and decode a stored preview; CLI prints its details, desktop displays pixels |
-| `describe <catalogue> generate/show` | D163/D164 prototype. Generate locally for selected IDs, a Collection or all images with the native `blip` feature. Choose `--model blip` (default) or `--model florence2`. Add `--regenerate` to rerun current results. All builds support show and `find --description-only`. |
+| `describe <catalogue> generate/show` | D163/D164/D165 prototype. Generate locally for selected IDs, a Collection or all images with the native `blip` feature. Choose `--model blip` (default), `--model florence2` or `--model smolvlm`. Add `--regenerate` to rerun current results. All builds support show and `find --description-only`. |
 | `clone <catalogue> --url <server>` | EXISTS (D45): download and validate a new local replica, ready for edits; refuses existing destinations |
 | `sync` | EXISTS (D20/D44): push user-edit deltas and pull the NAS catalogue; `--preview <sha>` fetches one referenced preview |
 | `sync-check` | EXISTS (D99): inspect server reachability/generation, pending edits and durable conflicts |
@@ -150,8 +150,9 @@ Priorities: format knowledge first (tracked in `ivc-file-research/AGENTS.md`), t
 4. egui browser (desktop shell EXISTS in `icatalog-ui`, D15; wasm later).
 
 [Searchable local descriptions](docs/development.md#local-image-descriptions) exist
-as a native BLIP Base and Florence-2 Base FT prototype (D161/D163/D164).
-Use `task model:blip` or `task model:florence2`, then `task cli:describe`,
+as a native BLIP Base, Florence-2 Base FT and SmolVLM-500M-Instruct prototype
+(D161/D163/D164/D165). Install with `task model:blip`, `task model:florence2`
+or `task model:smolvlm`, then use `task cli:describe`,
 `task ui:blip` and `task benchmark:descriptions`. Generate on authoritative or
 standalone catalogues using verified previews. Replicas receive descriptions
 in pulls. People and hosted analysis remain proposals.

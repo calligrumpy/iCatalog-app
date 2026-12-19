@@ -24,7 +24,7 @@ impl Command for Describe {
                 name: "model",
                 required: false,
                 positional: false,
-                doc: "blip (default) or florence2. Generating with another model replaces each successfully processed description",
+                doc: "blip (default), florence2 or smolvlm. Generating with another model replaces each successfully processed description",
             },
             ParamSpec {
                 name: "regenerate",
@@ -145,5 +145,5 @@ mod generation;
 use generation::generate_descriptions;
 #[cfg(not(all(feature = "blip", not(target_arch = "wasm32"))))]
 fn generate_descriptions(_ctx: &mut Context, _params: &Params) -> Result<Outcome> {
-    Err(EngineError::Unsupported("Generation requires the blip feature. Use task model:blip or task model:florence2, then task cli:describe -- <catalogue> generate <selection> --model <name>.".into()))
+    Err(EngineError::Unsupported("Generation requires the blip feature. Use task model:blip, task model:florence2 or task model:smolvlm, then task cli:describe -- <catalogue> generate <selection> --model <name>.".into()))
 }

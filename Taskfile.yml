@@ -115,18 +115,23 @@ tasks:
     cmds:
       - cargo run --release -p icatalog-media --features blip --example fetch_blip -- florence2
 
+  model:smolvlm:
+    desc: Download and verify SmolVLM-500M-Instruct for local descriptions
+    cmds:
+      - cargo run --release -p icatalog-media --features blip --example fetch_blip -- smolvlm
+
   cli:describe:
     desc: Generate or inspect image descriptions (e.g. -- photos.icatalog generate --assets 1 --regenerate)
     cmds:
       - cargo run -q --release -p icatalog-cli --features blip -- describe {{.CLI_ARGS}}
 
   benchmark:descriptions:
-    desc: Measure local description inference and search (-- blip or -- florence2)
+    desc: Measure local description inference and search (-- blip, -- florence2 or -- smolvlm)
     cmds:
       - cargo run --release -p icatalog-engine --features blip --example benchmark_descriptions -- {{.CLI_ARGS}}
 
   ui:blip:
-    desc: Run the native desktop with local BLIP and Florence-2 generation enabled
+    desc: Run the native desktop with local BLIP, Florence-2 and SmolVLM generation enabled
     cmds:
       - cargo run --release -p icatalog-ui --features blip -- {{.CLI_ARGS}}
 

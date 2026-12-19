@@ -72,7 +72,7 @@ fn rejects_another_models_files_before_network_access() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tokenizer.json");
     std::fs::write(&path, "different tokenizer").unwrap();
-    for model in [Model::Blip, Model::Florence2] {
+    for model in [Model::Blip, Model::Florence2, Model::SmolVlm] {
         assert!(fetch(model, dir.path()).is_err());
     }
     assert_eq!(

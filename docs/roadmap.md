@@ -30,10 +30,11 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 Desktop asset context menus can open an accessible original in the system default application (D126); double-click continues to show the stored preview. The read-only `original <catalogue> --id <asset>` command reports an accessible local path. Open With adds computer-local preferred applications managed in a Settings table with editable names and paths (D127/D128), plus an Other… chooser or native application picker.
 
-**Searchable image descriptions (D163/D164 prototype).** CLI and desktop
-generate English descriptions from verified previews with BLIP Base or
-Florence-2 Base FT in the optional CPU build. Details offers generation and
-regeneration for one image on writable standalone or server catalogues. All builds
+**Searchable image descriptions (D163/D164/D165 prototype).** CLI and desktop
+generate English descriptions from verified previews with BLIP Base,
+Florence-2 Base FT or SmolVLM-500M-Instruct in the optional CPU build.
+Details offers generation and regeneration for one image on writable
+standalone or server catalogues. All builds
 show saved descriptions under the thumbnail and search them, including on
 synced replicas. See [setup](development.md#local-image-descriptions)
 and the [50-image Apple Silicon comparison](description-comparison.md).
@@ -181,7 +182,7 @@ these remaining tasks.
 
 ### Image analysis follow-ons
 
-- Benchmark BLIP Base and Florence-2 on CPU-only NAS hardware.
+- Benchmark BLIP Base, Florence-2 and SmolVLM on CPU-only NAS hardware.
   Evaluate larger libraries, indexing, licensing and packaging
   before selecting a production model and runtime.
 - **People (proposed).** Detect and group faces locally. Let users name a group and

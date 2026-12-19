@@ -68,7 +68,11 @@ fn main() -> Result<()> {
     let samples = match (args.next().as_deref(), args.next()) {
         (None, None) => SAMPLES,
         (Some(flag), None) if flag == "--original" => SAMPLES.get(..9).ok_or("missing samples")?,
-        _ => return Err("usage: benchmark_descriptions [blip|florence2] [--original]".into()),
+        _ => {
+            return Err(
+                "usage: benchmark_descriptions [blip|florence2|smolvlm] [--original]".into(),
+            )
+        }
     };
     let cache = Path::new("target/description-images");
     std::fs::create_dir_all(cache)?;

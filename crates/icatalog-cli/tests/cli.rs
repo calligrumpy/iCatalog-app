@@ -37,7 +37,7 @@ fn description_flags_and_read_only_inspection_reach_the_engine() {
                 .status
                 .success()
         );
-        for model in ["blip", "florence2", "unknown"] {
+        for model in ["blip", "florence2", "smolvlm", "unknown"] {
             let result = icatalog(&["describe", name, "generate", "--all", "--model", model]);
             assert_eq!(
                 result.status.success(),

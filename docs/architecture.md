@@ -307,14 +307,19 @@ interaction remains valid. Existing engine command dispatch and annotation/repli
 permissions remain authoritative. egui/eframe and kittest remain at 0.37 with the
 existing pinned egui/winit patches; no media dependency revision changes.
 
-### Local descriptions (D161/D163/D164)
+### Local descriptions (D161/D163/D164/D165)
 
 The native `blip` feature enables CPU inference in `icatalog-media`. The
 explicit setup example verifies pinned weights and a tokenizer for each
 model. BLIP Base uses Candle Transformers. Florence-2 Base FT uses a Rust
 DaViT encoder and BART language model built with Candle. It resizes the
 whole frame to 768 × 768 and runs the detailed caption task with bounded
-greedy decoding. Generation uses the local cache and verified, already oriented
+greedy decoding. SmolVLM-500M-Instruct uses Candle's SigLIP vision encoder
+and Llama decoder. It resizes the entire frame to 512 × 512 and groups each
+4 × 4 block of patches to produce 64 image tokens. The decoder receives these
+inside a single chat turn. Greedy decoding stops at a likely sentence break,
+the end of the assistant turn or 64 new tokens, whichever comes first.
+Generation uses the local cache and verified, already oriented
 JPEG previews. No original file is opened. The desktop worker and CLI
 dispatch the same `describe` command.
 

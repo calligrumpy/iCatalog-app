@@ -2123,7 +2123,8 @@ to confirm GitHub serves that release.
 ## D161 — Local image descriptions and People
 
 **Status:** D163 implements the first local description prototype.
-D164 adds Florence-2 Base FT and the [Apple Silicon comparison](description-comparison.md).
+D164 adds Florence-2 Base FT. D165 adds SmolVLM-500M-Instruct to the
+[Apple Silicon comparison](description-comparison.md).
 CPU-only NAS testing remains open. People remains proposed.
 Hosted captioning is optional and depends on what the local prototype shows.
 
@@ -2146,7 +2147,7 @@ replicas once their representation and edit rules are defined.
 If hosted captioning is added, require the user to choose it for a batch.
 Send resized image pixels without embedded metadata and keep credentials
 outside the catalogue and sync settings. Surface provider usage costs before
-submission. See [local descriptions](architecture.md#local-descriptions-d161d163).
+submission. See [local descriptions](architecture.md#local-descriptions-d161d163d164d165).
 
 
 ## D162 — Incremental catalogue pulls (2026-12-15)
@@ -2192,3 +2193,15 @@ Measure both pipelines on the same 50 public-domain images, with an option
 to rerun the original nine. The [Mac comparison](description-comparison.md)
 covers search, caption errors, time and memory. Production selection and NAS
 qualification remain open.
+
+## D165 — Local SmolVLM captioning (2026-12-19)
+
+Use the pinned SmolVLM-500M-Instruct checkpoint to evaluate a short English
+instruction through the existing native CPU feature. Reuse Candle's SigLIP
+and Llama components with the checkpoint's learned projection. Use a single
+512 × 512 view to bound the work per image. Omitting high-resolution tiles
+can lose small subjects and text. Keep BLIP Base as the default.
+
+Use the same [benchmark](description-comparison.md) and stored preview path
+as D164. Changing models remains explicit. The result is a description only.
+Generated text never changes user keywords or the imported caption.

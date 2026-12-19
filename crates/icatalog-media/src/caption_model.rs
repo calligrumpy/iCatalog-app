@@ -1,7 +1,7 @@
 //! Model selection and verified local file access for native CPU inference.
 pub(crate) mod constants;
 
-use crate::{blip, florence2, MediaError, Result};
+use crate::{blip, florence2, smolvlm, MediaError, Result};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub enum Model {
     Blip,
     Florence2,
+    SmolVlm,
 }
 
 impl Model {
@@ -18,8 +19,9 @@ impl Model {
         match key {
             "blip" => Ok(Self::Blip),
             "florence2" => Ok(Self::Florence2),
+            "smolvlm" => Ok(Self::SmolVlm),
             _ => Err(MediaError::Unsupported(
-                "choose model blip or florence2".into(),
+                "choose model blip, florence2 or smolvlm".into(),
             )),
         }
     }
@@ -28,6 +30,7 @@ impl Model {
         match self {
             Self::Blip => "blip",
             Self::Florence2 => "florence2",
+            Self::SmolVlm => "smolvlm",
         }
     }
 
@@ -35,6 +38,7 @@ impl Model {
         match self {
             Self::Blip => blip::MODEL_ID,
             Self::Florence2 => florence2::MODEL_ID,
+            Self::SmolVlm => smolvlm::MODEL_ID,
         }
     }
 
@@ -52,6 +56,7 @@ impl Model {
         match self {
             Self::Blip => "ICATALOG_BLIP_DIR",
             Self::Florence2 => "ICATALOG_FLORENCE2_DIR",
+            Self::SmolVlm => "ICATALOG_SMOLVLM_DIR",
         }
     }
 
@@ -59,6 +64,7 @@ impl Model {
         match self {
             Self::Blip => [blip::TOKENIZER, blip::WEIGHTS],
             Self::Florence2 => [florence2::TOKENIZER, florence2::WEIGHTS],
+            Self::SmolVlm => [smolvlm::TOKENIZER, smolvlm::WEIGHTS],
         }
     }
 
@@ -66,6 +72,7 @@ impl Model {
         match self {
             Self::Blip => "https://huggingface.co/Salesforce/blip-image-captioning-base/resolve/82a37760796d32b1411fe092ab5d4e227313294b",
             Self::Florence2 => "https://huggingface.co/microsoft/Florence-2-base-ft/resolve/f6c1a25888ffc1d945ee8a1a77ac833c7303d46e",
+            Self::SmolVlm => "https://huggingface.co/HuggingFaceTB/SmolVLM-500M-Instruct/resolve/753c1752602b5e739af7a7fa6947a635051897a3",
         }
     }
 
@@ -73,6 +80,7 @@ impl Model {
         match self {
             Self::Blip => Ok(Captioner::Blip(Box::new(blip::Blip::load()?))),
             Self::Florence2 => Ok(Captioner::Florence2(Box::new(florence2::Florence::load()?))),
+            Self::SmolVlm => Ok(Captioner::SmolVlm(Box::new(smolvlm::SmolVlm::load()?))),
         }
     }
 }
@@ -80,6 +88,7 @@ impl Model {
 pub enum Captioner {
     Blip(Box<blip::Blip>),
     Florence2(Box<florence2::Florence>),
+    SmolVlm(Box<smolvlm::SmolVlm>),
 }
 
 impl Captioner {
@@ -87,6 +96,7 @@ impl Captioner {
         match self {
             Self::Blip(model) => model.caption(width, height, rgba),
             Self::Florence2(model) => model.caption(width, height, rgba),
+            Self::SmolVlm(model) => model.caption(width, height, rgba),
         }
     }
 }
@@ -231,6 +241,28 @@ mod tests {
             florence.decode(ids, true).unwrap(),
             FLORENCE2_DETAILED_CAPTION_PROMPT
         );
+    }
+
+    #[test]
+    #[ignore = "requires the tokenizer from task model:smolvlm"]
+    fn smolvlm_prompt_wraps_one_global_image_and_ends_at_the_assistant_turn() {
+        let mut bytes = Vec::new();
+        smolvlm::TOKENIZER
+            .stage(Model::SmolVlm, &mut bytes)
+            .unwrap();
+        let tokenizer = tokenizers::Tokenizer::from_bytes(bytes).unwrap();
+        let before = tokenizer.encode(SMOLVLM_BEFORE_IMAGE, false).unwrap();
+        assert_eq!(before.get_ids().first(), Some(&1));
+        assert!(before.get_ids().ends_with(&[49_189, 49_152]));
+        let text = format!("{SMOLVLM_AFTER_IMAGE}{SMOLVLM_PROMPT}{SMOLVLM_REPLY}");
+        let after = tokenizer.encode(text.as_str(), false).unwrap();
+        assert_eq!(after.get_ids().first(), Some(&49_189));
+        assert_eq!(
+            tokenizer.token_to_id("<end_of_utterance>"),
+            Some(SMOLVLM_EOS)
+        );
+        assert!(after.get_ids().contains(&SMOLVLM_EOS));
+        assert_eq!(tokenizer.decode(after.get_ids(), false).unwrap(), text);
     }
 
     #[test]

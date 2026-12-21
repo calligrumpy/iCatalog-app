@@ -20,7 +20,11 @@ Maximum Rating Smart rules require schema-v8 support (D57). Update iCatalog on t
 
 Use builds containing protocol v2 (D20/D44) on both server and clients, and the new client-side `clone` command (D45) for the recommended setup below. Older builds cannot sync with this protocol. If running from this repository, `task build` creates the CLI and desktop binaries under `target/debug/`; use `task cli:run --` in place of `icatalog`, and `task ui:run --` in place of `icatalog-ui` in the examples below. Installed binaries are assumed to be on your PATH.
 
-For a Linux NAS, D58 adds CLI-only static musl archives for x86-64 and ARM64. Build/download the archive for your CPU, extract `icatalog` and place it on PATH; no system SQLite or desktop libraries are required. Build commands and CI artifact locations are in [the NAS build guide](development.md#8a-static-nas-cli-builds-d58). The new release jobs have not yet been verified on hosted CI or published NAS assets.
+For a Linux NAS, download the static CLI archive for x86-64 or ARM64, extract
+`icatalog` and place it on PATH. Both architectures passed hosted checks and
+shipped in [v0.2.0](releases/v0.2.0.md). Use a release compatible with your
+clients and catalogue schema. The [NAS build guide](development.md#8a-static-nas-cli-builds-d58)
+covers building the archives and finding CI artifacts.
 
 For Docker on a NAS, use the [Docker/Compose setup guide](nas-docker.md) (D60).
 It covers image building/loading, non-root permissions, persistent catalogue and
@@ -73,7 +77,8 @@ Clients will use `http://nas:8080`, replacing `nas` with the server's hostname o
 The service runs until stopped with Ctrl-C. `serve` requires an existing catalogue
 file and never creates a missing file; check the configured path/mount or initialize
 a new catalogue explicitly. Docker/Compose packaging is available through the
-[NAS Docker guide](nas-docker.md); a systemd installation recipe remains unbuilt.
+[NAS Docker guide](nas-docker.md). For a native Linux service, follow the
+[systemd installation instructions](nas-service.md).
 
 ### Secure server and clients
 
@@ -114,11 +119,11 @@ A token file contains 32–4096 ASCII token characters with an optional final
 newline; the example above produces a suitable random hexadecimal token.
 
 In **Connect to Server** or **Sync catalogue**, enter the HTTPS address and expand
-**Security settings** to choose the token file and optional CA file. Selections
-remain while that dialog is open, including after a failed attempt, and clear
-when it closes. Choose them again for the next dialog. Only the server address
-is remembered in the local sync preferences; credentials and credential-file
-paths are remembered only when the option is enabled.
+**Security settings** to choose the token file and optional CA file. After a
+successful clone or a sync attempt, iCatalog can reuse these paths while the
+catalogue stays open, even after you close the dialog. Select **Remember token
+and CA file paths on this computer** to save the paths across sessions.
+iCatalog never saves token contents.
 
 Rotate a token by replacing the server file, restarting the service, and securely
 replacing clients' copies. Restart after renewing the certificate/key as well.
@@ -133,7 +138,20 @@ HTTPS; a hostname such as `localhost` is not a literal loopback address.
 
 ## 3. Clone a local catalogue on each client
 
-In the desktop app:
+If you have no local catalogue yet, use the CLI. Create the parent directory,
+clone to an unused filename, then open the replica.
+
+```sh
+mkdir -p "$HOME/Pictures/iCatalog"
+icatalog clone "$HOME/Pictures/iCatalog/Library.icatalog" --url http://nas:8080
+icatalog-ui "$HOME/Pictures/iCatalog/Library.icatalog"
+```
+
+For an authenticated server, use the [HTTPS clone options](#secure-server-and-clients).
+From this repository you can also run `task cli:clone -- local.icatalog --url http://nas:8080`.
+
+If you already have a working catalogue open, you can clone from the desktop.
+**Connect to Server…** is unavailable on Home.
 
 1. Choose **Server → Connect to Server…**.
 2. Enter the **Server address**, for example `http://nas:8080` (or `http://127.0.0.1:8080` when testing on the same computer).
@@ -142,24 +160,9 @@ In the desktop app:
 
 The catalogue you previously had open is preserved. Existing destinations are refused even if the native save picker offers to replace them. Errors keep your address and chosen path so you can correct the problem and retry. A successful clone remembers the server address for this local catalogue.
 
-For the CLI, create the parent directory and choose a **new** local filename:
-
-```sh
-mkdir -p "$HOME/Pictures/iCatalog"
-icatalog clone "$HOME/Pictures/iCatalog/Library.icatalog" --url http://nas:8080
-```
-
-From this repository, the equivalent is `task cli:clone -- local.icatalog --url http://nas:8080`.
-
 Clone downloads a consistent copy while the server remains running, verifies it, preserves its catalogue identity and records the starting point for your future edits. It reports the catalogue ID, generation and download size. The resulting local replica is ready to use immediately: **do not run `init` or copy a file first, and no separate first sync is required.** Your first edits after cloning will be uploaded by your next ordinary sync.
 
 The destination directory must already exist. Clone refuses an existing destination, including an empty file, symlink, SQLite sidecar, leftover sync recovery companion or folder-operation journal, and rejects the bare `:memory:` path before connecting. Choose another filename if you already have local work; use `sync` to update an established replica. A failed download or validation leaves no new destination file, so you can correct the reported problem and retry. Clone does not upload anything or modify the server catalogue. An unreachable server makes clone fail rather than reporting a successful deferred sync.
-
-Open the cloned catalogue:
-
-```sh
-icatalog-ui "$HOME/Pictures/iCatalog/Library.icatalog"
-```
 
 Repeat this section for each additional client. Each computer uses its own local SQLite file; clients do not open the main file over SMB/NFS. With an external preview store, the download includes catalogue data and small thumbnails; larger previews can be fetched later. Embedded preview bytes travel inside the catalogue.
 
@@ -175,7 +178,17 @@ Before editing a manually copied catalogue, open it in the desktop, choose **Ser
 icatalog sync "$HOME/Pictures/iCatalog/Library.icatalog" --url http://nas:8080
 ```
 
-This first sync establishes the server's current state and saves the previous local file in a timestamped backup, for example `Library.rejected-20261031T120000Z.icatalog`. **Existing edits made before this first sync stay in that backup; they are not uploaded automatically.** This also applies when upgrading a client previously synced with the older protocol. Review and reapply wanted edits using the recovery steps below. In the desktop, an asset remains selected only if its stable identity is present in the downloaded catalogue; a reused row number cannot select a different asset (D87). After server state is installed, a folder or device view returns to All because its previous location may not identify the same place on the server. An offline attempt keeps the current view.
+The first sync installs the current server state and saves the previous local
+file in a timestamped backup such as `Library.rejected-20261031T120000Z.icatalog`.
+The same policy applies to copies last synced with the older protocol.
+
+**Keep the backup if you edited this copy before its first sync.** Without a
+baseline, iCatalog uploads no edits and creates no conflict session for them.
+Inspect a copy of the backup, identify the assets and Collections you changed,
+then re-enter the edits you want in the new replica and sync again. Check the
+identity of each item because numeric IDs can differ between copies.
+
+In the desktop, an asset remains selected only if its stable identity is present in the downloaded catalogue; a reused row number cannot select a different asset (D87). After server state is installed, a folder or device view returns to All because its previous location may not identify the same place on the server. An offline attempt keeps the current view.
 
 The `rejected` filename is also used for backups made during successful syncs; it does not by itself mean edits were rejected. Keep backups until you have checked the result.
 
@@ -212,12 +225,10 @@ Read-only mode disables catalogue edits but leaves sync and recovery available.
 When sync is not required, **Edit this copy** in the status area resumes local
 editing. A required-sync marker cannot be cleared this way.
 
-Security file paths are remembered only when **Remember security file paths**
-is enabled in the dialog; the token contents are never stored. If this option
-is off, selected files remain available for the current catalogue session only.
-An opening check with selected security files requires remembering their paths. For an authenticated or
-private-CA server, enable path remembering and select the relevant files, or
-open Server → Sync… and select them in that dialog.
+An opening check that needs a token or private CA requires **Remember token
+and CA file paths on this computer**. If you prefer to keep paths only for
+the current session, leave the opening check off and select the files in
+**Server → Sync…** when you connect.
 
 If the server is unreachable before a required sync has succeeded, the copy
 stays read-only until you can sync. If no sync was already required, an
@@ -325,11 +336,31 @@ backup until recovery completes.
 
 ## Recovering conflicting edits or pre-first-sync work
 
-When a conflict occurs, the active local catalogue is refreshed from the server. Your draft survives in the backup identified by the output, and a recovery journal stores both sides and any choices beside the catalogue. Other non-conflicting edits from the same sync can still be accepted. The desktop shows each asset by filename and each Collection by name, alongside its stable key. It shows changed fields with both values and the values that match on both sides as read-only shared context. Conflicts are paged, with previous/next controls; the desktop shows the current position. Keyword sets and manual Collection membership also allow a combined choice.
+For edits made before a manual copy's first sync, follow the
+[backup instructions](#4-alternative-copy-an-existing-server-catalogue-then-sync).
+
+### If a conflicting Collection is absent from the server
+
+Sync can stop with `conflicting server entity is absent from the downloaded catalogue`
+when the server deleted a Collection you edited offline. The same error can
+occur if you created a Collection offline and one of its members has since
+been removed from the server catalogue.
+
+**Preserve the active local catalogue.** It can hold the only copy of your
+draft. Sync stops before making a new backup or replacing the catalogue, so
+the resolver can show zero conflicts. Close local writers and copy the
+catalogue and its companion files to a safe location before replacing anything.
+If you need the current server state, clone to a separate filename. Compare
+the copies before re-entering any edits because the server may already have
+accepted other changes. The conflict resolver cannot handle these cases.
+
+### If sync reports conflict keys and a backup
+
+The active local catalogue now shows the server state. Your draft survives in the backup identified by the output, and a recovery journal stores both sides and any choices beside the catalogue. Other non-conflicting edits from the same sync can still be accepted. The desktop shows each asset by filename and each Collection by name, alongside its stable key. It shows changed fields with both values and the values that match on both sides as read-only shared context. Conflicts are paged, with previous/next controls; the desktop shows the current position. Keyword sets and manual Collection membership also allow a combined choice.
 
 1. Keep the backup file and note the reported conflict keys. They are stable identities, which may differ from the numeric IDs shown by `list`.
 2. In the desktop conflict recovery view, inspect each field's local and server value and choose **Local**, **Server** or **Combined** where offered. Choices persist if the app closes.
-3. Choose **Apply choices and sync**. iCatalog applies all selected values together while retaining the server's values in fields you did not select, then retries sync. If the retry cannot complete, keep the backup and journal and retry after fixing the reported issue.
+3. Choose a value for **every differing field** across all pages. Then choose **Apply choices and sync**. iCatalog applies the choices together and retries sync. If the retry fails, keep the backup and journal and retry after fixing the reported issue.
 
 For CLI recovery, start with a page of conflicts:
 
@@ -368,13 +399,20 @@ If a UID contains a single quote, double that quote inside the SQL string. The `
 
 ## Updating the server's media
 
-On the server, rescan its catalogue after adding or changing media:
+On the server, rescan each imported root where you added or changed media.
+Use the same path you supplied to Import to include new subfolders and
+sources that were empty at import time.
 
 ```sh
-icatalog update "$HOME/iCatalog/Library.icatalog"
+icatalog update "$HOME/iCatalog/Library.icatalog" --path "/path/to/photos"
 ```
 
-Import an additional media directory with `icatalog import … --path …`. If you use larger previews, regenerate them after updating:
+Without `--path`, Update scans only folders already holding catalogued files.
+It does not descend into new subfolders. Desktop **Catalogue → Update** has
+the same scope.
+
+Import a separate media root with `icatalog import … --path …`. If you use
+larger previews, generate them again after updating.
 
 ```sh
 icatalog previews "$HOME/iCatalog/Library.icatalog" generate
@@ -392,9 +430,9 @@ On a standalone catalogue or on the server with the originals available, choose 
 
 - **Catalogue → Generate Previews for Entire Catalogue** includes every asset, even when a search or Collection shows only part of the catalogue.
 - Select one or more items in Grid or List, then right-click and choose **Generate preview** or **Generate previews**.
-- In the viewer, choose **Generate preview** when a preview is missing or damaged. The image opens when generation finishes.
+- In the viewer, choose **Generate preview** if offered for a missing preview, failed checksum or invalid header or dimensions. The viewer reloads the image after successful generation.
 
-Valid previews are reused. **Protect originals** can stay enabled. The progress display offers **Cancel**, which rolls back catalogue changes. External cache files already written may remain. Review batch counts in **Catalogue → Last scan result**. For unavailable images, check that the drive is connected and run **Update** if the originals have changed.
+Generation can reuse a preview whose checksum and header pass even if its pixels fail to decode. See [preview cache checks](media-support.md#preview-cache-checks). **Protect originals** can stay enabled. The progress display offers **Cancel**, which rolls back catalogue changes. External cache files already written may remain. Review batch counts in **Catalogue → Last scan result**. For unavailable images, check that the drive is connected and run **Update** if the originals have changed.
 
 To remove previews, select items in Grid or List, right-click and choose **Remove preview…** or **Remove previews…**. For every item, choose **Catalogue → Remove Previews from Entire Catalogue…**. Review the scope and choose **Remove**. The status bar reports how many previews were removed. You can now open the viewer to test generation again.
 

@@ -48,16 +48,23 @@ are unchanged. Asset identities and user annotations survive. Subsequent unchang
 updates take the normal fast path. Failed decoding preserves the last good asset
 metadata and thumbnail.
 
-Run **Generate Previews** separately to refresh stored previews. Its cache checks
-both source content hash and `metadata_raw`'s `preview_generator/jpeg` marker,
-containing `<generator-version>:<preview-hash>`. Missing, older or mismatched
-markers trigger regeneration; corrupt blobs still trigger regeneration. A failed
-conversion keeps the last good stored preview. Schema v8 and sync protocol v2 do
-not change; older readers ignore this metadata. An older generator that changes
-the preview hash invalidates the marker for the next new-generator run.
+### Preview cache checks
 
-Replicas receive stored thumbnails/previews through existing sync. They do not
-decode original media or acquire permission to perform media-derived writes.
+Run **Generate Previews** separately to refresh stored previews. Generate
+compares the recorded source hash with the asset's catalogue hash and checks
+the `preview_generator/jpeg` marker in `metadata_raw` against
+`<generator-version>:<preview-hash>`. It verifies the cached bytes against
+their SHA-256 hash and checks the JPEG header against the stored dimensions.
+
+A cache hit skips reading the original and decoding the full JPEG. The viewer
+can therefore report a pixel decoding failure even after Generate counted the
+preview as cached. A missing or stale marker, missing bytes, a failed checksum
+or an invalid header triggers a rebuild attempt. The original must be readable
+and match its recorded hash. If it has changed, run Update first.
+
+Replicas receive stored thumbnails and preview references through sync. They
+can fetch external previews explicitly. Generate previews on the server or
+in a standalone catalogue.
 
 ## Dependency and resource policy
 

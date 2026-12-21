@@ -35,7 +35,7 @@ Sync settings; `task ui:smoke` checks native Settings and Command-comma.
 - **Ubuntu/Debian desktop:** install `build-essential pkg-config libxkbcommon-dev libwayland-dev libgtk-3-dev libvulkan1 mesa-vulkan-drivers` for the native UI build. The [README setup](../README.md#development-setup) gives the complete first-run sequence.
 - **Windows:** install [Visual Studio C++ Build Tools](https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup) with the **Desktop development with C++** workload and a Windows SDK. Windows ARM64 also needs the **MSVC C++ ARM64/ARM64EC build tools** component; x64 tools alone do not cover the `aarch64-pc-windows-msvc` Rust host. `rustup show` reports the active host/toolchain. A `link.exe not found` error usually means these tools are missing or undiscoverable. After installation, restart VS Code and its terminals, then retry `task ui:run`; if discovery still fails, use the matching Visual Studio Developer PowerShell. VS Code itself does not supply the compiler, linker or SDK.
 - **Windows ARM64 TLS dependency:** [`ring` also requires Clang](https://github.com/briansmith/ring/blob/main/BUILDING.md). Install LLVM/Clang (for example, `winget install --id LLVM.LLVM --exact --source winget`) and ensure its `bin` directory is on `PATH`. Check `clang --version` in a fresh terminal before building. Installing MSVC alone fixes the linker error but can leave `ring` failing with `failed to find tool "clang"`.
-- The `wasm32-unknown-unknown` target is **NOT installed** here (`rustup target list --installed` shows only `aarch64-apple-darwin`). To add it: `rustup target add wasm32-unknown-unknown`. No wasm build has been run.
+- Check local targets with `rustup target list --installed`. For browser work, add the target with `rustup target add wasm32-unknown-unknown` if needed. The first wasm check remains [open](roadmap.md#5-open-backlog).
 - NAS CLI builds use native Linux hosts with musl-tools/binutils and the matching musl Rust target (section 8a). Later, **Proposed**: trunk + wasm-bindgen for the browser build.
 
 ## 2. Build, test, lint
@@ -78,7 +78,8 @@ on Windows, where an open executable cannot be replaced.
 - `cargo check -p ivc -p icatalog-media --target wasm32-unknown-unknown` (once the target is installed).
 - A fuzz target per public entry point in `icatalog-media` and `ivc`.
 
-Media/metadata dependencies may appear only in `icatalog-media` (see `docs/architecture.md`, section 7).
+Keep media and metadata dependencies in `icatalog-media`. The engine uses
+`image` as a dev-dependency solely for synthetic test fixtures (D8/D171).
 
 ## 2a. Task shortcuts
 
@@ -99,7 +100,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task test:corpus`: verify real application samples from the optional pinned `samples/` submodule. No downloads; absent samples are an error. This is separate from `task ci`; [local setup and updates](media-corpus.md).
 - `task ui:run` opens the iCatalog Home screen. Pass an existing catalogue with `task ui:run -- photos.icatalog` to open it directly. Cargo shows build, lock-wait and launch messages in the terminal. `task ui:visual` and `task ui:smoke` run optional visual and native checks (see below).
 - `task release:build -- --target <triple>`, `task release:package -- <triple>`: build the locked release CLI + desktop app and package them under `target/release-assets` (section 8).
-- `task release:test`: archive, release-tag, Arch package metadata and NAS service command regression tests, also included in the workspace gate.
+- `task release:test` runs the Rust release packaging and NAS service tests covered by `task ci`, then runs the separate draft publication checks in `packaging/test-publish.sh`. The service tests need localhost access.
 - `task docker:build -- <musl-triple> [image]`: package a verified static CLI into a local image; requires Docker/Podman and `readelf`.
 - `task docker:test -- [image]`: disposable container permissions, preview, clone/edit/sync and restart checks; `ICATALOG_TEST_COMPOSE=1` also exercises Docker Compose. See [NAS Docker setup](nas-docker.md).
 
@@ -163,6 +164,13 @@ require an existing file (D72).
 Import skips a path already catalogued and content currently present at another
 path. After Update changes an asset's bytes, its old UID remains stable but no
 longer makes the old bytes count as a duplicate (D66).
+
+Desktop **Catalogue → Update** and CLI `update` without a path scan each
+folder containing catalogued files without descending into subfolders.
+To discover new subfolders or files in an initially empty source, run
+`icatalog update photos.icatalog --path /path/to/photos` on the machine
+holding the originals. With `--path`, recursion defaults to true.
+
 Update hashes files even when size and stored modification time match, so a
 same-size replacement with the original timestamp refreshes the asset and
 thumbnail (D70). An unchanged file is read in bounded chunks without decoding.
@@ -186,7 +194,33 @@ and checks that no replacement-character catalogue is created.
 The CLI also rejects unknown long options for each command with a usage error
 before opening a catalogue or applying any requested edit (D71).
 
-Sync (D20/D44) is two processes. On the NAS run `task cli:run -- serve nas.sqlite --port 8080` (optional `--bind`, default `127.0.0.1`). `serve` requires an existing file and opens without SQLite's create flag (D60); initialize new catalogues explicitly. Use `task cli:clone -- local.sqlite --url http://nas:8080` with a new destination filename to download a verified replica and establish its baseline before editing. Parent directories must exist; existing files/sidecars are refused. Clone makes no uploads and fails if the server is unreachable. Alternatively, manually copy the canonical catalogue to a local path and run `task cli:run -- sync local.sqlite --url http://nas:8080` before editing. That first sync backs up unknown local changes before establishing the server baseline, including upgrades from D18/D19. Both peers must support protocol v2. Thereafter ratings, labels, keywords and Collection creation/name/rules/membership/deletion are uploaded by stable UID and revision (D125); media, metadata, thumbnails and previews are never uploaded. Independent edits merge; conflicting entities are reported with a backup containing the local drafts. Idle sync uploads/downloads nothing. Replica Import/Update are disabled; make media changes on the server or a standalone catalogue. Whole-snapshot uploads and `.sync-state` fingerprints are retired. HTTP and HTTPS with optional shared-token authentication are available (D98); the desktop's opt-in check-on-open and durable field conflict recovery are D99. D46 supplies explicit desktop Connect/Clone and Sync dialogs. Up to four workers read POST bodies, and up to two separate workers send incremental replies. A request that exceeds either worker limit receives retryable HTTP 503 (D88/D162). Full recovery/bounds/wire details: `docs/sync.md`.
+For a local sync test, start the service in one terminal with an existing
+catalogue. To create a new test catalogue first, run
+`task cli:run -- init nas.icatalog`. The service requires an existing file (D60).
+
+```sh
+task cli:run -- serve nas.icatalog --port 8080
+```
+
+In another terminal on the same machine, clone to a new filename and test an
+idle sync. The listener defaults to loopback.
+
+```sh
+task cli:clone -- local.icatalog --url http://127.0.0.1:8080
+task cli:run -- sync local.icatalog --url http://127.0.0.1:8080
+```
+
+For separate machines, follow the [NAS listener and HTTPS instructions](sync-user-guide.md#2-start-the-service-on-the-server).
+Use compatible builds on both peers for protocol v2 and schema v11. A clone
+establishes a baseline immediately. A [manual copy](sync-user-guide.md#4-alternative-copy-an-existing-server-catalogue-then-sync)
+needs an initial sync before editing. Pre-existing local changes survive in
+the backup and require manual re-entry.
+
+Replicas upload annotation and Collection edits by UID and revision (D125).
+Run Import and Update on the server or a standalone catalogue. See
+[conflict recovery](sync-user-guide.md#recovering-conflicting-edits-or-pre-first-sync-work)
+for the different outcomes of local and server deletions. The
+[protocol reference](sync.md) covers transfers, worker limits and retries.
 
 Desktop generation (D167) is available on editable standalone or server catalogues.
 Use **Catalogue → Generate Previews for Entire Catalogue**, the Grid/List selection
@@ -210,7 +244,7 @@ Grid/List selection menu, passing the identity checks above and
 Removal retains grid thumbnails, shared preview blobs and external files.
 Generate again to restore previews from available originals.
 
-Preview generation is explicit: `task cli:previews -- photos.sqlite generate` makes oriented JPEG previews with long edge at most 1920 pixels, using original media and the shared media adapter. Imported TIFFs are raster images; RAW prefers embedded JPEGs and can perform a basic conversion. Creative-document coverage and limits are in [Media support](media-support.md) (D105). Embedded storage is the default for a portable standalone file. For a NAS run `task cli:previews -- nas.sqlite external`, then Generate; `embed` converts referenced bytes back into SQLite and `status` reports mode/count. Conversion verifies all referenced blobs and commits atomically; external files are retained for recovery. Generate rebuilds corrupt cached bytes from unchanged original media (D86). `task cli:run -- sync local.sqlite --url http://nas:8080 --preview <sha>` fetches one referenced preview using GET only, verifies SHA-256, reuses valid cached bytes and refetches corrupt local bytes. Desktop double-click or View preview opens stored pixels in Fit/100% view (D101). `task cli:preview -- photos.icatalog --id 1` verifies the same preview and prints its details. Missing external preview bytes can be fetched explicitly with `sync --preview` or, on eligible editable replicas, the desktop viewer’s Fetch preview button (D102). Opening the viewer does not read original media or start a request.
+Preview generation is explicit: `task cli:previews -- photos.sqlite generate` makes oriented JPEG previews with long edge at most 1920 pixels, using original media and the shared media adapter. Imported TIFFs are raster images; RAW prefers embedded JPEGs and can perform a basic conversion. Creative-document coverage and limits are in [Media support](media-support.md) (D105). Embedded storage is the default for a portable standalone file. For a NAS run `task cli:previews -- nas.sqlite external`, then Generate; `embed` converts referenced bytes back into SQLite and `status` reports mode/count. Conversion verifies all referenced blobs and commits atomically; external files are retained for recovery. Generate can rebuild previews that fail [cache checks](media-support.md#preview-cache-checks) from unchanged originals (D86). `task cli:run -- sync local.icatalog --url http://127.0.0.1:8080 --preview <sha>` fetches one referenced preview using GET only, verifies SHA-256, reuses valid cached bytes and refetches corrupt local bytes. Desktop double-click or View preview opens stored pixels in Fit/100% view (D101). `task cli:preview -- photos.icatalog --id 1` verifies the same preview and prints its details. Missing external preview bytes can be fetched explicitly with `sync --preview` or, on eligible editable replicas, the desktop viewer’s Fetch preview button (D102). Opening the viewer does not read original media or start a request.
 
 ### CLI command reference
 
@@ -225,7 +259,7 @@ The global flag protects originals while allowing catalogue edits.
 | `check-updates` | `icatalog check-updates` | Check published GitHub releases on request without a catalogue (D142); report release status with a releases link, or an error. No installation. |
 | `import` | `icatalog import photos.sqlite --path ~/Pictures --kind removable` | Build a source and folder tree from a directory of [supported media](media-support.md) (D21). Source kinds are `local`, `optical`, `removable` and `network`. Omit the kind to retain an existing one or default to local. `--recursive` accepts `true`/`1`/`yes` or `false`/`0`/`no` (default true). Other values fail before import (D79). Legacy catalogue import remains planned. |
 | `list` / `find` | `icatalog find photos.sqlite beach` | Browse and search; name/path substring matching handles Unicode case variants such as `CAFÉ`/`café` (D83) |
-| `update` | `icatalog update photos.sqlite` | Rescan folders for added/changed/missing files (EXISTS, D14); an absent source root is reported `offline` and never marked missing (D21). A path is marked missing only after a `NotFound` probe; access errors are counted and preserve its prior state (D77). Unreadable files are counted/skipped; a catalogue write failure aborts and rolls back the rescan. A decodable replacement is required before its asset and thumbnail advance. Changed media refreshes or removes stored raw XMP without changing user edits (D80). |
+| `update` | `icatalog update photos.sqlite` | Rescan folders containing catalogued files (D14). Add `--path /path/to/photos` for a recursive scan including new folders. An absent source root is reported `offline` and never marked missing (D21). A path is marked missing only after a `NotFound` probe; access errors are counted and preserve its prior state (D77). Unreadable files are counted/skipped; a catalogue write failure aborts and rolls back the rescan. A decodable replacement is required before its asset and thumbnail advance. Changed media refreshes or removes stored raw XMP without changing user edits (D80). |
 | `refresh` | `icatalog refresh photos.icatalog --id 3` | Check one original and update its metadata and grid thumbnail if needed (D144). |
 | `original` | `icatalog original photos.icatalog --id 3` | Print the path to an accessible original (D145). |
 | `source` | `icatalog source photos.icatalog list` | List/show, rename, relink and forget imported roots (D143). |
@@ -407,7 +441,7 @@ With a catalogue open, the native macOS and in-app menus use the same groups (D1
 | Menu | Actions |
 |---|---|
 | File | New…, Open…, Close. The in-app menu also includes Settings… |
-| Catalogue | Import… picks a folder. Update rescans all sources. Last scan result reopens the summary. Preview generation and removal apply to the entire catalogue. |
+| Catalogue | Import… picks a folder. Update rescans folders containing catalogued files without recursing. Last scan result reopens the summary. Preview generation and removal apply to the entire catalogue. |
 | Server | Connect to Server… creates a local replica. Sync… works with the open catalogue. |
 | View | Panels, Reset Layout |
 
@@ -452,11 +486,11 @@ Thumbnail orientation (D31): import/update apply the asset's EXIF orientation, i
 - **Debug builds and breakpoints.** `cargo build`, `cargo run` and the default test profile keep full debug information for all workspace crates, including `ivc`. These builds remain unoptimised with debug assertions enabled. Third-party dependencies use line tables for source locations in backtraces. For a session that needs local variables or parameters inside a dependency, enable full debug information for that crate, for example `cargo --config 'profile.dev.package.egui.debug="full"' run -p icatalog-ui`. Cargo rebuilds the affected artifacts. [Cargo profile overrides](https://doc.rust-lang.org/cargo/reference/profiles.html#overrides)
 - **VS Code (recommended):** install the CodeLLDB extension (`vadimcn.vscode-lldb`, recommended in `.vscode/extensions.json`). `.vscode/launch.json` (committed) provides: *Debug icatalog-ui (GUI)*, *Debug icatalog CLI (edit)*, *Debug engine tests*, *Debug edit integration tests* and *Attach to icatalog-ui*. Pick one, set a breakpoint (e.g. in `crates/icatalog-engine/src/commands/edit.rs`) and press F5. Edit the `args` in the config to point at your catalogue. `dbg!(x)` and `eprintln!` work as console-style output and appear in the Debug Console.
 - **Terminal:** `rust-lldb target/debug/icatalog-ui -- catalogue.sqlite`, then `breakpoint set --file edit.rs --line <n>` (or by symbol), `run`, `bt`, `frame variable`. `rust-gdb` is the same for gdb users.
-- **GUI workers (D23/D25):** import/update/edit/collection run on a background thread. A busy indicator is shown; further edits and window close wait for completion. Debugger breakpoints may suspend all threads. There is no per-file progress or cancellation yet. Grid/list rendering visits visible rows, and thumbnails are cached only for those rows and the selection. All matching asset rows are still queried together.
+- **GUI workers (D23/D25/D122).** Import, Update, edits and Collection changes run on a background thread. Further edits and window close wait for completion. Debugger breakpoints may suspend all threads. Import and Update report progress and support cooperative cancellation. The browser loads up to 512 assets per page and draws visible rows. See [large-library browsing and scans](#large-library-browsing-and-scans-d122).
 - **Panic backtraces:** run with `RUST_BACKTRACE=1`. Because `dispatch_guarded` turns an escaped panic into an error, a panicking command shows an error rather than a backtrace; to see the backtrace, call the engine directly (e.g. `cargo test`) instead of through the guard.
 - **Logging:** nothing wires a logger yet, so there is no `RUST_LOG`; use `dbg!`/`eprintln!` or the debugger for now.
 - **Legacy files:** the `ivc` crate has `examples/dump.rs` for inspecting `.ivc` files; check `ivc-file-research/AGENTS.md` for current usage. Format spec: `ivc-file-research/docs/ivc-format.md`; sample oracles: `ivc-file-research/crates/ivc/tests/samples.rs`.
-- **Parallel agents:** use `CARGO_TARGET_DIR=target/agent-<name>` to avoid the Cargo build lock; delete finished `target/agent-*` dirs. Edit only files you own; shared files get small surgical edits.
+- **Parallel agents.** Follow the [worker isolation and cleanup rules](agents.md#coordination-rules) for Cargo and Task.
 - **Devlog:** `log/devlog.md` (local, gitignored) records a terse entry per task; read its "Still open" bullets when picking work.
 - **Panics/errors:** engine commands commit atomically; errors, panics and failed commits roll back writes from that command (D23). Outer shell guards report errors without claiming that earlier successful commands were undone. Sync keeps its backup/verify/swap policy. Never use the guard as a licence to panic.
 
@@ -650,7 +684,13 @@ All images are generated checkerboards; no personal catalogues/photos or third-p
 
 ### Desktop sync controls and recovery (D46/D99)
 
-Run `task ui:run -- local.sqlite`, then use Server → Connect to Server… to clone into a new local file, or Server → Sync… → Sync now for an existing replica. Desktop operations use the L3 command registry and run off-thread; no CLI sync/restart is needed. Catalogue-ID-bound versioned `.sync.toml` settings remember the server URL and opt-in check-on-open flag. Token/CA file paths are optional under `remember_security_files`, while token contents are never persisted. Legacy `.sync-url` files migrate with check-on-open and security-path remembering disabled. At open, the app first checks the companion journal for interrupted recovery/conflicts; those states open read-only without restarting the transfer. For `snapshot_ready`, **Resume interrupted sync** verifies/reuses the staged download; `retry`/`applied` offer **Sync now**, and `applying` offers **Apply saved choices and sync**. If no local recovery is pending, check-on-open runs for tracked replicas, then offers Sync now or Browse read-only when sync is needed. A durable required marker prevents editing until a successful conflict-free sync. Read-only mode gates edits while retaining sync and recovery actions; the user's browsing choice is not a saved preference. The conflict view pages results and shows readable asset/Collection names, stable keys, differing local/server values, and shared values that match. `sync-resolve list` returns recovery status, session ID, default page 0/page size 50, total conflicts and bounded records; page size is 1–200. `show`, `choose` and `apply` require `--session-id`; later `list` pages may use it too. Choose every changed field with local/server or, for keyword/member sets, combined; `apply --url …` and optional security files applies choices transactionally then retries sync. `sync-resolve --action recover` explicitly resumes a verified `snapshot_ready` stage without network I/O. For `retry`/`applied`, run ordinary `sync`; for `applying`, repeat `apply` with the session ID. For a server-deleted asset, review the draft and recovery backup, then choose Accept server deletion (`--field existence --choice server` in the CLI) and apply. The backup retains the offline annotations. Recovery for Collections deleted on the server remains open. `task ui:test` exercises sync check, read-only and recovery behavior with localhost fixtures. `task ui:visual` includes the dialogs; `task ui:smoke` checks the native Server entries and cancellation of both dialogs.
+If you have no local catalogue, follow the [CLI clone steps](sync-user-guide.md#3-clone-a-local-catalogue-on-each-client).
+With an existing catalogue open, use **Server → Connect to Server…** to clone
+to a different, unused filename. Home has no active Connect action. To sync
+an existing replica, open it with `task ui:run -- local.icatalog` and choose
+**Server → Sync… → Sync now**.
+
+Desktop operations use the L3 command registry and run off-thread; no CLI sync/restart is needed. Catalogue-ID-bound versioned `.sync.toml` settings remember the server URL and opt-in check-on-open flag. Token/CA file paths are optional under `remember_security_files`, while token contents are never persisted. Legacy `.sync-url` files migrate with check-on-open and security-path remembering disabled. At open, the app first checks the companion journal for interrupted recovery/conflicts; those states open read-only without restarting the transfer. For `snapshot_ready`, **Resume interrupted sync** verifies/reuses the staged download; `retry`/`applied` offer **Sync now**, and `applying` offers **Apply saved choices and sync**. If no local recovery is pending, check-on-open runs for tracked replicas, then offers Sync now or Browse read-only when sync is needed. A durable required marker prevents editing until a successful conflict-free sync. Read-only mode gates edits while retaining sync and recovery actions; the user's browsing choice is not a saved preference. The conflict view pages results and shows readable asset/Collection names, stable keys, differing local/server values, and shared values that match. `sync-resolve list` returns recovery status, session ID, default page 0/page size 50, total conflicts and bounded records; page size is 1–200. `show`, `choose` and `apply` require `--session-id`; later `list` pages may use it too. Choose every changed field with local/server or, for keyword/member sets, combined; `apply --url …` and optional security files applies choices transactionally then retries sync. `sync-resolve --action recover` explicitly resumes a verified `snapshot_ready` stage without network I/O. For `retry`/`applied`, run ordinary `sync`; for `applying`, repeat `apply` with the session ID. For a server-deleted asset, review the draft and recovery backup, then choose Accept server deletion (`--field existence --choice server` in the CLI) and apply. The backup retains the offline annotations. For a [conflicting Collection absent from the server](sync-user-guide.md#if-a-conflicting-collection-is-absent-from-the-server), preserve the active replica. The resolver cannot handle this case. `task ui:test` exercises sync check, read-only and recovery behavior with localhost fixtures. `task ui:visual` includes the dialogs; `task ui:smoke` checks the native Server entries and cancellation of both dialogs.
 
 If clone fails with a catalogue-download HTTP 500, inspect the `serve` terminal and verify its configured catalogue path still exists. Moving/trashing a served folder does not close the process's SQLite handle: `/info` can continue to respond while snapshots fail. Stop `serve`, restore the source to a writable location and restart with that path. Sync regression tests cover a moved server folder, a descriptive error response, absent destination/staging files and a successful retry after restoration.
 
@@ -783,8 +823,8 @@ explicit app ID on the MSI Start menu shortcut and per-user registration for
 portable launches. Delivery is best effort; native builds and installer checks
 passed in [artifact-only run 47569668986](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47569668986), but do not prove that a toast appeared on a logged-in desktop.
 
-With multiple assets selected in Grid or List, Details shows a shared rating
-and Label value or Mixed when they differ (D139). Clicking a star or Label
-value applies it to every selected asset; Clear rating sets all to zero. Add
-keyword applies one exact name to every selected asset while retaining their
-other keywords.
+With multiple assets selected in Grid or List, Details shows the shared
+rating and category or Mixed when they differ (D139/D152). Clicking a
+star or category swatch applies it to every selected asset. Clear rating
+sets all to zero. Add keyword applies one exact name to every selected
+asset while retaining their other keywords.

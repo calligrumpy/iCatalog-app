@@ -54,7 +54,7 @@ stable absolute path:
 
 ```sh
 sudo -u icatalog /usr/local/bin/icatalog init /var/lib/icatalog/catalogue.icatalog
-sudo -u icatalog /usr/local/bin/icatalog import /var/lib/icatalog/catalogue.icatalog /srv/photos
+sudo -u icatalog /usr/local/bin/icatalog import /var/lib/icatalog/catalogue.icatalog --path /srv/photos
 sudo -u icatalog /usr/local/bin/icatalog previews /var/lib/icatalog/catalogue.icatalog external
 sudo -u icatalog /usr/local/bin/icatalog previews /var/lib/icatalog/catalogue.icatalog generate
 ```
@@ -141,11 +141,13 @@ Systemd documents these [execution protections](https://www.freedesktop.org/soft
 ## Maintain, upgrade and remove
 
 Stop the service before importing, updating, moving files or taking a backup.
-Run maintenance commands as `icatalog`, then start the service again:
+Run maintenance commands as `icatalog`, then start the service again. Repeat
+Update for each imported root. Passing `--path` includes new subfolders and
+works even if the source was empty when first imported.
 
 ```sh
 sudo systemctl stop icatalog.service
-sudo -u icatalog /usr/local/bin/icatalog update /var/lib/icatalog/catalogue.icatalog
+sudo -u icatalog /usr/local/bin/icatalog update /var/lib/icatalog/catalogue.icatalog --path /srv/photos
 sudo -u icatalog /usr/local/bin/icatalog previews /var/lib/icatalog/catalogue.icatalog generate
 sudo systemctl start icatalog.service
 ```

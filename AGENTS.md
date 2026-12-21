@@ -52,7 +52,7 @@ lints with `[lints]` and `workspace = true`.
 | Layer | Responsibility |
 |---|---|
 | L0 | `ivc` is a standalone parser with no workspace dependencies. |
-| L1 | `icatalog-catalog` owns SQLite and the model. Only `icatalog-media` may take media or metadata dependencies (D8). |
+| L1 | `icatalog-catalog` owns SQLite and the model. Only `icatalog-media` may take media or metadata dependencies (D8). The sole exception is `image` as a dev-dependency of `icatalog-engine` for synthetic test fixtures (D171). |
 | L2 | `icatalog-engine` owns the session, command registry and application behaviour. |
 | L3 | `icatalog-sync` owns the service, transport and its command registry. |
 | L4 | `icatalog-cli` and `icatalog-ui` merge both registries and dispatch by ID. Only the UI may use egui, eframe, winit or rfd. |
@@ -176,7 +176,8 @@ budget. For the legacy subtree run `wc -c AGENTS.md ivc-file-research/AGENTS.md`
   step, update its task and [development instructions](docs/development.md#2a-task-shortcuts)
   in the same commit. Prefer `task <name>` and use `task --list` for discovery.
   Run approved tasks by their full names from the repo root without wrappers,
-  redirects, aliases or environment assignments. Use existing localhost
+  redirects or aliases. Avoid inline environment assignments except for
+  [isolated worker builds](#8-parallel-agents). Use existing localhost
   approvals and request only narrowly scoped additions when needed.
 - Run **`task ci`** for the whole workspace. Run relevant focused, visual,
   native or packaging checks as well. Inspect changed screenshot baselines
@@ -208,9 +209,11 @@ unless assigned, shared docs and devlog.
 - **Obtain an independent read-only `reviewer` pass** for changes to migrations,
   imports, catalogue replacement, sync recovery, deletion of synced entities,
   and commands that move originals or recover interrupted file operations.
-- Workers isolate builds with `CARGO_TARGET_DIR=target/agent-<name>`. Remove
-  their generated directories once all work using them finishes. Edit only
-  owned files. Re-read shared files before small edits. If another worker's
+- Workers set `CARGO_TARGET_DIR=target/agent-<name>` in their build environment.
+  If an inline assignment is necessary, use an approval specific to that
+  assignment and task when escalation is needed (D171). Remove each worker's
+  generated directory after all work using it finishes. Edit only owned
+  files. Re-read shared files before small edits. If another worker's
   unfinished change breaks the build, wait and retry.
 - Keep every `Cargo.toml` valid. Write a temporary file outside crate directories
   and move it into place atomically.

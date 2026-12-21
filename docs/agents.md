@@ -101,9 +101,11 @@ versions or promise planned features.
   coordinator unless explicitly assigned to one worker.
 - Workers do not delegate further. They report cross-layer needs to the coordinator
   instead of editing another worker's files or expanding the task.
-- Each worker uses `CARGO_TARGET_DIR=target/agent-<name>` for Cargo/Task commands.
-  Wait for all work using a build directory to finish before removing that worker's
-  generated directory, as required by the root guide.
+- Set `CARGO_TARGET_DIR=target/agent-<name>` in each worker's environment for
+  Cargo and Task. An inline assignment changes the command covered by an
+  approval. If the isolated task needs escalation, use an existing approval
+  for that exact invocation or request one scoped to it. Keep the coordinator's
+  `task ci` invocation unchanged. Follow the [worker cleanup rules](../AGENTS.md#8-parallel-agents).
 - Use synthetic catalogues and generated/public-domain media. Role assignment
   does not authorize changing personal libraries, deploying services, publishing
   artifacts, committing or pushing. Specific user authorization can separately

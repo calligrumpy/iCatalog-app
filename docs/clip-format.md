@@ -111,4 +111,6 @@ task media:clip-preview -- 'samples/Clip Studio Paint v1.clip' /tmp/clip-preview
 
 Only this supplied v1 sample has real-application validation. Newer application
 versions, animation documents and differently structured files need more evidence.
-Native NAS and browser qualification remains outstanding as in D105.
+[D121](development.md#current-platform-qualification-d121) covered native
+x86-64 and ARM64 NAS builds and synthetic tests. Real-library testing on NAS
+and browser qualification remain open.

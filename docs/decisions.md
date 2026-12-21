@@ -41,7 +41,7 @@ Later scope update: D104 permits reviewed craft-libs adapters and basic RAW rend
 
 Context: iCatalog must extract thumbnails and EXIF/metadata from imported media (legacy `.ivc`, modern photos, RAW, video). Options weighed: hand-roll everything, reuse the ArtCraft sibling projects, or use published crates. Constraints: Rust only, no C/C++ in product code, wasm is a goal, clean-room, permissive licences only (`ATTRIBUTION.md`), never crash, layering.
 Decision (owner approved the direction; nothing is built, library choices are planned):
-1. **Isolation.** New crate **`icatalog-media`** at **L1** (beside `icatalog-catalog`, no dependency between them) is the **only** crate allowed media/metadata dependencies (`image`, `exif`, `filmcraft-*`, `lightcraft-*`, the optional ffmpeg escape hatch). Bytes or a seekable reader in, plain data out; never a file path (the browser File API yields bytes). Default features must build for `wasm32-unknown-unknown`.
+1. **Isolation.** New crate **`icatalog-media`** at **L1** (beside `icatalog-catalog`, no dependency between them) is the **only** crate allowed media/metadata dependencies (`image`, `exif`, `filmcraft-*`, `lightcraft-*`, the optional ffmpeg escape hatch). Bytes or a seekable reader in, plain data out; never a file path (the browser File API yields bytes). See D171 for the engine test fixture exception. Default features must build for `wasm32-unknown-unknown`.
 2. **Legacy knowledge is hand-rolled in `ivc`** from public specs and the sample oracles: QuickDraw PICT pixel decode (the classic iView 1.5.7 raw-pixmap case), `ex??` tail blocks, Mac Roman, IPTC-IIM. `ivc` returns plain pixels/bytes and gains no encoder dependency. Embedded JFIF in PICT is already extracted by `ivc`. Flow: `ivc -> icatalog-media -> icatalog-catalog`, wired by the engine (L2).
 3. **One pixel stack:** the `image` crate (default features off, explicit codec list, `Limits` required). Never two decoders in the wasm bundle. EXIF read (M2) uses **`kamadak-exif`**. No hand-rolled codecs.
 4. **ArtCraft sibling reuse** is approved as a source: study, vendor or git-dep only (nothing is on crates.io), pinned to a **commit** (not a tag) behind feature flags until published.
@@ -2213,3 +2213,14 @@ command examples, release evidence and current status in the relevant docs.
 Feature work alone no longer calls for a root guide edit. Keep D123's roadmap
 review and same-change documentation requirement. Check the combined size of
 affected instruction files as described in [the agent guide](agents.md#maintaining-project-instructions).
+
+## D171 — Clarify test fixtures and isolated worker builds (2026-12-21)
+
+Keep production media dependencies in `icatalog-media` (D8). The engine may
+use its existing `image` dev-dependency to build synthetic fixtures for tests.
+Production decoding and metadata extraction still go through the media crate.
+
+Workers need separate Cargo target directories to avoid sharing the build
+lock. Set `CARGO_TARGET_DIR` in the worker environment where possible. If an
+inline assignment is needed, a bare task approval does not cover the modified
+command. Follow the [worker approval guidance](agents.md#coordination-rules).

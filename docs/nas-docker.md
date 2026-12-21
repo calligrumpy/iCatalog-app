@@ -247,10 +247,12 @@ the [secure sync instructions](sync-user-guide.md#secure-server-and-clients).
 Mount their directory separately from media/catalogue data, read-only, with files
 readable by the configured numeric UID. Do not bake secrets into the image.
 
-For the supplied Compose service, replace its `command` with:
+Keep the configured catalogue filename when adding the TLS and token options
+to the supplied Compose service. Use this `command` entry.
 
 ```yaml
-command: [serve, /catalogue/catalogue.sqlite, --bind, "0.0.0.0", --port, "8080",
+command: [serve, "/catalogue/${ICATALOG_CATALOGUE_FILE:-catalogue.sqlite}",
+          --bind, "0.0.0.0", --port, "8080",
           --tls-cert, /security/server-chain.pem, --tls-key, /security/server-key.pem,
           --token-file, /security/sync.token]
 ```
@@ -267,8 +269,10 @@ Add a read-only bind mount under the existing `volumes` list:
 ```
 
 Keep the existing catalogue/media mounts, numeric user, init, read-only root,
-capability restrictions and port mapping. Restart the service after changing
-configuration or rotating secrets. Clients connect to `https://<certificate-host>:<published-port>`
+capability restrictions and port mapping. Recreate the service with
+`docker compose up -d` from the service directory to apply the changed
+command and mount. Restart it after rotating secrets. Clients connect to
+`https://<certificate-host>:<published-port>`
 and select their token and, for a private CA, its public certificate. HTTPS trust
 uses bundled roots or an explicit CA file, so the scratch image does not need an
 OS certificate package. The default supplied Compose file itself stays in HTTP
@@ -304,8 +308,8 @@ The native x86-64/ARM64 `docker.yml` workflow builds and tests images without
 publishing to a registry. The corresponding native static CLI builds, ELF checks,
 archive extraction and catalogue creation/reopen checks passed in
 [hosted run 43113311921](https://github.com/atwright147/iCatalog/actions/runs/43113311921)
-at the same commit. Workflow artifacts are verified; NAS release publication
-and container registry publication remain separate unfinished work.
+at the same commit. Both NAS archives shipped in [v0.2.0](releases/v0.2.0.md).
+Container registry publication remains open.
 
 The TLS-enabled build at `f59b12b` passed both native architectures again on
 2026-11-13: [container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)
@@ -321,5 +325,6 @@ Implementation references: [Docker USER and exec-form ENTRYPOINT](https://docs.d
 For hosts where a container is unnecessary, the [systemd service guide](nas-service.md) provides a restricted native service and optional HTTPS configuration. D99 also passed both native architectures in [NAS run 43640244806](https://github.com/atwright147/iCatalog/actions/runs/43640244806) and [Docker/Compose run 43640244692](https://github.com/atwright147/iCatalog/actions/runs/43640244692) at `a117808` on 2026-11-14.
 
 D105 images also retain Craft dependency and embedded-font/profile notices at
-`/usr/share/licenses/icatalog/craft-libs/`. The new media dependency graph still
-requires native x86-64/ARM64 build and container qualification before release.
+`/usr/share/licenses/icatalog/craft-libs/`. The [D121 checks](development.md#current-platform-qualification-d121)
+passed native x86-64 and ARM64 musl builds, synthetic media tests and
+container lifecycle tests. Real-library benchmarking remains open.

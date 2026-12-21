@@ -2189,3 +2189,15 @@ Remove the targeted preview references and generation markers and prune
 unreferenced blobs. External files may be shared across catalogues and
 stay on disk. Generation will rebuild missing references from originals.
 Replicas receive the change on their next pull. No migration or protocol change.
+
+## D169 — Group desktop menus by task (2026-12-21)
+
+Keep New, Open and Close in File. Group Import, Update and Last scan result
+in Catalogue, followed by a separator and the two whole-catalogue preview
+actions. The labels retain the scope because Grid and List offer similar
+actions for a selection. Server holds Connect to Server and Sync. View
+holds Panels and Reset Layout.
+
+Use the same groups in native macOS and in-app menus with a catalogue open.
+Keep application commands in their platform locations and preserve the
+existing shortcuts, availability checks and confirmation dialogs.

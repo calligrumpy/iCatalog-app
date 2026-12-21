@@ -2,7 +2,7 @@
 use super::{egui, selection_edit_params, App, Params, ScanResult};
 use icatalog_engine::{PreviewGeneration, ScanProgress};
 
-pub(super) const MENU_ID: &str = "file.generate-previews";
+pub(super) const MENU_ID: &str = "catalogue.generate-previews";
 pub(super) const ALL: &str = "Generate Previews for Entire Catalogue";
 pub(super) const HELP: &str = "Read available originals to create stored previews. Reuse current previews and leave originals unchanged.";
 

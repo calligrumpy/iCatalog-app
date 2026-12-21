@@ -276,13 +276,18 @@ fn native_menu_dialog_update_and_quit() {
         pid,
         &format!(
             r#"
+        log "Waiting for native window and Catalogue menu"
         repeat 200 times
-            if (exists window 1) and (exists menu item "Update" of menu "File" of menu bar item "File" of menu bar 1) then exit repeat
+            if (exists window 1) and (exists menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1) then exit repeat
             delay 0.05
         end repeat
         if not (exists window 1) then error "No {APP_NAME} window"
-        if not (exists menu item "Update" of menu "File" of menu bar item "File" of menu bar 1) then error "No File → Update menu"
-        log "Smoke window and File menu ready"
+        if not (exists menu item "Open…" of menu "File" of menu bar item "File" of menu bar 1) then error "No File → Open menu"
+        if exists menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then error "Update still in File"
+        if exists menu item "Sync…" of menu "File" of menu bar item "File" of menu bar 1 then error "Sync still in File"
+        if not (exists menu item "Last scan result" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1) then error "No Catalogue → Last scan result menu"
+        if not (exists menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1) then error "No Catalogue → Update menu"
+        log "Smoke window and Catalogue menu ready"
         if not (exists menu item "Reset Layout" of menu "View" of menu bar item "View" of menu bar 1) then error "No View → Reset Layout menu"
         click menu item "Reset Layout" of menu "View" of menu bar item "View" of menu bar 1
         log "Workspace reset through native View menu"
@@ -297,30 +302,30 @@ fn native_menu_dialog_update_and_quit() {
         if not (exists menu item "Settings…" of menu 1 of menu bar item 2 of menu bar 1) then error "No Settings menu item"
         click menu item "Settings…" of menu 1 of menu bar item 2 of menu bar 1
         repeat 200 times
-            if not (enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1) then exit repeat
+            if not (enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1) then exit repeat
             delay 0.05
         end repeat
-        if enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then error "Settings did not open"
+        if enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1 then error "Settings did not open"
         key code 53
         repeat 200 times
-            if enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
+            if enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1 then exit repeat
             delay 0.05
         end repeat
         keystroke "," using command down
         repeat 200 times
-            if not (enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1) then exit repeat
+            if not (enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1) then exit repeat
             delay 0.05
         end repeat
-        if enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then error "Settings shortcut did not open"
+        if enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1 then error "Settings shortcut did not open"
         key code 53
         repeat 200 times
-            if enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
+            if enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1 then exit repeat
             delay 0.05
         end repeat
-        if not (enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1) then error "Settings did not close"
+        if not (enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1) then error "Settings did not close"
 
-        click menu bar item "File" of menu bar 1
-        click menu item "Update" of menu "File" of menu bar item "File" of menu bar 1
+        click menu bar item "Catalogue" of menu bar 1
+        click menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1
         log "Update clicked"
     "#
         ),
@@ -337,11 +342,11 @@ fn native_menu_dialog_update_and_quit() {
         pid,
         r#"
         repeat 200 times
-            if enabled of menu item "Generate Previews for Entire Catalogue" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
+            if enabled of menu item "Generate Previews for Entire Catalogue" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1 then exit repeat
             delay 0.05
         end repeat
-        click menu bar item "File" of menu bar 1
-        click menu item "Generate Previews for Entire Catalogue" of menu "File" of menu bar item "File" of menu bar 1
+        click menu bar item "Catalogue" of menu bar 1
+        click menu item "Generate Previews for Entire Catalogue" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1
         log "Generate Previews for Entire Catalogue clicked"
     "#,
     );
@@ -356,24 +361,24 @@ fn native_menu_dialog_update_and_quit() {
         pid,
         r#"
         repeat 200 times
-            if enabled of menu item "Remove Previews from Entire Catalogue…" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
+            if enabled of menu item "Remove Previews from Entire Catalogue…" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1 then exit repeat
             delay 0.05
         end repeat
-        click menu bar item "File" of menu bar 1
-        click menu item "Remove Previews from Entire Catalogue…" of menu "File" of menu bar item "File" of menu bar 1
+        click menu bar item "Catalogue" of menu bar 1
+        click menu item "Remove Previews from Entire Catalogue…" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1
         repeat 200 times
-            if not (enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1) then exit repeat
+            if not (enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1) then exit repeat
             delay 0.05
         end repeat
-        if enabled of menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then error "Preview removal confirmation did not open"
+        if enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1 then error "Preview removal confirmation did not open"
         key code 53
         log "Preview removal cancelled"
         repeat 200 times
-            if enabled of menu item "Import…" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
+            if enabled of menu item "Import…" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1 then exit repeat
             delay 0.05
         end repeat
-        click menu bar item "File" of menu bar 1
-        click menu item "Import…" of menu "File" of menu bar item "File" of menu bar 1
+        click menu bar item "Catalogue" of menu bar 1
+        click menu item "Import…" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1
         log "Import clicked"
         repeat 200 times
             if (exists sheet 1 of window 1) or (count of windows > 1) then exit repeat
@@ -388,34 +393,34 @@ fn native_menu_dialog_update_and_quit() {
         end repeat
         if (exists sheet 1 of window 1) or (count of windows > 1) then error "Escape did not dismiss the picker"
         log "Picker dismissed"
-        if not (exists menu item "Connect to Server…" of menu "File" of menu bar item "File" of menu bar 1) then error "No File → Connect to Server menu"
-        if not (exists menu item "Sync…" of menu "File" of menu bar item "File" of menu bar 1) then error "No File → Sync menu"
-        click menu bar item "File" of menu bar 1
-        click menu item "Connect to Server…" of menu "File" of menu bar item "File" of menu bar 1
+        if not (exists menu item "Connect to Server…" of menu "Server" of menu bar item "Server" of menu bar 1) then error "No Server → Connect to Server menu"
+        if not (exists menu item "Sync…" of menu "Server" of menu bar item "Server" of menu bar 1) then error "No Server → Sync menu"
+        click menu bar item "Server" of menu bar 1
+        click menu item "Connect to Server…" of menu "Server" of menu bar item "Server" of menu bar 1
         repeat 200 times
-            if not (enabled of menu item "Sync…" of menu "File" of menu bar item "File" of menu bar 1) then exit repeat
+            if not (enabled of menu item "Sync…" of menu "Server" of menu bar item "Server" of menu bar 1) then exit repeat
             delay 0.05
         end repeat
-        if enabled of menu item "Sync…" of menu "File" of menu bar item "File" of menu bar 1 then error "Connect did not open its modal"
+        if enabled of menu item "Sync…" of menu "Server" of menu bar item "Server" of menu bar 1 then error "Connect did not open its modal"
         key code 53
         repeat 200 times
-            if enabled of menu item "Sync…" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
+            if enabled of menu item "Sync…" of menu "Server" of menu bar item "Server" of menu bar 1 then exit repeat
             delay 0.05
         end repeat
-        if not (enabled of menu item "Sync…" of menu "File" of menu bar item "File" of menu bar 1) then error "Escape did not dismiss Connect"
-        click menu bar item "File" of menu bar 1
-        click menu item "Sync…" of menu "File" of menu bar item "File" of menu bar 1
+        if not (enabled of menu item "Sync…" of menu "Server" of menu bar item "Server" of menu bar 1) then error "Escape did not dismiss Connect"
+        click menu bar item "Server" of menu bar 1
+        click menu item "Sync…" of menu "Server" of menu bar item "Server" of menu bar 1
         repeat 200 times
-            if not (enabled of menu item "Connect to Server…" of menu "File" of menu bar item "File" of menu bar 1) then exit repeat
+            if not (enabled of menu item "Connect to Server…" of menu "Server" of menu bar item "Server" of menu bar 1) then exit repeat
             delay 0.05
         end repeat
-        if enabled of menu item "Connect to Server…" of menu "File" of menu bar item "File" of menu bar 1 then error "Sync did not open its modal"
+        if enabled of menu item "Connect to Server…" of menu "Server" of menu bar item "Server" of menu bar 1 then error "Sync did not open its modal"
         key code 53
         repeat 200 times
-            if enabled of menu item "Connect to Server…" of menu "File" of menu bar item "File" of menu bar 1 then exit repeat
+            if enabled of menu item "Connect to Server…" of menu "Server" of menu bar item "Server" of menu bar 1 then exit repeat
             delay 0.05
         end repeat
-        if not (enabled of menu item "Connect to Server…" of menu "File" of menu bar item "File" of menu bar 1) then error "Escape did not dismiss Sync"
+        if not (enabled of menu item "Connect to Server…" of menu "Server" of menu bar item "Server" of menu bar 1) then error "Escape did not dismiss Sync"
         log "Native Connect and Sync menus verified without transfers"
         keystroke "q" using command down
     "#,

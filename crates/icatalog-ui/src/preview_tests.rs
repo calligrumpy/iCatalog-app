@@ -54,7 +54,7 @@ fn fixture_with_originals() -> Fixture {
 }
 
 #[test]
-fn file_generates_the_entire_catalogue_while_filtered_with_protected_originals() {
+fn catalogue_menu_generates_all_previews_while_filtered_with_protected_originals() {
     let fixture = fixture_with_originals();
     let mut h = fixture.harness([800.0, 600.0]);
     h.state_mut().protect_launch = true;
@@ -67,9 +67,20 @@ fn file_generates_the_entire_catalogue_while_filtered_with_protected_originals()
     h.get(By::new().label("Blue.bmp").role(egui::Role::Button))
         .click();
     settle(&mut h);
-    h.get_by_label("File").click();
+    h.get_by_label("Catalogue").click();
     settle(&mut h);
+    assert!(h
+        .get_by_label("Last scan result")
+        .accesskit_node()
+        .is_disabled());
     h.get_by_label(preview_generation::ALL).click();
+    settle(&mut h);
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    assert!(!h.state().scan_result_visible);
+    h.get_by_label("Catalogue").click();
+    settle(&mut h);
+    h.get_by_label("Last scan result").click();
     settle(&mut h);
     assert!(h
         .query_by_label("Generated 3 · Cached 0 · Unavailable 0")
@@ -237,7 +248,7 @@ fn preview_actions_respect_replicas_read_only_catalogues_and_keyword_drafts() {
         } else if state == "draft" {
             h.state_mut().keyword_input = "draft".into();
         }
-        h.get_by_label("File").click();
+        h.get_by_label("Catalogue").click();
         settle(&mut h);
         assert!(
             h.get_by_label(preview_generation::ALL)
@@ -847,7 +858,7 @@ fn generation_does_not_submit_a_search_draft() {
     h.get_by_label("Search name or path").type_text("Blue.bmp");
     settle(&mut h);
     assert_eq!(h.state().assets.len(), 3);
-    h.get_by_label("File").click();
+    h.get_by_label("Catalogue").click();
     settle(&mut h);
     h.get_by_label(preview_generation::ALL).click();
     settle(&mut h);
@@ -904,7 +915,7 @@ fn viewer_repairs_mismatched_preview_dimensions() {
 }
 
 fn open_remove_all(h: &mut Harness<'_, App>) {
-    h.get_by_label("File").click();
+    h.get_by_label("Catalogue").click();
     settle(h);
     h.get_by_label(preview_removal::ALL).click();
     settle(h);

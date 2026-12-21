@@ -1,7 +1,7 @@
 # Run iCatalog in a NAS container
 
 The container runs the existing `icatalog` CLI and HTTP sync service. Each desktop
-keeps its own local catalogue and connects through **File → Connect to Server…**
+keeps its own local catalogue and connects through **Server → Connect to Server…**
 or `icatalog clone`. Clients never open the NAS SQLite file over a network share.
 
 Images can be built for Linux x86-64 (`linux/amd64`) and ARM64 (`linux/arm64`).
@@ -122,8 +122,8 @@ then use `start`. These previews persist under the catalogue directory.
 `stop`; `start` resumes the existing container.
 
 Allow port 8080 through the VM and Proxmox firewalls for trusted clients, then
-use `http://192.168.1.20:8080` in **File → Connect to Server…** with a new local
-`.icatalog` file. Use **File → Sync…** after edits. This example has no HTTPS or
+use `http://192.168.1.20:8080` in **Server → Connect to Server…** with a new local
+`.icatalog` file. Use **Server → Sync…** after edits. This example has no HTTPS or
 authentication: do not expose its port to the public internet. Configure TLS
 and a token as described below before protected remote access. On SELinux hosts,
 assign suitable bind-mount labels for the catalogue and media directories.

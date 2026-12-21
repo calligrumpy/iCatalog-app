@@ -10,6 +10,8 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 ## 2. Done
 
+- **Desktop menus (D169)** — File opens and closes catalogues. Catalogue groups scans, results and whole-catalogue preview actions. Server groups connection and sync. View controls panels and layout. The native macOS and in-app menus share these groups. Headless interaction and visual checks passed. An in-process AppKit check verified all seven moved menu events. The full click-through test still needs macOS Accessibility access.
+
 - **Folder operations and Protect originals (D146)** — CLI and desktop can create and rename subfolders and move originals within a single source. The engine preserves asset identity and records interruptions for explicit recovery. Recover and Cancel check the ID of the reviewed operation under the file-operation lock (D148). Desktop Settings, a launch flag and the Docker environment can protect originals while catalogue editing stays available.
 
 - **Reveal originals (D145)** — the Grid and List asset menus can show an accessible original in Finder, Explorer or the Linux file manager.
@@ -26,7 +28,7 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 - **Native platform qualification (D121)** — expanded migration/media/engine suites passed on Windows x64/ARM64, macOS ARM64, desktop Linux x64 and NAS musl x64/ARM64, alongside grouped Collection container persistence and three Linux package installation checks. [Evidence and limits](development.md#current-platform-qualification-d121). This covers builds, synthetic tests and packaging; browser, real-library benchmarks and native Windows/Linux GUI interaction remain open.
 - **Desktop Settings (D124)** — Appearance System/Light/Dark with computer-local persistence; explicit per-catalogue connection settings, opening-check and opt-in security paths; native menu and Command-comma shortcut. Saving preferences does not start sync.
 - **Browsing and scan responsiveness (D122)** — 512-item desktop paging, background visible-thumbnail decoding, and per-file Import/Update progress with cooperative cancellation and transactional rollback are implemented.
-- **Scan completion (D134/D141/D167)** — Import, Update and batch preview generation results appear in a dismissible desktop card and remain available through View → Last scan result for the current catalogue. macOS, Linux and both Windows architectures can request a short system alert when the window is in the background. Windows delivery uses a shared per-user app ID for MSI and portable builds; visible toast display needs a logged-in desktop check.
+- **Scan completion (D134/D141/D167)** — Import, Update and batch preview generation results appear in a dismissible desktop card and remain available through Catalogue → Last scan result for the current catalogue. macOS, Linux and both Windows architectures can request a short system alert when the window is in the background. Windows delivery uses a shared per-user app ID for MSI and portable builds; visible toast display needs a logged-in desktop check.
 
 Desktop asset context menus can open an accessible original in the system default application (D126); double-click continues to show the stored preview. The read-only `original <catalogue> --id <asset>` command reports an accessible local path. Open With adds computer-local preferred applications managed in a Settings table with editable names and paths (D127/D128), plus an Other… chooser or native application picker.
 

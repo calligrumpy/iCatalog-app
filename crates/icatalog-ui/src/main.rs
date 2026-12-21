@@ -646,11 +646,13 @@ fn install_native_menu(
     #[cfg(target_os = "macos")]
     {
         use muda::accelerator::{Accelerator, Code, Modifiers};
-        use muda::{Menu, MenuEvent, MenuItem, Submenu};
+        use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
         let menu = Menu::new();
         let app_menu = Submenu::new(APP_NAME, true);
         let file_menu = Submenu::new("File", true);
+        let catalogue_menu = Submenu::new("Catalogue", true);
+        let server_menu = Submenu::new("Server", true);
         let view_menu = Submenu::new("View", true);
         let panels_menu = Submenu::new("Panels", true);
         let panels: Vec<_> = workspace::Panel::AUXILIARY
@@ -671,14 +673,8 @@ fn install_native_menu(
         }
         let reset_layout =
             MenuItem::with_id("view.reset", "Reset Layout", true, None::<Accelerator>);
-        let last_scan = MenuItem::with_id(
-            "view.last_scan",
-            "Last scan result",
-            false,
-            None::<Accelerator>,
-        );
         view_menu
-            .append_items(&[&panels_menu, &reset_layout, &last_scan])
+            .append_items(&[&panels_menu, &reset_layout])
             .ok()?;
         let settings = MenuItem::with_id(
             "app.settings",
@@ -710,8 +706,14 @@ fn install_native_menu(
             false,
             Some(Accelerator::new(Modifiers::META, Code::KeyW)),
         );
-        let import = MenuItem::with_id("file.import", "Import…", true, None::<Accelerator>);
-        let update = MenuItem::with_id("file.update", "Update", true, None::<Accelerator>);
+        let import = MenuItem::with_id("catalogue.import", "Import…", true, None::<Accelerator>);
+        let update = MenuItem::with_id("catalogue.update", "Update", true, None::<Accelerator>);
+        let last_scan = MenuItem::with_id(
+            "catalogue.last_scan",
+            "Last scan result",
+            false,
+            None::<Accelerator>,
+        );
         let generate_previews = MenuItem::with_id(
             preview_generation::MENU_ID,
             preview_generation::ALL,
@@ -725,12 +727,12 @@ fn install_native_menu(
             None::<Accelerator>,
         );
         let connect = MenuItem::with_id(
-            "file.connect",
+            "server.connect",
             "Connect to Server…",
             true,
             None::<Accelerator>,
         );
-        let sync = MenuItem::with_id("file.sync", "Sync…", true, None::<Accelerator>);
+        let sync = MenuItem::with_id("server.sync", "Sync…", true, None::<Accelerator>);
 
         // Route Quit/⌘Q through the same pending-worker close guard as the
         // window button. The predefined item calls NSApp terminate directly.
@@ -740,26 +742,35 @@ fn install_native_menu(
             true,
             None::<Accelerator>,
         );
-        let built = app_menu.append_items(&[&about, &settings, &quit]).is_ok()
-            && file_menu
-                .append_items(&[
-                    &new,
-                    &open,
-                    &close,
-                    &import,
-                    &update,
-                    &generate_previews,
-                    &remove_previews,
-                    &connect,
-                    &sync,
-                ])
-                .is_ok()
-            && menu
-                .append_items(&[&app_menu, &file_menu, &view_menu])
-                .is_ok();
-        if !built {
-            return None;
-        }
+        app_menu
+            .append_items(&[
+                &about,
+                &PredefinedMenuItem::separator(),
+                &settings,
+                &PredefinedMenuItem::separator(),
+                &quit,
+            ])
+            .ok()?;
+        file_menu.append_items(&[&new, &open, &close]).ok()?;
+        catalogue_menu
+            .append_items(&[
+                &import,
+                &update,
+                &last_scan,
+                &PredefinedMenuItem::separator(),
+                &generate_previews,
+                &remove_previews,
+            ])
+            .ok()?;
+        server_menu.append_items(&[&connect, &sync]).ok()?;
+        menu.append_items(&[
+            &app_menu,
+            &file_menu,
+            &catalogue_menu,
+            &server_menu,
+            &view_menu,
+        ])
+        .ok()?;
 
         // muda reports clicks on its own channel; forward them to the UI
         // thread and wake egui so the action runs without another input event.
@@ -2249,7 +2260,7 @@ impl App {
                 self.recovery_backup = check.recovery_backup.clone();
                 match &check.status {
                     icatalog_engine::SyncCheckStatus::Untracked => {
-                        self.status = "Opening sync check needs a local replica; use File → Connect to Server to create one.".into();
+                        self.status = "Opening sync check needs a local replica. Use Server → Connect to Server… to create one.".into();
                     }
                     icatalog_engine::SyncCheckStatus::Unreachable(reason) => {
                         self.status =
@@ -4086,18 +4097,18 @@ impl eframe::App for App {
                     self.pickers.ask(&ctx, pickers::Intent::Open)
                 }
                 "file.close" => self.request_close_catalogue(),
-                "file.import" if !self.replica && self.can_edit_catalogue() => {
+                "catalogue.import" if !self.replica && self.can_edit_catalogue() => {
                     self.pickers.ask(&ctx, pickers::Intent::Import);
                 }
-                "file.update" if !self.replica && self.can_edit_catalogue() => {
+                "catalogue.update" if !self.replica && self.can_edit_catalogue() => {
                     action = Some(Action::Update)
                 }
                 preview_generation::MENU_ID => self.generate_all_previews(),
                 preview_removal::MENU_ID => self.request_remove_all_previews(),
                 "app.settings" => self.open_settings(),
-                "file.connect" => self.open_sync_dialog(true),
-                "file.sync" => self.open_sync_dialog(false),
-                "view.last_scan" if self.last_scan_result.is_some() => {
+                "server.connect" => self.open_sync_dialog(true),
+                "server.sync" => self.open_sync_dialog(false),
+                "catalogue.last_scan" if self.last_scan_result.is_some() => {
                     self.scan_result_visible = true;
                     self.scan_result_elapsed = 0.0;
                 }
@@ -4139,25 +4150,6 @@ impl eframe::App for App {
                             self.request_close_catalogue();
                         }
                         ui.separator();
-                        let available = self.worker.is_none()
-                            && self.settings_dialog.is_none()
-                            && self.create_collection.is_none()
-                            && self.sync_dialog.is_none()
-                            && !self.ctx.is_read_only();
-                        if ui
-                            .add_enabled(available, egui::Button::new("Connect to Server…"))
-                            .clicked()
-                        {
-                            ui.close();
-                            self.open_sync_dialog(true);
-                        }
-                        if ui
-                            .add_enabled(available, egui::Button::new("Sync…"))
-                            .clicked()
-                        {
-                            ui.close();
-                            self.open_sync_dialog(false);
-                        }
                         if ui
                             .add_enabled(self.can_open_settings(), egui::Button::new("Settings…"))
                             .clicked()
@@ -4165,7 +4157,8 @@ impl eframe::App for App {
                             ui.close();
                             self.open_settings();
                         }
-                        ui.separator();
+                    });
+                    ui.menu_button("Catalogue", |ui| {
                         if ui
                             .add_enabled(
                                 self.can_edit() && !self.replica,
@@ -4188,6 +4181,18 @@ impl eframe::App for App {
                         }
                         if ui
                             .add_enabled(
+                                self.last_scan_result.is_some(),
+                                egui::Button::new("Last scan result"),
+                            )
+                            .clicked()
+                        {
+                            self.scan_result_visible = true;
+                            self.scan_result_elapsed = 0.0;
+                            ui.close();
+                        }
+                        ui.separator();
+                        if ui
+                            .add_enabled(
                                 self.can_manage_previews(),
                                 egui::Button::new(preview_generation::ALL),
                             )
@@ -4206,6 +4211,27 @@ impl eframe::App for App {
                         {
                             ui.close();
                             self.request_remove_all_previews();
+                        }
+                    });
+                    ui.menu_button("Server", |ui| {
+                        let available = self.worker.is_none()
+                            && self.settings_dialog.is_none()
+                            && self.create_collection.is_none()
+                            && self.sync_dialog.is_none()
+                            && !self.ctx.is_read_only();
+                        if ui
+                            .add_enabled(available, egui::Button::new("Connect to Server…"))
+                            .clicked()
+                        {
+                            ui.close();
+                            self.open_sync_dialog(true);
+                        }
+                        if ui
+                            .add_enabled(available, egui::Button::new("Sync…"))
+                            .clicked()
+                        {
+                            ui.close();
+                            self.open_sync_dialog(false);
                         }
                     });
                     ui.menu_button("View", |ui| self.workspace_menu(ui));

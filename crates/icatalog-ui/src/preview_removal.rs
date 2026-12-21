@@ -1,7 +1,7 @@
 //! Confirm a captured preview selection before dispatching catalogue-only removal.
 use super::{dialog, egui, App, Params};
 
-pub(super) const MENU_ID: &str = "file.remove-previews";
+pub(super) const MENU_ID: &str = "catalogue.remove-previews";
 pub(super) const ALL: &str = "Remove Previews from Entire Catalogue…";
 
 pub(super) struct Confirmation {

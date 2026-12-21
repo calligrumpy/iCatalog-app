@@ -2,7 +2,7 @@
 
 Use sync to share a catalogue between computers while keeping a local copy on each one. One machine—usually your NAS—holds the main catalogue and original media. Other computers browse their local copies and send back ratings, categories, keywords and Collection edits.
 
-Sync is available in the desktop app through **File → Connect to Server…** and **File → Sync…**, as well as the CLI. Opening a catalogue does not sync automatically. When using the CLI to sync, close the desktop app first and reopen it afterward; desktop sync refreshes the open catalogue itself.
+Sync is available in the desktop app through **Server → Connect to Server…** and **Server → Sync…**, as well as the CLI. Opening a catalogue does not sync automatically. When using the CLI to sync, close the desktop app first and reopen it afterward; desktop sync refreshes the open catalogue itself.
 
 ## Before you start
 
@@ -135,7 +135,7 @@ HTTPS; a hostname such as `localhost` is not a literal loopback address.
 
 In the desktop app:
 
-1. Choose **File → Connect to Server…**.
+1. Choose **Server → Connect to Server…**.
 2. Enter the **Server address**, for example `http://nas:8080` (or `http://127.0.0.1:8080` when testing on the same computer).
 3. Click **Choose local file…** and select a new `.icatalog` filename in an existing local folder.
 4. Click **Clone**. The app shows progress, downloads and verifies the catalogue, then opens the new replica. Click **Close** to browse and edit it.
@@ -169,7 +169,7 @@ CLI commands still require `--url` each time. Desktop connection settings are lo
 
 You can still seed a client by copying the main `Library.icatalog` using your usual file manager or file-transfer tool. Close all writers, including the server service, before making an ordinary file copy; restart the service afterward. Copy to a separate local filename, not over a client with unsynced edits. Do not create an unrelated empty catalogue with `init`: sync requires the server's catalogue identity.
 
-Before editing a manually copied catalogue, open it in the desktop, choose **File → Sync…**, enter the address, and acknowledge the first-sync message before clicking **Sync now**. The acknowledgement is required because unknown local edits are backed up rather than uploaded. Alternatively, close the desktop app and run:
+Before editing a manually copied catalogue, open it in the desktop, choose **Server → Sync…**, enter the address, and acknowledge the first-sync message before clicking **Sync now**. The acknowledgement is required because unknown local edits are backed up rather than uploaded. Alternatively, close the desktop app and run:
 
 ```sh
 icatalog sync "$HOME/Pictures/iCatalog/Library.icatalog" --url http://nas:8080
@@ -183,9 +183,9 @@ This backup-first setup applies to manual copies. A catalogue created by `clone`
 
 ## Everyday use
 
-1. Open your local catalogue and choose **File → Sync… → Sync now** to fetch the latest catalogue. The server address is filled in after your first desktop connection or sync attempt; CLI-created replicas need the address entered once.
+1. Open your local catalogue and choose **Server → Sync… → Sync now** to fetch the latest catalogue. The server address is filled in after your first desktop connection or sync attempt; CLI-created replicas need the address entered once.
 2. Close the results dialog. Browse, rate, assign categories, add or remove keywords, and create or edit manual and Smart Collections.
-3. Choose **File → Sync… → Sync now** again to send your edits and receive the latest server state. The current view and inspector refresh automatically.
+3. Choose **Server → Sync… → Sync now** again to send your edits and receive the latest server state. The current view and inspector refresh automatically.
 
 The dialog shows the command result, backup paths and any conflict keys in selectable, scrollable text. An offline result says `sync deferred`; it does not mean your edits reached the server. Wait for an operation to finish before closing the app. There is no cancellation during transfer or automatic startup/background sync.
 
@@ -217,7 +217,7 @@ is enabled in the dialog; the token contents are never stored. If this option
 is off, selected files remain available for the current catalogue session only.
 An opening check with selected security files requires remembering their paths. For an authenticated or
 private-CA server, enable path remembering and select the relevant files, or
-open File → Sync… and select them in that dialog.
+open Server → Sync… and select them in that dialog.
 
 If the server is unreachable before a required sync has succeeded, the copy
 stays read-only until you can sync. If no sync was already required, an
@@ -390,13 +390,13 @@ Double-click an asset in Grid or List, or choose **View preview** in its context
 
 On a standalone catalogue or on the server with the originals available, choose one of these desktop actions.
 
-- **File → Generate Previews for Entire Catalogue** includes every asset, even when a search or Collection shows only part of the catalogue.
+- **Catalogue → Generate Previews for Entire Catalogue** includes every asset, even when a search or Collection shows only part of the catalogue.
 - Select one or more items in Grid or List, then right-click and choose **Generate preview** or **Generate previews**.
 - In the viewer, choose **Generate preview** when a preview is missing or damaged. The image opens when generation finishes.
 
-Valid previews are reused. **Protect originals** can stay enabled. The progress display offers **Cancel**, which rolls back catalogue changes. External cache files already written may remain. Review batch counts in **View → Last scan result**. For unavailable images, check that the drive is connected and run **Update** if the originals have changed.
+Valid previews are reused. **Protect originals** can stay enabled. The progress display offers **Cancel**, which rolls back catalogue changes. External cache files already written may remain. Review batch counts in **Catalogue → Last scan result**. For unavailable images, check that the drive is connected and run **Update** if the originals have changed.
 
-To remove previews, select items in Grid or List, right-click and choose **Remove preview…** or **Remove previews…**. For every item, choose **File → Remove Previews from Entire Catalogue…**. Review the scope and choose **Remove**. The status bar reports how many previews were removed. You can now open the viewer to test generation again.
+To remove previews, select items in Grid or List, right-click and choose **Remove preview…** or **Remove previews…**. For every item, choose **Catalogue → Remove Previews from Entire Catalogue…**. Review the scope and choose **Remove**. The status bar reports how many previews were removed. You can now open the viewer to test generation again.
 
 Removal keeps your originals, grid thumbnails and annotations. External preview files remain on disk because other catalogues may share them. You need access to the originals to generate previews again. Server changes reach replicas on the next sync.
 

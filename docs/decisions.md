@@ -4,7 +4,7 @@ Purpose: records why the repo is shaped as it is. Rules live in `AGENTS.md` and 
 
 ## D1. Hosting model
 Context: options were (a) dedicated NAS server owning the catalogue (recommended), (b) local copies + startup sync, (c) SQLite directly on an SMB/NFS share.
-Decision: owner chose **(b)**. (c) rejected: SQLite locking over network shares is unreliable and corrupts databases. (a) remains a viable future alternative. Policy details: `AGENTS.md` section 5.
+Decision: owner chose **(b)**. (c) rejected: SQLite locking over network shares is unreliable and corrupts databases. (a) remains a viable future alternative. See [the sync model](sync.md#model-and-identity) for policy details.
 Status: Accepted.
 
 ## D2. Sync transport
@@ -2201,3 +2201,15 @@ holds Panels and Reset Layout.
 Use the same groups in native macOS and in-app menus with a catalogue open.
 Keep application commands in their platform locations and preserve the
 existing shortcuts, availability checks and confirmation dialogs.
+
+## D170 — Keep project instructions within the shared budget (2026-12-21)
+
+The 60,406-byte root guide exceeded the default 32 KiB budget. Codex stopped
+before the completion and review rules. The legacy subtree also needs room
+for its own guide.
+
+Keep durable rules and links in the root guide. Maintain feature descriptions,
+command examples, release evidence and current status in the relevant docs.
+Feature work alone no longer calls for a root guide edit. Keep D123's roadmap
+review and same-change documentation requirement. Check the combined size of
+affected instruction files as described in [the agent guide](agents.md#maintaining-project-instructions).

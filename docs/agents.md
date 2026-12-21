@@ -67,6 +67,25 @@ TOML and include its `developer_instructions` in a normal subagent's assignment.
 Report that fallback accurately rather than claiming native role loading succeeded.
 Do not add an API service or a second orchestration framework to use these briefs.
 
+## Maintaining project instructions
+
+The original project guidance drew on [PhotoCraft's guide](https://raw.githubusercontent.com/storytold/photocraft/main/AGENTS.md).
+iCatalog's instructions stand alone. They do not depend on PhotoCraft's
+separate `craftrules` checkout.
+
+Follow the [maintenance rule](../AGENTS.md#6-maintaining-instructions-and-docs)
+when a task changes behaviour. For example, a new CLI action belongs in the
+[CLI reference](development.md#cli-command-reference) and its technical guide.
+Change the root instructions only if the work also changes a lasting rule,
+such as which layer owns commands.
+
+[Codex loads project instructions](https://developers.openai.com/codex/guides/agents-md/)
+from the repository root through the working directory, sharing a default
+32 KiB budget. Check each affected path separately. From the root, run
+`wc -c AGENTS.md ivc-file-research/AGENTS.md` for the legacy parser path.
+If space runs short, move reference material into the appropriate guide
+and link it from the relevant instruction.
+
 ## Coordination rules
 
 Read the root `AGENTS.md` first, then this guide and relevant layer documentation.
@@ -93,7 +112,7 @@ versions or promise planned features.
   The coordinator runs `task ci` after integration, plus relevant visual, native or
   packaging checks, updates matching docs and appends `log/devlog.md`.
 - Before reporting completion, the coordinator reconciles all roadmap entries
-  affected by the task, following AGENTS.md section 7 (D123). Search existing
+  affected by the task, following [the completion checks](../AGENTS.md#7-before-you-finish-a-task) (D123). Search existing
   pending claims as well as adding completion evidence: remove completed work
   from Next/backlog and retain only the unfinished portion of partial items.
   Record the reconciliation in the devlog. This is required without a separate

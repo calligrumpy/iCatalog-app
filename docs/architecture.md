@@ -11,7 +11,7 @@ other explicit names remain supported. The catalogue layer verifies an existing
 file's initialized schema and identity before migrating it; the extension is
 only a desktop association hint.
 
-Development tooling (D59/D149): eight on-demand Codex role definitions EXIST in
+Development tooling (D59) includes on-demand Codex role definitions in
 `.codex/agents/`, with scope and coordination in [Development agents](agents.md).
 They do not participate in the application runtime, crate graph or sync protocol.
 
@@ -37,19 +37,26 @@ replacement. The engine enforces the process media policy for both shells.
 | Crate | Layer | Depends on | Role | Status |
 |---|---|---|---|---|
 | `ivc` (`ivc-file-research/crates/ivc`) | L0 | nothing in the workspace | Legacy `.ivc` parser | EXISTS |
-| `icatalog-catalog` | L1 | `ivc` (for import mapping, Proposed), `rusqlite` (`bundled`, `functions`) | SQLite schema (migrations v1-v10) + model + CRUD + `AssetQuery`/`CatalogStats` (`query_assets`, `stats`) | EXISTS |
-| `icatalog-media` | L1 | `image` 0.25, `kamadak-exif`, `sha2` (no workspace dependency) | Raster probe, EXIF read, grid JPEG thumbnails, content hash, RGBA decode (D8, D13); optional EXIF orientation for thumbnails/display (D31); `raw` (embedded JPEG preview of DNG/CR2/NEF/ARW/PEF/RAF/CR3) and `xmp` (packet locate + tolerant parse) modules (D17) | EXISTS |
-| `icatalog-engine` | L2 | L0-L1 | Session `Context` + command registry; commands `init`, `open`, `import`, `list`, `find`, `status`, `update`, `refresh`, `source`, `folder`, `edit`, `collection`, `previews`, `preview`; `dispatch_guarded` panic guard (D12, D14, D16) | EXISTS |
+| `icatalog-catalog` | L1 | `ivc` (for import mapping, Proposed), `rusqlite` (`bundled`, `functions`) | [SQLite schema and migrations](schema.md) + model + CRUD + `AssetQuery`/`CatalogStats` (`query_assets`, `stats`) | EXISTS |
+| `icatalog-media` | L1 | `image` 0.25, `kamadak-exif`, `sha2`, [Craft libraries](media-support.md) (no workspace dependency) | Raster probe, EXIF read, grid JPEG thumbnails, content hash, RGBA decode (D8, D13); optional EXIF orientation for thumbnails/display (D31); `raw` (embedded JPEG preview of DNG/CR2/NEF/ARW/PEF/RAF/CR3) and `xmp` (packet locate + tolerant parse) modules (D17) | EXISTS |
+| `icatalog-engine` | L2 | L0-L1 | Session `Context`, application command registry and `dispatch_guarded` panic guard (D12/D23) | EXISTS |
 | `icatalog-sync` | L3 | L0-L2, `tiny_http`, `ureq`, Rustls and security configuration helpers | Protocol v2 (D20/D44): NAS-side `serve`, verified replica `clone` (D45), revision-checked annotation/Collection uploads, catalogue/preview pulls, embedded replica baseline, per-entity conflict backups, verified atomic replacement; exposes its own command registry | EXISTS |
-| `icatalog-cli` | L4 | `icatalog-engine`, `icatalog-sync` | Binary `icatalog`: thin wrapper dispatching engine + sync commands by id (`init/open/import/list/find/status/update/refresh/source/folder/edit/collection/previews/preview/clone/sync/sync-check/sync-resolve/serve`, `--help`, `--version`, `commands`); only `init` creates a missing catalogue (D72) | EXISTS |
-| `icatalog-ui` | L4 | `icatalog-catalog`, `icatalog-engine`, `icatalog-media`, `icatalog-sync`, `eframe`/`egui`, `rfd`, `muda` (native macOS menu), `fmv-macos-events` (Finder document/quit events), `chrono` (date validation/locales), Foundation/Windows native regional date APIs | Binary `icatalog-ui`: thin native egui desktop shell (browse, thumbnail, metadata, `init`/`import`/`update`/`edit`/`collection`/`previews`/`preview`); desktop Connect/Clone and explicit Sync dialogs (D46); wasm PLANNED | EXISTS (native) |
+| `icatalog-cli` | L4 | `icatalog-engine`, `icatalog-sync` | Binary `icatalog` dispatches [engine and sync commands](development.md#cli-command-reference) by ID. Catalogue creation is explicit (D72). | EXISTS |
+| `icatalog-ui` | L4 | `icatalog-catalog`, `icatalog-engine`, `icatalog-media`, `icatalog-sync`, `eframe`/`egui`, `craft-ui`, `craft-dialogs`, `muda` (native macOS menu), `fmv-macos-events` (Finder document/quit events), `chrono` (date validation/locales), Foundation/Windows native regional date APIs | Binary `icatalog-ui`: thin native egui desktop shell for [desktop workflows](development.md#4a-driving-the-gui). The browser build is planned. | EXISTS (native) |
 | `testkit` | test-only | as needed | Test helpers | PLANNED |
 | `xtask/` (repo root) | tooling | none | `cargo xtask layers`, `ci` | PLANNED |
 | `packaging/` | tooling | OS archivers, FPM for desktop Linux, musl-tools/binutils for NAS, Docker/Podman for containers | Desktop archives/packages and Linux launcher (D34); native static x86-64/ARM64 musl CLI builds/archives and ELF checks (D58); static CLI scratch image and Compose example (D60) | EXISTS |
 
 **Decided** layout: one Cargo workspace rooted at the repo top. The workspace members include `ivc` and the `crates/*` glob (check root `Cargo.toml`). The exact dependency edges above (e.g. whether `icatalog-catalog` depends on `ivc` or the engine does the mapping) are **Open**; the layer ordering is Decided.
 
-Release automation (D34/D58/D133/D137) packages the existing L4 binaries without adding an app crate or changing the engine seam. `.github/workflows/release.yml` builds Windows x64/ARM64 ZIPs and MSIs, macOS ARM64 and desktop Linux x86-64, and calls `nas.yml` for CLI-only static x86-64/ARM64 musl archives. Manual dispatch keeps artifacts only unless a draft `release_tag` is supplied; desktop installation and native NAS checks must pass before ten assets and SHA-256 checksums are attached. Publishing follows asset verification. Explicit recovery allows published-release uploads and replacement; tagged builds load `packaging/` and `Taskfile.yml` from the dispatched workflow revision. The MSI workflow awaits hosted validation. Every runner explicitly installs Go before compiling Task. Hosted v0.1.0 recovery verified the original six desktop assets; native x86-64/ARM64 NAS hosted checks passed in run 43113311921; both NAS archives were published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). NAS builds explicitly select musl-gcc and static linkage for the CLI graph and bundled SQLite, with ELF architecture/interpreter/dependency checks. Wasm remains planned.
+Release automation packages the L4 binaries without adding an app crate.
+The [release workflow](development.md#8-release-builds-and-packages-d34-d133)
+builds desktop packages and calls the native NAS workflow for static musl CLI
+archives. Tagged builds use the tag's application code and the dispatched
+revision's packaging and Taskfile. Hosted jobs verify pinned Task binaries
+(D158). The [NAS checks](development.md#8a-static-nas-cli-builds-d58) verify
+architecture and static linkage, including bundled SQLite. See the release
+guide for the platform matrix, MSI validation and publication history.
 
 Container packaging (D60) reuses those static binaries and validates their ELF before copying only the CLI and empty mount directories into an allowlisted temporary build context. The scratch image runs the CLI as a numeric non-root user. Compose injects init for signal forwarding, persists the whole catalogue directory (including external previews), mounts media and the root filesystem read-only, and defaults host publication to loopback. `serve` selects `Context::open_existing` and `Catalog::open_existing`, retaining migration behavior while disabling SQLite file creation; a wrong mount cannot initialize a catalogue. No new app dependency, schema, protocol or command id. A separate native x86-64/ARM64 workflow exercises container/Compose lifecycle and does not publish images. See [NAS Docker setup](nas-docker.md).
 

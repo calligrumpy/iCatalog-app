@@ -24,7 +24,7 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 - **M0 housekeeping** — repo under git; root `.gitignore` (`target/`, `log/`, `*.sqlite`, `*.icatalog`); `crates/*` workspace members; `log/devlog.md` (local, gitignored).
 - **Shared Clippy policy (D155)** — all workspace crates, including `ivc`, inherit the panic lints and use one root `clippy.toml` for test allowances. The CI gate checks all targets, including executable examples.
 - **Development agents (D59/D120/D132/D149/D150/D153)** — ten project-scoped Codex roles in `.codex/agents/` cover legacy-format research, media formats, catalogue/sync, native UI, release/deployment, independent change, codebase, accessibility and security review, and test coverage and verification. [Scope and usage](agents.md); roles run on demand and do not change feature priorities.
-- **M1 schema** — `icatalog-catalog`: schema v1-v10 with migrations, the model + CRUD for every table (including `source` with device provenance and source-rooted folders, D21), `AssetQuery`/`CatalogStats`; round-trip, FK-cascade, constraint, raw-bytes, migration and never-panic tests. The one open piece — the `ivc` import mapping — is M2 work, not schema work.
+- **M1 schema** — `icatalog-catalog`: [schema and migrations](schema.md) through v11 (D152), the model + CRUD for every table (including `source` with device provenance and source-rooted folders, D21), `AssetQuery`/`CatalogStats`; round-trip, FK-cascade, constraint, raw-bytes, migration and never-panic tests. The one open piece — the `ivc` import mapping — is M2 work, not schema work.
 - **Native platform qualification (D121)** — expanded migration/media/engine suites passed on Windows x64/ARM64, macOS ARM64, desktop Linux x64 and NAS musl x64/ARM64, alongside grouped Collection container persistence and three Linux package installation checks. [Evidence and limits](development.md#current-platform-qualification-d121). This covers builds, synthetic tests and packaging; browser, real-library benchmarks and native Windows/Linux GUI interaction remain open.
 - **Desktop Settings (D124)** — Appearance System/Light/Dark with computer-local persistence; explicit per-catalogue connection settings, opening-check and opt-in security paths; native menu and Command-comma shortcut. Saving preferences does not start sync.
 - **Browsing and scan responsiveness (D122)** — 512-item desktop paging, background visible-thumbnail decoding, and per-file Import/Update progress with cooperative cancellation and transactional rollback are implemented.
@@ -230,4 +230,7 @@ sync. There are no interactive RAW recipes or original-media transfers.
 
 ## 6. How priority is decided
 
-The owner sets order (recorded in `docs/decisions.md` and `AGENTS.md`); crash-safety fixes outrank feature work (**Decided** golden rule). New decisions get a numbered entry in `docs/decisions.md`; this file then follows.
+The owner sets priorities. Record new decisions in [the decision log](decisions.md)
+and keep this roadmap current. Crash fixes take priority over features.
+Follow the [completion checks](../AGENTS.md#7-before-you-finish-a-task) when
+reconciling completed work and remaining gaps.

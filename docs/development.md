@@ -147,13 +147,18 @@ Adding a crate (**Proposed** procedure):
 
 For the server/client setup, first sync, everyday desktop workflow and conflict recovery, see [Using iCatalog sync](sync-user-guide.md). The [protocol reference](sync.md) covers wire details and limits.
 
-EXISTS: `cargo run -p icatalog-cli -- <command> <catalogue>` with `init`, `open`, `import`, `list`, `find`, `status`, `update`, `edit`, `collection`, `previews`, `clone`, `sync`, `sync-check`, `sync-resolve` and `serve`; also `--help`, `--version` and `commands` (list registered commands). Example: `cargo run -p icatalog-cli -- init photos.sqlite`; import a raster directory with `cargo run -p icatalog-cli -- import photos.sqlite --path <dir>` (add `--kind optical|removable|network` to declare the source kind; default `local`); set annotations with `cargo run -p icatalog-cli -- edit photos.sqlite --id 3 --rating 5 --keyword sunset`. Options use `--name value`; a following `--option` is treated as a missing value and rejected (D78).
+Run the [commands below](#cli-command-reference) from a checkout with
+`task cli:run -- <args>` or `cargo run -p icatalog-cli -- <args>`.
+Use `icatalog commands` to list the registered commands, `icatalog --help` for
+their parameters and `icatalog --version` for the installed version. Options
+take the form `--name value`. A following `--option` counts as a missing value (D78).
 
 Catalogue paths are opened as literal filenames (D65), including names that
 begin `file:`. Empty and `:memory:` paths are rejected for disk commands.
 `init --id` accepts 1–1024 printable ASCII bytes without leading or trailing
-spaces; omit it for a generated ID. Only CLI `init` creates a missing catalogue; `clone` publishes a verified new
-destination, and every other CLI command requires an existing file (D72).
+spaces; omit it for a generated ID. Use `init` to create a catalogue or `clone`
+to publish a verified new replica. Other commands that take a catalogue path
+require an existing file (D72).
 
 Import skips a path already catalogued and content currently present at another
 path. After Update changes an asset's bytes, its old UID remains stable but no
@@ -207,27 +212,34 @@ Generate again to restore previews from available originals.
 
 Preview generation is explicit: `task cli:previews -- photos.sqlite generate` makes oriented JPEG previews with long edge at most 1920 pixels, using original media and the shared media adapter. Imported TIFFs are raster images; RAW prefers embedded JPEGs and can perform a basic conversion. Creative-document coverage and limits are in [Media support](media-support.md) (D105). Embedded storage is the default for a portable standalone file. For a NAS run `task cli:previews -- nas.sqlite external`, then Generate; `embed` converts referenced bytes back into SQLite and `status` reports mode/count. Conversion verifies all referenced blobs and commits atomically; external files are retained for recovery. Generate rebuilds corrupt cached bytes from unchanged original media (D86). `task cli:run -- sync local.sqlite --url http://nas:8080 --preview <sha>` fetches one referenced preview using GET only, verifies SHA-256, reuses valid cached bytes and refetches corrupt local bytes. Desktop double-click or View preview opens stored pixels in Fit/100% view (D101). `task cli:preview -- photos.icatalog --id 1` verifies the same preview and prints its details. Missing external preview bytes can be fetched explicitly with `sync --preview` or, on eligible editable replicas, the desktop viewer’s Fetch preview button (D102). Opening the viewer does not read original media or start a request.
 
-The table below mirrors `AGENTS.md` section 4; rows marked EXISTS are built. The `info` alias for `status` is **Open**.
+### CLI command reference
+
+Run `icatalog [--read-only-media] <command> <catalogue> [options]`.
+The global flag protects originals while allowing catalogue edits.
+`check-updates` takes no catalogue argument.
 
 | Subcommand | Example | Purpose |
 |---|---|---|
-| `init` / `new` | `icatalog init photos.sqlite` | Create an empty catalogue |
+| `init` | `icatalog init photos.icatalog` | Create an empty catalogue |
 | `open` | `icatalog open photos.sqlite` | Validate an existing catalogue and print a summary; a missing file is an error |
 | `check-updates` | `icatalog check-updates` | Check published GitHub releases on request without a catalogue (D142); report release status with a releases link, or an error. No installation. |
-| `import` | `icatalog import photos.sqlite --path ~/Pictures --kind removable` | Import a directory (EXISTS, raster only; builds a source + folder tree, D21) or a `.ivc`/`.mpcatalog` (not built). `--recursive` accepts `true`/`1`/`yes` or `false`/`0`/`no` (default true); other values fail before import (D79). |
+| `import` | `icatalog import photos.sqlite --path ~/Pictures --kind removable` | Build a source and folder tree from a directory of [supported media](media-support.md) (D21). Source kinds are `local`, `optical`, `removable` and `network`. Omit the kind to retain an existing one or default to local. `--recursive` accepts `true`/`1`/`yes` or `false`/`0`/`no` (default true). Other values fail before import (D79). Legacy catalogue import remains planned. |
 | `list` / `find` | `icatalog find photos.sqlite beach` | Browse and search; name/path substring matching handles Unicode case variants such as `CAFÉ`/`café` (D83) |
 | `update` | `icatalog update photos.sqlite` | Rescan folders for added/changed/missing files (EXISTS, D14); an absent source root is reported `offline` and never marked missing (D21). A path is marked missing only after a `NotFound` probe; access errors are counted and preserve its prior state (D77). Unreadable files are counted/skipped; a catalogue write failure aborts and rolls back the rescan. A decodable replacement is required before its asset and thumbnail advance. Changed media refreshes or removes stored raw XMP without changing user edits (D80). |
 | `refresh` | `icatalog refresh photos.icatalog --id 3` | Check one original and update its metadata and grid thumbnail if needed (D144). |
+| `original` | `icatalog original photos.icatalog --id 3` | Print the path to an accessible original (D145). |
 | `source` | `icatalog source photos.icatalog list` | List/show, rename, relink and forget imported roots (D143). |
+| `folder` | `icatalog folder photos.icatalog pending` | List, create or rename folders and move within one source. Use the pending operation ID to [recover or cancel](#organise-originals-on-disk-d146) interrupted work (D146/D148). |
 | `edit` | `icatalog edit photos.sqlite --id 3 --rating 5 --keyword sunset` | Set keywords, rating and category (D16/D139/D152). Use `--assets 3,4,5` instead of `--id 3` to apply one atomic edit to several assets. Repeating an unchanged rating/label does not write or advance generation (D82). Use `--keyword-exact` or `--remove-keyword-exact` for one name containing commas. When combined, keyword additions are applied first, removals next, and `--clear-keywords true` clears the resulting set. |
 | `collection` | `icatalog collection photos.sqlite create --name "Favourites"` | Manual and Smart Collections: create, browse, rename, delete, edit rules and manual membership (D25/D35/D125) |
 | `previews` | `icatalog previews photos.sqlite generate` | Generate or remove all or selected previews and convert storage (EXISTS, D20/D44/D167/D168) |
+| `preview` | `icatalog preview photos.icatalog --id 3` | Verify and decode a stored preview, then print its details without reading the original (D101). |
 | `clone` | `icatalog clone photos.sqlite --url http://nas:8080` | Create a new verified local replica; no prior init/copy needed (EXISTS, D45) |
 | `sync` | `icatalog sync photos.sqlite --url http://nas:8080` | Push user edits and pull the catalogue; optional `--preview <sha>` fetch (EXISTS, D20/D44) |
 | `sync-check` | `icatalog sync-check photos.sqlite --url http://nas:8080` | Read-only report of reachability, generations, pending edits and recovery conflicts (EXISTS, D99) |
-| `sync-resolve` | `icatalog sync-resolve photos.sqlite --action list|show|choose|apply|recover …` | Report recovery phase, explicitly resume a verified staged replacement, or page conflicts and resolve by session ID (D99 under final validation) |
+| `sync-resolve` | `icatalog sync-resolve photos.sqlite --action list` | Report the recovery phase and page conflicts. Use the session ID for `show`, `choose` and `apply`. Use `recover` to resume a verified staged replacement (D99). |
 | `serve` | `icatalog serve photos.sqlite --port 8080` | Run the NAS-side HTTP sync service (EXISTS, D18) |
-| `status` / `info` | `icatalog status photos.sqlite` | Stats, generation, sync state |
+| `status` | `icatalog status photos.sqlite` | Catalogue counts, generation and schema version. Use `sync-check` for sync state. |
 
 Each subcommand is a thin wrapper over a command: the engine registry (including `collection`) or the sync registry in `icatalog-sync` (`check-updates`, `clone`, `sync`, `sync-check`, `sync-resolve`, `serve`); the shell merges both (D18/D99/D142). `check-updates` uses an in-memory context and takes no catalogue argument.
 
@@ -267,7 +279,7 @@ can be a parent or destination. Use Manage Sources to change its display name.
 icatalog folder photos.icatalog create --parent 2 --name "To review"
 icatalog folder photos.icatalog rename --id 3 --name "Reviewed"
 icatalog folder photos.icatalog move --parent 3 --assets 10,11
-icatalog --read-only-media import photos.icatalog /media
+icatalog --read-only-media import photos.icatalog --path /media
 ```
 
 Folder and file operations require an editable standalone or server catalogue.
@@ -386,6 +398,10 @@ when this computer can access the original.
 
 Run `task ui:run` to open the native iCatalog Home screen with New, Open and recent catalogues (D135). Use `task ui:run -- <catalogue>` or `cargo run -p icatalog-ui -- <catalogue>` to open an existing catalogue directly.
 
+Launching without a path creates no catalogue. The recent list stays on this
+computer. **File → Close** returns to Home in the same window without writing
+catalogue data. Finish pending work and resolve drafts before closing (D136).
+
 With a catalogue open, the native macOS and in-app menus use the same groups (D169).
 
 | Menu | Actions |
@@ -395,7 +411,7 @@ With a catalogue open, the native macOS and in-app menus use the same groups (D1
 | Server | Connect to Server… creates a local replica. Sync… works with the open catalogue. |
 | View | Panels, Reset Layout |
 
-The left panel holds a source-rooted folder tree grouped under device headers such as "This Mac" or a volume/share name (D21), with collapsible device sections; clicking a device name lists every asset on that device, plus an "Unassigned" entry; the centre has a full-width toolbar with the grid/list switch on the left and the search box (name/path, Enter or Go to apply, × to clear) on the right, above the thumbnails; selecting an asset shows its stored grid thumbnail, basic metadata (including the device and source it was imported from), EXIF and an **Annotations** section (rating 0–5, color category, keyword add/remove/clear) in the right panel. Each annotation click/save dispatches the `edit` command. The status bar shows non-scan command outcomes and the catalogue's file name at its right end (full path on hover). Import, Update and batch preview generation metrics appear in a dismissible card and can be reopened through Catalogue → Last scan result. A system alert announces completion when the window is in the background. Native desktop only; the wasm build is PLANNED.
+The left panel holds a source-rooted folder tree grouped under device headers such as "This Mac" or a volume/share name (D21), with collapsible device sections; clicking a device name lists every asset on that device, plus an "Unassigned" entry; the centre has a full-width toolbar with the grid/list switch on the left and the search box (name/path, Enter or Search to apply, × to clear) on the right, above the thumbnails; selecting an asset shows its stored grid thumbnail, basic metadata (including the device and source it was imported from), EXIF and an **Annotations** section (rating 0–5, color category, keyword add/remove/clear) in the right panel. Each annotation click/save dispatches the `edit` command. The status bar shows non-scan command outcomes and the catalogue's file name at its right end (full path on hover). Import, Update and batch preview generation metrics appear in a dismissible card and can be reopened through Catalogue → Last scan result. A system alert announces completion when the window is in the background. Native desktop only; the wasm build is PLANNED.
 
 About (D142) shows the installed version on Home and in an open catalogue. Use **iCatalog → About iCatalog** on macOS or **Help → About** on Windows/Linux. **Check for Updates** contacts GitHub only when clicked, compares published releases for the installed stable or prerelease channel, and offers a releases link for manual download. The request runs on a worker with a timeout and response-size limit; it does not install an update.
 
@@ -453,7 +469,10 @@ Before finishing a task (**Decided**):
 - No claim of sync, schema or wasm behaviour that is not built and tested; EXISTS vs PLANNED stays honest.
 - Tree builds at every step; no `unwrap`/`expect`/`panic!`/`todo!`/`unsafe` in non-test code.
 - Test images are public-domain, never personal photos.
-- Devlog entry in `log/devlog.md`.
+- Update the relevant guides and reconcile roadmap status in the same change
+  (D123). Follow the [instruction maintenance rule](../AGENTS.md#6-maintaining-instructions-and-docs)
+  when deciding where a change belongs.
+- Record checks, remaining work and the roadmap reconciliation in `log/devlog.md`.
 
 ### Testing changes across operations
 
@@ -476,13 +495,9 @@ When reviewing, name the scenario and the assertion that would fail on the fault
 
 The repo is under git with a root `.gitignore` covering `target/`, `log/`, `*.sqlite` and `*.icatalog` (in addition to `ivc-file-research/samples/.gitignore`). `log/devlog.md` (local, gitignored) records a terse entry per task.
 
-Use `.icatalog` for new catalogue filenames (D89). The desktop shows a home
-screen when launched without a catalogue path (D135). New creates a selected
-catalogue, Open validates an existing one, and the recent list lives in local
-desktop settings. An explicit path or Finder document opens directly. File → Close
-returns to Home without quitting and blocks while work or drafts are pending (D136).
-Connect proposes
-`Library.icatalog`. The CLI accepts explicit filenames without changing their
+Use `.icatalog` for new catalogue filenames (D89). On the [desktop](#4a-driving-the-gui),
+New creates a catalogue at the selected path, Open validates an existing one
+and Connect proposes `Library.icatalog`. The CLI accepts explicit filenames without changing their
 suffix; existing `.sqlite` catalogues remain valid. Every existing file is
 checked for the initialized iCatalog schema and identity before any migration
 can write to it. Linux desktop packages and the macOS bundle associate

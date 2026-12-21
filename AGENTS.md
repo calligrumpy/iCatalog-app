@@ -92,8 +92,10 @@ the user's work. Crash fixes outrank feature work.
   including desktop Import directories (D61/D68).
 - Keep `panic = "unwind"` and the CLI and desktop guards around dispatch and
   import. Engine commands run in individual SQLite transactions (D23).
-  Roll back on errors, panics and failed commits. Never imply that an outer
-  guard undid earlier completed commands. Sync has separate replacement rules.
+  Roll back uncommitted SQL writes on errors, panics and failed commits.
+  Preserve recovery information for filesystem changes. Report cleanup
+  failures separately from commit failures. Never imply that an outer guard
+  undid earlier commits. Sync has separate replacement rules.
 
 ### Actions that span two states
 

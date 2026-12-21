@@ -22,14 +22,22 @@ filename or SQLite header alone is not a catalogue identity check.
 - Every migration has a round-trip test on synthetic data; a never-panic test feeds corrupt or truncated files.
 - Back up before migrating a user catalogue (**Open**: exact mechanism).
 
-Engine command writes are grouped in a single deferred transaction (D23), with rollback on error, panic or failed commit. This does not change the schema version. Direct catalogue CRUD callers manage their own transaction boundaries.
+Each engine command runs in one SQLite transaction (D23). Dispatch uses
+`BEGIN IMMEDIATE` on writable connections for import, update, refresh, source
+rename, confirmed relink and forget, and folder operations that change or
+recover files (including cancel). Other commands use `BEGIN DEFERRED`.
+A command error, panic or failed commit rolls back uncommitted SQL writes.
+An original may already have moved, and journal cleanup can fail after commit.
+[Check pending operations](development.md#organise-originals-on-disk-d146)
+before retrying. Direct catalogue CRUD callers manage their own transactions.
 
 Sync recovery uses a separate bounded `<catalogue>.sync-state.sqlite`
-companion journal (D99) for its required-sync latch, conflict drafts and field
-choices, and interrupted-replacement stage/digest/backup details. It is not
-part of the catalogue schema, does not change the schema version, and does not
-travel in catalogue snapshots. Its recovery records are bound to the catalogue
-identity.
+companion journal for its required-sync latch, conflict drafts and field choices,
+and interrupted-replacement stage/digest/backup details (D99). Before upload,
+the client records the affected entity keys against the current replica
+baseline so a retry can detect local undos after a lost reply (D172). This
+journal stays local to the client, outside the catalogue schema and downloaded
+snapshots. Its recovery records are bound to the catalogue identity.
 
 Smart rule and Collection name updates write only when values change (D90).
 An identical save therefore does not advance catalogue generation or a
@@ -57,7 +65,7 @@ CREATE TABLE schema_migrations (
 CREATE TABLE source (
   id              INTEGER PRIMARY KEY,
   kind            TEXT NOT NULL DEFAULT 'local',   -- local | optical | removable | network
-  label           TEXT NOT NULL,                   -- import root's directory name
+  label           TEXT NOT NULL,                   -- editable, initially the root name or path
   identity        TEXT NOT NULL UNIQUE,            -- absolute import-root path (see D21)
   last_mount_path TEXT,                            -- where it was last seen
   last_seen_utc   TEXT,                            -- ISO-8601
@@ -82,11 +90,11 @@ CREATE TABLE asset (
   id          INTEGER PRIMARY KEY,
   uid         TEXT NOT NULL UNIQUE,    -- stable asset identity, assigned once on import (D147)
   folder_id   INTEGER REFERENCES folder(id),
-  path        TEXT NOT NULL,           -- normalised POSIX, not unique (D10)
+  path        TEXT NOT NULL,           -- absolute native UTF-8 path for imports, not unique (D10)
   path_raw    BLOB,                    -- original legacy bytes
   name        TEXT NOT NULL,
   name_raw    BLOB,
-  format      TEXT,                    -- 4cc from legacy import
+  format      TEXT,                    -- detected media format for native imports
   file_size   INTEGER,
   width       INTEGER,
   height      INTEGER,

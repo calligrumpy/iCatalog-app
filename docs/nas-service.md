@@ -64,9 +64,11 @@ to `/srv/photos` for these maintenance commands using the NAS's existing group o
 ACL policy; do not recursively change the media library's ownership. The running
 sync service serves stored catalogue data and previews without reading originals.
 
-For an existing authoritative catalogue, stop all its writers and preserve a
-backup before copying the catalogue and its entire external `previews` directory
-into `/var/lib/icatalog`. Set ownership of these copied files to `icatalog`.
+For an existing authoritative catalogue, first follow the
+[safe copy procedure](development.md#copy-an-authoritative-catalogue) on
+the original machine to back up the directory and resolve interrupted writes
+or file moves. Copy the closed catalogue and its entire external `previews`
+directory into `/var/lib/icatalog`. Set ownership of these copied files to `icatalog`.
 Do not initialize over that copy or use an established client replica as the
 server. Stored media paths remain unchanged. Validate the prepared catalogue:
 

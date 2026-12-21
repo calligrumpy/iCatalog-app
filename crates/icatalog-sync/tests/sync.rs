@@ -686,6 +686,22 @@ fn maximum_rating_rules_round_trip_conflict_and_clear_over_real_http() {
         b.catalog().smart_rules(2).unwrap().unwrap().max_rating,
         Some(4)
     );
+    // A later ordinary sync must not discard the unresolved Smart draft.
+    sync_command(
+        &mut b,
+        "sync-resolve",
+        &[
+            ("action", "choose"),
+            ("key", &smart.key),
+            ("field", "max_rating"),
+            ("choice", "server"),
+        ],
+    );
+    sync_command(
+        &mut b,
+        "sync-resolve",
+        &[("action", "apply"), ("url", &url)],
+    );
     command(
         &mut b,
         "collection",
@@ -1378,6 +1394,13 @@ fn zero_conflict_interrupted_snapshot_is_reported_read_only_and_recovered_explic
     assert!(result.recovery_pending);
     assert!(!result.recovered);
     assert!(readonly.sync_required().unwrap());
+    let error = icatalog_sync::dispatch_guarded(
+        &mut readonly,
+        "sync-check",
+        &sync_params("http://127.0.0.1:1"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("sync-resolve --action recover"));
     drop(readonly);
     assert_eq!(std::fs::read(&path).unwrap(), main_before);
 
@@ -1954,6 +1977,155 @@ fn retry_after_lost_commit_response_is_idempotent_and_preserves_pending_work() {
     let r = client::sync_once(&mut c, &t, &url).unwrap();
     assert!(r.conflicts.is_empty());
     assert_eq!(generation(&server), committed);
+    assert_eq!(sync(&mut c, &url).action, SyncAction::UpToDate);
+}
+
+#[test]
+fn lost_upload_reply_then_undo_survives_reopen_and_another_failed_retry() {
+    let dir = temp_dir("undo-after-post");
+    let (server, url) = seed(&dir);
+    let mut c = replica(&server, "c.sqlite", &url);
+    command(&mut c, "edit", &[("id", "1"), ("rating", "5")]);
+    let t = LostReply {
+        lost: Cell::new(false),
+    };
+    assert!(matches!(
+        client::sync_once(&mut c, &t, &url),
+        Err(icatalog_sync::SyncError::Unreachable(_))
+    ));
+    drop(c);
+    let mut c = Context::open_existing(dir.join("c.sqlite")).unwrap();
+    command(&mut c, "edit", &[("id", "1"), ("rating", "0")]);
+    command(&mut c, "edit", &[("id", "2"), ("rating", "3")]);
+    t.lost.set(false);
+    assert!(client::sync_once(&mut c, &t, &url).is_err());
+    let committed = generation(&server);
+    let Outcome::Sync(SyncOutcome::Check(check)) =
+        sync_command(&mut c, "sync-check", &[("url", &url)])
+    else {
+        panic!("expected pending edits")
+    };
+    assert_eq!(check.pending.len(), 2);
+    let Outcome::Sync(SyncOutcome::Run(run)) = sync_command(&mut c, "sync", &[("url", &url)])
+    else {
+        panic!("expected sync result")
+    };
+    assert_eq!(generation(&server), committed);
+    assert_eq!(run.conflicts.len(), 1);
+    assert_eq!(run.conflicts[0].key, "asset:one");
+    let field = &run.conflicts[0].fields[0];
+    assert_eq!(field.field, "rating");
+    assert_eq!(field.local, SyncValue::Integer(0));
+    assert_eq!(field.server, SyncValue::Integer(5));
+    let backup = Context::open_read_only(run.backup.unwrap()).unwrap();
+    assert_eq!(backup.catalog().annotation(1).unwrap().unwrap().rating, 0);
+    assert_eq!(c.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    sync_command(
+        &mut c,
+        "sync-resolve",
+        &[
+            ("action", "choose"),
+            ("key", "asset:one"),
+            ("field", "rating"),
+            ("choice", "local"),
+        ],
+    );
+    let choices = resolve(&mut c, &[("action", "list")]).unwrap();
+    assert!(choices.all_choices_made);
+    let err = client::sync_once(&mut c, &t, &url).unwrap_err();
+    assert!(err.to_string().contains("unresolved sync conflicts"));
+    assert_eq!(choices, resolve(&mut c, &[("action", "list")]).unwrap());
+    sync_command(
+        &mut c,
+        "sync-resolve",
+        &[("action", "apply"), ("url", &url)],
+    );
+    let server = Context::open_read_only(server).unwrap();
+    assert_eq!(server.catalog().annotation(1).unwrap().unwrap().rating, 0);
+    assert_eq!(server.catalog().annotation(2).unwrap().unwrap().rating, 3);
+    assert_eq!(sync(&mut c, &url).action, SyncAction::UpToDate);
+}
+
+#[test]
+fn deleting_a_new_collection_after_lost_reply_requires_an_explicit_choice() {
+    let dir = temp_dir("undo-created-collection");
+    let (server, url) = seed(&dir);
+    let mut c = replica(&server, "c.sqlite", &url);
+    command(
+        &mut c,
+        "collection",
+        &[("action", "create"), ("name", "Temporary")],
+    );
+    let t = LostReply {
+        lost: Cell::new(false),
+    };
+    assert!(client::sync_once(&mut c, &t, &url).is_err());
+    command(&mut c, "collection", &[("action", "delete"), ("id", "3")]);
+    // Reuse the numeric ID locally. Only the original UID is in dispute.
+    command(
+        &mut c,
+        "collection",
+        &[("action", "create"), ("name", "Replacement")],
+    );
+    assert_eq!(
+        c.catalog().collection(3).unwrap().unwrap().name,
+        "Replacement"
+    );
+    let report = sync(&mut c, &url);
+    assert_eq!(report.conflicts.len(), 1);
+    let list = resolve(&mut c, &[("action", "list")]).unwrap();
+    let conflict = &list.conflicts[0];
+    assert_eq!(conflict.display_name, "Temporary");
+    assert_eq!(conflict.fields[0].field, "existence");
+    assert_eq!(c.catalog().all_collections().unwrap().len(), 4);
+    sync_command(
+        &mut c,
+        "sync-resolve",
+        &[
+            ("action", "choose"),
+            ("key", &conflict.key),
+            ("field", "existence"),
+            ("choice", "local"),
+        ],
+    );
+    sync_command(
+        &mut c,
+        "sync-resolve",
+        &[("action", "apply"), ("url", &url)],
+    );
+    let collections = Context::open_read_only(server)
+        .unwrap()
+        .catalog()
+        .all_collections()
+        .unwrap();
+    assert!(collections.iter().any(|c| c.name == "Replacement"));
+    assert!(!collections.iter().any(|c| c.name == "Temporary"));
+}
+
+#[test]
+fn uncommitted_upload_then_undo_needs_no_choice_and_clears_retry_keys() {
+    struct BeforePost;
+    impl Transport for BeforePost {
+        fn get(&self, url: &str) -> icatalog_sync::Result<HttpResponse> {
+            UreqTransport::new().get(url)
+        }
+        fn post(&self, _: &str, _: &[u8]) -> icatalog_sync::Result<HttpResponse> {
+            Err(icatalog_sync::SyncError::Unreachable(
+                "before commit".into(),
+            ))
+        }
+    }
+    let dir = temp_dir("undo-before-post");
+    let (server, url) = seed(&dir);
+    let mut c = replica(&server, "c.sqlite", &url);
+    let before = generation(&server);
+    command(&mut c, "edit", &[("id", "1"), ("rating", "5")]);
+    assert!(client::sync_once(&mut c, &BeforePost, &url).is_err());
+    command(&mut c, "edit", &[("id", "1"), ("rating", "0")]);
+    let report = sync(&mut c, &url);
+    assert!(report.conflicts.is_empty());
+    assert_eq!(report.sent_bytes, 0);
+    assert_eq!(generation(&server), before);
     assert_eq!(sync(&mut c, &url).action, SyncAction::UpToDate);
 }
 

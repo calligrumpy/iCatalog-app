@@ -2224,3 +2224,22 @@ Workers need separate Cargo target directories to avoid sharing the build
 lock. Set `CARGO_TARGET_DIR` in the worker environment where possible. If an
 inline assignment is needed, a bare task approval does not cover the modified
 command. Follow the [worker approval guidance](agents.md#coordination-rules).
+
+## D172 — Preserve local undos after an interrupted upload (2026-12-21)
+
+A server can commit an upload before its reply is lost. If a user then
+restores the old rating, a comparison with the last successful baseline
+alone misses the undo. A newly created Collection deleted locally after
+upload has the same problem.
+
+Before posting edits, record their stable keys in the existing recovery
+companion, bound to the replica baseline. Keep offline editing available.
+On retry, compare reverted entries with the verified download and offer
+conflict review where the two sides differ. A local tombstone for an
+uploaded creation cannot authorise deletion on the server.
+
+Before resuming a staged replacement, compare the active file with the
+pre-replacement backup. Different drafts can share an ID and generation.
+Retire the keys only when finalising the matching installed snapshot.
+Keep the catalogue schema and protocol v2 unchanged. Older clients lack
+this check, so finish interrupted uploads with an updated client.

@@ -54,6 +54,29 @@ the conflict keys and installs the server values. Other accepted edits remain
 applied. A failed transfer leaves the local baseline and pending work intact.
 Retries recognise previously accepted changes.
 
+**Interrupted uploads (D172).** A connection failure can occur after commit.
+Before each POST of edits, the client durably records the attempted entity
+keys in `sync_upload` in the catalogue's `.sync-state.sqlite` journal. The
+bounded key list uses the v2 reply encoding with the baseline generation.
+A digest binds the list to the exact baseline bytes. A missing table in an
+older companion means there is no recorded attempt. A mismatched record
+stops sync before upload or replacement.
+
+Ordinary changes still use revision checks. A previously attempted key can
+disappear from the diff when the user restores a value to its baseline or
+deletes a newly created Collection. Both `sync-check` and `sync` count these
+keys as pending. The client keeps them across repeated failures and compares
+them with the verified download without uploading speculative edits. A match
+needs no action. Differences follow the usual conflict and backup rules.
+For a new Collection subsequently deleted, the local tombstone identifies
+the UID. Deletion on the server requires an explicit conflict choice.
+
+After installation, an immediate transaction checks the recorded stage name,
+digest and phase before clearing the upload keys and updating the required-sync
+marker and conflict state. A failed swap retains the keys for retry. Older
+clients cannot use these records. Finish interrupted syncs with the updated
+client and keep the companion with its replica.
+
 A conflicting Collection can be absent from the downloaded snapshot. This
 happens if the server deleted a Collection edited on the replica or rejected
 a new offline Collection with a missing member. The client stops before
@@ -94,8 +117,9 @@ preserving browsing and sync/recovery actions. Latch read errors fail closed
 and keep editing disabled; the browsing choice itself is not stored in the
 preferences file.
 
-`sync-check` reports catalogue ID, baseline/local/server generations, tracked
-or untracked state, pending-edit count and whether sync is required. It does
+`sync-check` directs users to recover a pending `snapshot_ready` replacement
+first. Otherwise it reports catalogue ID, baseline/local/server generations,
+tracked or untracked state, pending-edit count and whether sync is required. It does
 not replace the main catalogue, though a detected requirement updates the
 journal latch. A check can set this marker before a transfer. During ordinary
 replacement the client stages and verifies the snapshot, then creates and
@@ -103,19 +127,28 @@ flushes the backup. It sets the marker before writing the `snapshot_ready`
 record and replacing the catalogue.
 
 `sync-resolve list` returns a durable session ID, total conflict count, page
-number and bounded conflict records. Pages are zero-based, default to 50
-conflicts and allow 1–200 with `--page-size`. Each record includes a bounded,
+number and bounded conflict records. Requests are zero-based while displayed
+page numbers start at one. Pages default to 50 conflicts and allow 1–200
+with `--page-size`. Each record includes a bounded,
 human-readable asset filename or Collection name plus the stable key; the key
 disambiguates duplicate names. Fields that differ show the local/server
 values and saved choice. Equal fields appear as read-only shared context. The
 same view is paginated in the desktop, where previous/next controls show the
 current conflict position. Users can select local or server values per field;
 keyword sets and manual Collection membership also support a combined choice.
+Apply rejects members absent from the downloaded catalogue. If Local and
+Combined both retain an absent asset, choose server membership and restore
+surviving additions from the backup after resolution.
 For a replica deletion that conflicts with a server edit, the `existence` field
 shows local `deleted` and server `present`. Choosing local retries deletion
 against the downloaded server revision; choosing server keeps that Collection.
-The conflict also shows the server name and type, the complete bounded Smart
-rule summary or a count and clearly labelled first-50 manual member preview.
+The structured record includes the server name and type, the complete bounded
+Smart rule summary or a count and up to 50 manual members. CLI `list` and
+`show` render at most five set entries of 48 characters each and shorten text
+to 96 characters. The desktop renders up to five entries of 80 characters
+each and shortens text to 512 characters. See the
+[comparison instructions](sync-user-guide.md#if-sync-reports-conflict-keys-and-a-backup)
+before choosing between apparently identical previews.
 Choices and the underlying local/server drafts are kept in a bounded companion
 `<catalogue>.sync-state.sqlite` journal, outside the catalogue schema and
 protocol. Apply requires a choice for every differing field across all pages.
@@ -124,8 +157,11 @@ replacement records its staged file, expected digest, generations and backup
 path. New recovery records store an absolute backup path. For older records with a relative path, recovery locates the backup by filename beside the catalogue. Opening the catalogue and listing recovery only report this pending
 state; they never retry the transfer automatically. For a `snapshot_ready`
 phase, run `sync-resolve --action recover` explicitly (or choose **Resume
-interrupted sync** in the desktop). It checks the staged file's digest,
-identity, generation and backup before installing it; if replacement already
+interrupted sync** in the desktop). It rechecks the recovery record under
+the writer reservation, verifies the staged file's digest, identity and
+generation, and compares the active file byte for byte with its backup
+before installing the stage. This protects different drafts with the same
+catalogue ID and generation. If replacement already
 happened, it verifies the installed catalogue instead. It does not upload or
 start another sync. A `retry` phase means replacement did not happen, so run
 ordinary `sync` explicitly. A failed recovery leaves the journal and read-only
@@ -217,7 +253,9 @@ releases the cache before creating its snapshot to bound temporary disk use.
   each selected block. It validates the full reconstructed digest before
   SQLite checks, baseline creation, backup and replacement. Local hashes
   stay on the client.
-- Sync downloads a full snapshot when the peer lacks the capability, the
+- Full and incremental pulls both require protocol v2 and compatible
+  catalogue schemas. Sync downloads a full snapshot when a compatible
+  peer lacks the capability, the
   manifest and missing blocks would save less than 10%, or a block request
   returns 409. A malformed or corrupt response fails the transfer. Clone
   and first sync of an untracked copy use a full download. The transfer

@@ -66,7 +66,9 @@ External storage keeps these previews in a `previews` directory beside the catal
 
 ## 2. Start the service on the server
 
-Run this on the server and leave that terminal open:
+Choose one setup. For authenticated access, skip the HTTP example and follow
+[Secure server and clients](#secure-server-and-clients). For an unauthenticated
+service on a trusted LAN, run the following command and leave its terminal open.
 
 ```sh
 icatalog serve "$HOME/iCatalog/Library.icatalog" --bind 0.0.0.0 --port 8080
@@ -81,6 +83,11 @@ a new catalogue explicitly. Docker/Compose packaging is available through the
 [systemd installation instructions](nas-service.md).
 
 ### Secure server and clients
+
+If you already started the HTTP example, stop it with Ctrl-C and close its
+port 8080 firewall rule. Starting HTTPS on port 8443 leaves any other
+listener running with its own settings. Allow only the intended clients
+through the firewall on the new port.
 
 Obtain a PEM server certificate chain and an unencrypted PEM private key for the
 hostname clients will use. A public CA certificate works with the bundled roots;
@@ -107,6 +114,7 @@ icatalog serve "$HOME/iCatalog/Library.icatalog" --bind 0.0.0.0 --port 8443 \
 For the CLI, supply the client token file on each clone, sync or preview fetch:
 
 ```sh
+mkdir -p "$HOME/Pictures/iCatalog"
 icatalog clone "$HOME/Pictures/iCatalog/Library.icatalog" --url https://nas:8443 \
   --token-file /path/to/client.token --ca-file /path/to/private-ca.pem
 icatalog sync "$HOME/Pictures/iCatalog/Library.icatalog" --url https://nas:8443 \
@@ -170,7 +178,11 @@ CLI commands still require `--url` each time. Desktop connection settings are lo
 
 ## 4. Alternative: copy an existing server catalogue, then sync
 
-You can still seed a client by copying the main `Library.icatalog` using your usual file manager or file-transfer tool. Close all writers, including the server service, before making an ordinary file copy; restart the service afterward. Copy to a separate local filename, not over a client with unsynced edits. Do not create an unrelated empty catalogue with `init`: sync requires the server's catalogue identity.
+To seed a client manually, follow [Copy an authoritative catalogue](development.md#copy-an-authoritative-catalogue).
+Stop writers, preserve the source directory and finish recovery on the
+original machine before copying the database to an unused local filename.
+Restart the service afterwards. Never overwrite a client with unsynced edits.
+An unrelated empty catalogue created with `init` lacks the server's identity.
 
 Before editing a manually copied catalogue, open it in the desktop, choose **Server → Sync…**, enter the address, and acknowledge the first-sync message before clicking **Sync now**. The acknowledgement is required because unknown local edits are backed up rather than uploaded. Alternatively, close the desktop app and run:
 
@@ -200,7 +212,7 @@ This backup-first setup applies to manual copies. A catalogue created by `clone`
 2. Close the results dialog. Browse, rate, assign categories, add or remove keywords, and create or edit manual and Smart Collections.
 3. Choose **Server → Sync… → Sync now** again to send your edits and receive the latest server state. The current view and inspector refresh automatically.
 
-The dialog shows the command result, backup paths and any conflict keys in selectable, scrollable text. An offline result says `sync deferred`; it does not mean your edits reached the server. Wait for an operation to finish before closing the app. There is no cancellation during transfer or automatic startup/background sync.
+The dialog shows the command result, backup paths and any conflict keys in selectable, scrollable text. If you see `sync deferred`, the server may already have accepted edits. [Retry and check the result](#read-the-sync-result). Wait for an operation to finish before closing the app. There is no cancellation during transfer or automatic startup/background sync.
 
 For CLI use, close the app, run `icatalog sync … --url …`, then reopen it. Supply `--url` on every CLI invocation. Sync is explicit, so other computers see your changes after they run their own sync.
 
@@ -209,7 +221,20 @@ connection options without starting a sync. Close, X or Escape discards unsaved
 connection changes. Editing the address clears security paths and the opening
 check in the draft; saving commits those changes.
 
-The desktop remembers the URL and options in a versioned, catalogue-ID-bound `<catalogue>.sync.toml` file beside the local catalogue, using bounded, atomic replacement. **Remember token and CA file paths on this computer** opts in to saving absolute token/CA paths; token contents are never stored. The required-sync marker comes from the recovery journal; choosing to browse read-only is transient rather than a saved preference. The settings file is not part of the synced database. Existing `.sync-url` files migrate with check-on-open and security-path remembering disabled. If saving settings fails, the dialog reports it separately; the completed sync still stands. Moving/renaming a catalogue requires moving its settings too. A malformed or wrong-catalogue settings file is reported rather than applied.
+The desktop remembers the URL and options in a versioned, catalogue-ID-bound `<catalogue>.sync.toml` file beside the local catalogue, using bounded, atomic replacement. **Remember token and CA file paths on this computer** opts in to saving absolute token/CA paths. Token contents are never stored. The required-sync marker comes from the recovery journal. Choosing to browse read-only lasts for the current session. The settings file stays local. Existing `.sync-url` files migrate with check-on-open and security-path remembering disabled. If saving settings fails, the dialog reports it separately and the completed sync still stands. The app reports malformed or wrong-catalogue settings without applying them.
+
+### Moving or renaming a replica
+
+Finish pending sync, conflict resolution and recovery **at the original path**.
+If recovery is blocked, preserve the directory in place. Recent recovery
+records refer to backups by absolute path. Moving only the catalogue and
+settings can hide pending uploads, required sync and saved choices.
+
+Close all writers and back up the directory. Move the catalogue together with
+its `.sync-state.sqlite` journal, `.sync.toml` settings and any external previews.
+When renaming, change the catalogue part of each companion filename too.
+For example, `Old.icatalog.sync-state.sqlite` becomes
+`New.icatalog.sync-state.sqlite`. Keep backups until you verify the new copy.
 
 ### Optional check when opening
 
@@ -255,8 +280,10 @@ For `snapshot_ready`, explicitly verify and resume the staged local replacement:
 icatalog sync-resolve Library.icatalog --action recover
 ```
 
-This checks the staged digest, catalogue identity/generation and preserved
-backup, then installs the staged snapshot (or confirms that it was already
+This checks the staged digest, catalogue identity and generation. Before
+installation, the active file must still match the preserved backup byte
+for byte. If they differ, keep both copies and the journal for inspection.
+Recovery installs the staged snapshot (or confirms that it was already
 installed). It does not contact the server or upload edits. Reopen the catalogue
 in iCatalog after recovery. For `retry` or `applied`, run an ordinary `sync`
 with its server URL and any required security files. For `applying`, repeat
@@ -303,9 +330,15 @@ Use the IDs from the current local catalogue, including when editing Collection 
 | `initial sync: …` | Starting state established. Keep the printed backup if the old local copy contained edits. |
 | `already up to date …` | Nothing needed sending or downloading. |
 | `push: accepted …` | Your supported edits were accepted and the local catalogue refreshed. |
-| `pull: local copy updated …` | A newer server catalogue was downloaded; the previous copy was backed up. |
+| `pull: local copy updated …` | The server snapshot was downloaded and the previous local copy backed up. |
 | `conflicting user edits preserved in backup …` and `conflict: …` | Some edits need reconciliation. Read the recovery steps below. |
-| `sync deferred: …` | The server could not be reached. Keep working locally and run sync again when it is available. |
+| `sync deferred: …` | The connection failed. The server may have committed the upload before the reply was lost. Retry sync when connected and check the affected records. |
+
+Keep the replica and its `.sync-state.sqlite` file together. Retry with the
+updated client. It remembers which records it tried to upload (D172). If
+you undo an edit while offline and the server has a different value, review
+the conflict and choose **Local** to keep your undo. For attempts made by
+older clients, retry unchanged before undoing or editing those records again.
 
 Read the output even when the command exits successfully: deferred sync and reported conflicts are normal results, not proof that every edit reached the server. Keep the backup paths printed by sync until you have checked the result.
 
@@ -313,16 +346,21 @@ Use the real catalogue file path for sync. A symlink is refused; on Unix and
 Windows, a catalogue with multiple hard links is also refused. Replacement would leave
 the other pathname stale (D74/D81).
 
-When both computers support incremental sync, iCatalog reuses matching parts of
-your local catalogue and downloads the rest. Sync automatically downloads the
-full catalogue for older servers, when there is little to reuse or when the
+Both computers need protocol v2 and compatible catalogue schemas. When both
+support incremental sync, iCatalog reuses matching parts of your local
+catalogue and downloads the rest. Sync downloads the full catalogue when a
+compatible server lacks incremental support, there is little to reuse or the
 server's temporary copy expires. The result reports the transfer method and
 download size. Clone and the first sync of a manually copied catalogue
 download a complete copy.
 
 ## Working offline
 
-After cloning, or the first successful sync of a manual copy, your local catalogue remains usable without the server. You can browse stored thumbnails and metadata and edit annotations and Collections. Run the same sync command when connected again; pending edits survive closing and reopening the app.
+After cloning or the first successful sync of a manual copy, you can browse
+stored thumbnails and metadata offline. You can edit annotations and
+Collections unless a required sync or recovery has made the desktop read-only.
+Keep the journal with the catalogue and run sync again when connected.
+Pending edits survive closing and reopening the app.
 
 Two clients can work independently offline. Edits to different assets or Collections normally both succeed. Changes to the same asset's rating, category or keyword set can conflict, even when the two people changed different fields. Name, rules and membership changes within one Collection are also treated as one unit for conflict detection.
 
@@ -331,8 +369,9 @@ remain. On the next explicit sync, deletion succeeds if the server Collection
 still has the revision you started from. If it changed, recovery shows an
 `existence` choice: **Delete Collection and server changes** deletes the
 Collection after reviewing the server values; **Keep server Collection** keeps
-it. The local draft remains in the
-backup until recovery completes.
+it. The backup preserves the local state. You also get this choice if the
+server received a new Collection, the reply was lost and you deleted it
+locally before retrying. Check its name and members before choosing.
 
 ## Recovering conflicting edits or pre-first-sync work
 
@@ -358,6 +397,17 @@ accepted other changes. The conflict resolver cannot handle these cases.
 
 The active local catalogue now shows the server state. Your draft survives in the backup identified by the output, and a recovery journal stores both sides and any choices beside the catalogue. Other non-conflicting edits from the same sync can still be accepted. The desktop shows each asset by filename and each Collection by name, alongside its stable key. It shows changed fields with both values and the values that match on both sides as read-only shared context. Conflicts are paged, with previous/next controls; the desktop shows the current position. Keyword sets and manual Collection membership also allow a combined choice.
 
+Both the desktop and CLI (including `show`) display at most five entries
+from a keyword or member set and can shorten long values. Matching previews
+can hide differences. Before choosing, compare the active replica for the
+server version with your local draft using **Open recovery backup read-only**
+in the desktop. For Smart rules, use **Full rules**.
+
+If the server removed an asset belonging to an existing manual Collection,
+**Local** and **Combined** can include the missing asset. If Apply reports
+an absent member, choose **Server** for membership, apply, then use the
+backup to re-add any surviving local additions and sync again.
+
 1. Keep the backup file and note the reported conflict keys. They are stable identities, which may differ from the numeric IDs shown by `list`.
 2. In the desktop conflict recovery view, inspect each field's local and server value and choose **Local**, **Server** or **Combined** where offered. Choices persist if the app closes.
 3. Choose a value for **every differing field** across all pages. Then choose **Apply choices and sync**. iCatalog applies the choices together and retries sync. If the retry fails, keep the backup and journal and retry after fixing the reported issue.
@@ -368,7 +418,7 @@ For CLI recovery, start with a page of conflicts:
 icatalog sync-resolve Library.icatalog --action list --page 0 --page-size 50
 ```
 
-The output includes a session ID, total and page counts, readable asset/Collection names, differing local/server values, saved choices, and shared fields. Pages start at zero; `--page-size` defaults to 50 and accepts 1–200. Use that session ID with each later action:
+The output includes a session ID, total and page counts, readable asset/Collection names, differing local/server values, saved choices, and shared fields. Request `--page 0` for the first page, displayed as page 1. The default `--page-size` is 50 and it accepts 1–200. Use that session ID with each later action:
 
 ```sh
 icatalog sync-resolve Library.icatalog --action show --session-id SESSION --key 'asset:UID'
@@ -386,16 +436,34 @@ The active replica follows the server catalogue and your offline annotations
 remain in the backup. The original media file may still exist. Keep the backup
 and use an updated client until recovery completes.
 
-If you need to map a reported conflict key to a filename or Collection name, these optional read-only queries require the separate `sqlite3` command. Replace `ASSET_UID` with the part after `asset:` or `COLLECTION_UID` with the part after `collection:` in the reported key; replace the backup path too:
+To map a conflict key to a filename or Collection name, use the optional
+read-only queries below with the separate `sqlite3` command. Replace the
+paths and use the part after `asset:` or `collection:` as the UID. For an
+asset deleted on the server, look in the backup. For a Collection deleted
+locally, its row exists only on the server side, in the active replica.
 
 ```sh
-sqlite3 -readonly "/path/to/Library.rejected-TIMESTAMP.icatalog" \
-  "SELECT id, name, path FROM asset WHERE uid='ASSET_UID';"
-sqlite3 -readonly "/path/to/Library.rejected-TIMESTAMP.icatalog" \
-  "SELECT id, name FROM collection WHERE uid='COLLECTION_UID';"
+sqlite3 -readonly "/path/to/Library.rejected-TIMESTAMP.icatalog" <<'SQL'
+SELECT id, name, path FROM asset WHERE uid='ASSET_UID';
+SQL
+sqlite3 -readonly "/path/to/Library.icatalog" <<'SQL'
+SELECT id, name FROM collection WHERE uid='COLLECTION_UID';
+SQL
 ```
 
-If a UID contains a single quote, double that quote inside the SQL string. The `sqlite3` tool is only needed for this lookup; ordinary iCatalog use does not require it.
+For complete sets, run the relevant query against both files, substituting
+each path for `FILE` and the same UID in both queries.
+
+```sh
+sqlite3 -readonly FILE <<'SQL'
+SELECT k.name FROM asset a JOIN asset_keyword ak ON ak.asset_id=a.id JOIN keyword k ON k.id=ak.keyword_id WHERE a.uid='ASSET_UID' ORDER BY k.name;
+SQL
+sqlite3 -readonly FILE <<'SQL'
+SELECT a.uid,a.name FROM collection c JOIN collection_asset ca ON ca.collection_id=c.id JOIN asset a ON a.id=ca.asset_id WHERE c.uid='COLLECTION_UID' ORDER BY a.uid;
+SQL
+```
+
+If a UID contains a single quote, double that quote inside the SQL string. Keep the quoted `'SQL'` delimiters in these shell examples to prevent shell expansion. Ordinary iCatalog use does not require `sqlite3`.
 
 ## Updating the server's media
 

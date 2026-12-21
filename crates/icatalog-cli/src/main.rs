@@ -128,6 +128,9 @@ fn dispatch_cli(cmd: &str, rest: &[OsString], protect_originals: bool) -> ExitCo
         "sync-resolve" if matches!(inv.params.get("action"), Some("list" | "show")) => {
             icatalog_engine::Context::open_read_only(&inv.catalogue)
         }
+        "collection" if inv.params.get("action") == Some("preview-smart") => {
+            icatalog_engine::Context::open_read_only(&inv.catalogue)
+        }
         "folder" if matches!(inv.params.get("action"), Some("list" | "pending")) => {
             icatalog_engine::Context::open_read_only(&inv.catalogue)
         }

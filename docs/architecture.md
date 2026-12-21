@@ -67,7 +67,7 @@ Container packaging (D60) reuses those static binaries and validates their ELF b
 
 Smart Collection Format alternatives (D109) retain the bounded text column and existing command/sync representation. A catalogue-owned SQLite scalar function matches tokens and extension aliases; preview, membership, counts and filtered queries share that predicate. The engine formats the list summary; the desktop only transports the input. No schema migration or dependency is needed.
 
-Smart Collection previews (D37) dispatch the read-only `collection preview-smart` action from a separate desktop worker after a 200 ms typing pause. The engine validates the draft and produces its count and readable grouped AND/OR summary; the catalogue counts against the shared saved-membership SQL predicate. The shell holds draft/worker state and discards stale responses. No temporary collection is created; D117 extends the shared model and schema for grouped rules.
+Smart Collection previews (D37) dispatch the read-only `collection preview-smart` action from a separate desktop worker after a 200 ms typing pause. The CLI opens the file read-only for this action, so previewing a compatible older catalogue leaves pending migrations untouched. The engine validates the draft and produces its count and readable grouped AND/OR summary. The catalogue counts against the shared saved-membership SQL predicate. The shell holds draft/worker state and discards stale responses. No temporary collection is created. D117 extends the shared model and schema for grouped rules.
 
 Preview generation and storage conversion prune blobs no longer referenced by
 assets within the command transaction (D67); shared preview hashes remain.
@@ -104,7 +104,11 @@ keyed by ID (D12). Commands validate string-keyed `Params` and return a
 [typed outcome](../crates/icatalog-engine/src/command.rs) or an error. The
 `Outcome` variants are `Text`, `Table`, `Sync`, `Preview` and `PreviewGeneration`.
 The desktop consumes structured results directly and the CLI renders text.
-`dispatch` runs each engine command in a SQLite transaction and rolls back on an error, panic or failed commit (D23).
+`dispatch` runs each engine command in a [SQLite transaction](schema.md#2-migrations-philosophy)
+and rolls back uncommitted SQL writes on error, panic or failed commit (D23).
+Originals may already have moved. Journal cleanup runs after commit and can
+report an error even when the catalogue and files are already in place.
+[Inspect pending operations](development.md#organise-originals-on-disk-d146) before retrying.
 
 Scoped Update maps alternate source-root paths to the recorded source, preserving asset identity. Where overlapping source roots use different aliases, it refreshes an existing nested-source row when the selected path has no row of its own. Update checks paths beneath imported source roots without following nested links and rolls back if a scanned mount changes during the command. During `update`, catalogue errors propagate to that transaction; media that passes header probing but fails full decode is skipped before asset fields change. The rescan checks thumbnail derivation and streams a bounded content hash before treating matching size and mtime as unchanged (D70). Import and Update also bound the later full-file read to the observed size plus one byte; a source that changes size during scanning is not ingested and does not change its existing asset (D73). Image bytes are decoded when content changes or a thumbnail needs repair. `dispatch_guarded` also catches panics outside command execution. Sync retains its separate file-replacement protocol.
 
@@ -413,6 +417,10 @@ a successful conflict-free sync. Versioned `<catalogue>.sync.toml` settings
 can remember token/CA file paths only when the user enables that option; token
 contents are never persisted. Schema migrations and server protocol do not
 change.
+
+D172 keeps the keys of attempted uploads in the same companion. L3 compares
+local undos with the verified server snapshot before replacement, including
+when an upload reply was lost. See [retry handling](sync.md#conflict-policy-and-retries).
 
 D151 records a server-deleted asset in the companion journal with its stable
 key, local draft and bounded display name. The verified server snapshot

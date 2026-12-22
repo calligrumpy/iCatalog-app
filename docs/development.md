@@ -495,6 +495,9 @@ With a catalogue open, the native macOS and in-app menus use the same groups (D1
 | Server | Connect to Server… creates a local replica. Sync… works with the open catalogue. |
 | View | Panels, Reset Layout |
 
+On Home and in an open catalogue, hovering over status bar text keeps the
+standard arrow cursor. You can still select and copy the text.
+
 The left panel holds a source-rooted folder tree grouped under device headers such as "This Mac" or a volume/share name (D21), with collapsible device sections; clicking a device name lists every asset on that device, plus an "Unassigned" entry; the centre has a full-width toolbar with the grid/list switch on the left and the search box (name/path, Enter or Search to apply, × to clear) on the right, above the thumbnails; selecting an asset shows its stored grid thumbnail, basic metadata (including the device and source it was imported from), EXIF and an **Annotations** section (rating 0–5, color category, keyword add/remove/clear) in the right panel. Each annotation click/save dispatches the `edit` command. The status bar shows non-scan command outcomes and the catalogue's file name at its right end (full path on hover). Import, Update and batch preview generation metrics appear in a dismissible card and can be reopened through Catalogue → Last scan result. A system alert announces completion when the window is in the background. Native desktop only; the wasm build is PLANNED.
 
 About (D142) shows the installed version on Home and in an open catalogue. Use **iCatalog → About iCatalog** on macOS or **Help → About** on Windows/Linux. **Check for Updates** contacts GitHub only when clicked, compares published releases for the installed stable or prerelease channel, and offers a releases link for manual download. The request runs on a worker with a timeout and response-size limit; it does not install an update.

@@ -11,6 +11,7 @@ mod dialog;
 mod dock_ui;
 mod fieldset;
 mod folder_ui;
+mod footer;
 mod formatting;
 mod home;
 mod icon_button;
@@ -4249,7 +4250,7 @@ impl eframe::App for App {
             return;
         }
 
-        egui::Panel::bottom("status").show(ui, |ui| {
+        footer::show(ui, "status", |ui| {
             if let Some(warning) = self.workspace.warning() {
                 ui.label(warning);
             }

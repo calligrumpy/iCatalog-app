@@ -213,6 +213,11 @@ Inspector/dialog spacing (D47) is scoped to those UI children through the UI-onl
 
 The UI-only `fieldset::show` component (D48) groups related controls with inset content, a theme-styled outline with a legend gap, a real label and an accessible Group. Edit Rules wraps only its instructions/rule inputs; Name, preview and actions remain outside. The editor reserves the inset when aligning Name and widens its content to 464 logical points. No layer, command, dependency or schema change.
 
+The shared `footer::show` component (D173) draws the bottom panel and sets
+the hover cursor after the screen draws its content. Home shows the footer
+only for messages or warnings. The catalogue always shows it and owns its
+progress, sync controls and file details.
+
 App modal headings use the UI-only `dialog::header` component (D50): the title and a right-aligned, accessible X button. Collection and sync shells merge its click with their existing Cancel/Close signal; pending writes/transfers disable the button. Dismissal does not dispatch a command or cancel a running worker. Native picker controls are unchanged.
 
 The shared UI-only `middle_ellipsis::label` component (D51) fits a single line to its available width using measured text layout, retaining the start and end around an ellipsis. The Details inspector uses it for the asset path; hover and accessibility expose the full value. UTF-8 character boundaries are preserved, and very narrow layouts cannot force panel growth. No engine command, model or dependency change.

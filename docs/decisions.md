@@ -2243,3 +2243,12 @@ pre-replacement backup. Different drafts can share an ID and generation.
 Retire the keys only when finalising the matching installed snapshot.
 Keep the catalogue schema and protocol v2 unchanged. Older clients lack
 this check, so finish interrupted uploads with an updated client.
+
+## D173 — Shared status bar with an arrow cursor (2026-12-22)
+
+Use one footer component for Home and the catalogue. Each screen supplies
+its content and keeps its own panel ID so egui tracks their sizes separately.
+
+Home and catalogue status messages are read-only. Show the standard arrow
+when hovering over them, including the catalogue file name. Preserve text
+selection so users can copy messages and leave button cursors unchanged.

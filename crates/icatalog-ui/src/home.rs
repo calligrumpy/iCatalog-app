@@ -298,7 +298,7 @@ impl Home {
             || self.appearance.warning().is_some()
             || self.workspace.warning().is_some()
         {
-            egui::Panel::bottom("home_status").show(ui, |ui| {
+            footer::show(ui, "home_status", |ui| {
                 if !self.status.is_empty() {
                     ui.label(&self.status);
                 }
@@ -468,6 +468,17 @@ mod tests {
         }
     }
 
+    fn assert_arrow_over(harness: &mut Harness<'_, Desktop>, label: &str) {
+        let pos = harness.get_by_label(label).rect().center();
+        harness.hover_at(pos);
+        harness.run_steps(2);
+        assert_eq!(
+            harness.output().platform_output.cursor_icon,
+            egui::CursorIcon::Default,
+            "{label}"
+        );
+    }
+
     #[test]
     fn file_close_returns_to_home_and_recent_reopens_the_catalogue() {
         let dir = tempfile::tempdir().unwrap();
@@ -489,12 +500,15 @@ mod tests {
                 app.recent.record(&opened).unwrap();
                 Desktop::Catalogue(Box::new(app))
             });
+        assert_arrow_over(&mut harness, "Ready");
+        assert_arrow_over(&mut harness, "Photos.icatalog");
         harness.get_by_label("File").click();
         harness.run_steps(2);
         assert!(!harness.get_by_label("Close").accesskit_node().is_disabled());
         harness.get_by_label("Close").click();
         harness.run_steps(3);
         assert!(matches!(harness.state(), Desktop::Home(_)));
+        assert_arrow_over(&mut harness, "Closed catalogue.");
         harness.get_by_label("File").click();
         harness.run_steps(2);
         assert!(harness.get_by_label("Close").accesskit_node().is_disabled());

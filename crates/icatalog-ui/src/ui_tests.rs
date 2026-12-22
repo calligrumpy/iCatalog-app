@@ -3869,8 +3869,9 @@ fn interaction_busy_controls_and_failed_edit_recover() {
     h.run_steps(3);
     assert!(h.state().worker.is_some());
     assert!(h.get_by_label("Rating 4").accesskit_node().is_disabled());
-    // Disabled clicks must not enqueue a second edit.
+    // Disabled clicks and shortcuts must not enqueue a second edit.
     h.get_by_label("Rating 4").click();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num3);
     h.run_steps(2);
     lock.catalog().connection().execute_batch("COMMIT").unwrap();
     settle(&mut h);

@@ -1,6 +1,40 @@
 //! Shared five-star presentation and editing; persistence stays with commands.
 use eframe::egui;
 
+const STAR_KEYS: [(egui::Key, i64); 5] = [
+    (egui::Key::Num1, 1),
+    (egui::Key::Num2, 2),
+    (egui::Key::Num3, 3),
+    (egui::Key::Num4, 4),
+    (egui::Key::Num5, 5),
+];
+
+/// Use the last deliberate press if several arrive in a single frame.
+pub fn selection_shortcut(input: &egui::InputState) -> Option<i64> {
+    input.events.iter().rev().find_map(|event| {
+        let egui::Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            modifiers,
+            ..
+        } = event
+        else {
+            return None;
+        };
+        if modifiers.alt
+            || modifiers.shift
+            || (modifiers.ctrl && modifiers.mac_cmd)
+            || !(modifiers.ctrl || modifiers.command || modifiers.mac_cmd)
+        {
+            return None;
+        }
+        STAR_KEYS
+            .iter()
+            .find_map(|(digit, rating)| (key == digit).then_some(*rating))
+    })
+}
+
 fn stars(value: i64) -> String {
     (1..=5)
         .map(|star| {
@@ -77,14 +111,7 @@ pub fn editor(ui: &mut egui::Ui, value: &mut Option<i64>, caption: &str) -> egui
 }
 
 fn keyboard(ui: &mut egui::Ui, value: &mut Option<i64>) {
-    for (key, rating) in [
-        (egui::Key::Num0, 0),
-        (egui::Key::Num1, 1),
-        (egui::Key::Num2, 2),
-        (egui::Key::Num3, 3),
-        (egui::Key::Num4, 4),
-        (egui::Key::Num5, 5),
-    ] {
+    for (key, rating) in std::iter::once((egui::Key::Num0, 0)).chain(STAR_KEYS) {
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
             *value = Some(rating);
         }

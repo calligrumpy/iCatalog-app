@@ -507,6 +507,13 @@ The **Folders** All and Unassigned buttons fill the sidebar content width (D42).
 
 Selecting a folder shows assets in that folder and all its descendants in both grid and list (D43). Collapsed branches are included, and a folder with no direct assets can still show its descendants' assets. Search applies within the whole selected subtree. Expanding/collapsing a branch does not change the asset view or selection; selecting a child narrows the view to that child's subtree. All, Unassigned, devices and Collections keep their existing scopes. Browsing uses stored catalogue relationships and works without accessing original media.
 
+In Grid or List, select one or more assets and press **Ctrl+1** through
+**Ctrl+5** or **Cmd+1** through **Cmd+5** to give them that many stars
+(D175). This works with Details hidden. Pressing the same shortcut again
+keeps the rating. To clear it, focus a star in Details and press Delete.
+Leave text fields and close menus or modal dialogs before using the shortcut.
+If you have an unfinished keyword, add or clear it first.
+
 Under Details → Annotations, **Category** and **Keywords** each have a
 bordered group. Use **Keywords** to add to the selection or, for one item,
 remove an assigned keyword or clear them all.

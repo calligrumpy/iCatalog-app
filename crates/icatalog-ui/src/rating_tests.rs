@@ -1,5 +1,117 @@
 //! Shared star widgets, annotation commands and optional Smart rules.
 use super::*;
+use egui::{Key, Modifiers};
+
+fn select_asset(h: &mut Harness<'_, App>, name: &str, modifiers: Modifiers) {
+    h.get(By::new().label(name).role(egui::Role::Button))
+        .click_modifiers(modifiers);
+    settle(h);
+}
+
+#[test]
+fn rating_shortcuts_set_the_grid_and_list_selection_without_details() {
+    for mode in ["Grid", "List"] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.get_by_label(mode).click();
+        settle(&mut h);
+        h.state_mut().workspace_action("view.details");
+        settle(&mut h);
+        select_asset(&mut h, "Red.bmp", Modifiers::NONE);
+        assert!(h.query_by_label("Rating 1").is_none());
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        let catalog = ctx.catalog();
+        let cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+        let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+        h.key_press_modifiers(ctrl, Key::Num1);
+        settle(&mut h);
+        assert_eq!(catalog.annotation(1).unwrap().unwrap().rating, 1);
+        assert!(catalog.annotation(3).unwrap().is_none());
+
+        select_asset(&mut h, "Green.bmp", cmd);
+        for (modifiers, key, stars) in [
+            (cmd, Key::Num2, 2),
+            (Modifiers::CTRL, Key::Num3, 3),
+            (ctrl, Key::Num4, 4),
+            (cmd, Key::Num5, 5),
+            (cmd, Key::Num5, 5),
+        ] {
+            h.key_press_modifiers(modifiers, key);
+            settle(&mut h);
+            assert_eq!(catalog.annotation(1).unwrap().unwrap().rating, stars);
+            assert_eq!(catalog.annotation(3).unwrap().unwrap().rating, stars);
+            assert!(catalog.annotation(2).unwrap().is_none());
+        }
+        h.state_mut().workspace_action("view.details");
+        settle(&mut h);
+        assert_eq!(
+            h.get_by_label("Rating").value().as_deref(),
+            Some("5 out of 5")
+        );
+    }
+}
+
+#[test]
+fn rating_shortcuts_respect_focus_and_edit_guards() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    select_asset(&mut h, "Red.bmp", Modifiers::NONE);
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let unchanged = |h: &mut Harness<'_, App>, modifiers, key| {
+        h.key_press_modifiers(modifiers, key);
+        settle(h);
+        assert!(ctx.catalog().annotation(1).unwrap().is_none());
+    };
+    unchanged(&mut h, Modifiers::NONE, Key::Num3);
+    unchanged(&mut h, Modifiers::COMMAND, Key::Num0);
+    unchanged(&mut h, Modifiers::COMMAND, Key::Num6);
+    unchanged(&mut h, Modifiers::CTRL | Modifiers::SHIFT, Key::Num3);
+    unchanged(&mut h, Modifiers::COMMAND | Modifiers::ALT, Key::Num3);
+    unchanged(&mut h, Modifiers::CTRL | Modifiers::MAC_CMD, Key::Num3);
+    open_asset_menu(&mut h, "Red.bmp");
+    unchanged(&mut h, Modifiers::COMMAND, Key::Num5);
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    h.state_mut().sync_read_only = true;
+    unchanged(&mut h, Modifiers::CTRL, Key::Num4);
+    h.state_mut().sync_read_only = false;
+    h.get_by_label("Search name or path").click();
+    settle(&mut h);
+    unchanged(&mut h, Modifiers::COMMAND, Key::Num5);
+    h.get_by_label("Add keyword").click();
+    settle(&mut h);
+    unchanged(&mut h, Modifiers::CTRL, Key::Num3);
+    h.get_by_label("Add keyword").type_text("draft");
+    settle(&mut h);
+    h.get_by_label("Rating 2").focus();
+    settle(&mut h);
+    unchanged(&mut h, Modifiers::COMMAND, Key::Num4);
+    assert_eq!(h.state().keyword_input, "draft");
+    assert!(h.state().status.contains("unfinished keyword"));
+    h.state_mut().keyword_input.clear();
+    h.get_by_label("New Collection…").click();
+    settle(&mut h);
+    assert!(h.state().create_collection.is_some());
+    unchanged(&mut h, Modifiers::COMMAND, Key::Num1);
+}
+
+#[test]
+fn rating_shortcut_rejects_the_entire_selection_if_one_asset_was_replaced() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    select_asset(&mut h, "Red.bmp", Modifiers::NONE);
+    select_asset(&mut h, "Green.bmp", Modifiers::CTRL);
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    ctx.catalog()
+        .connection()
+        .execute("UPDATE asset SET uid='replacement' WHERE id=3", [])
+        .unwrap();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num5);
+    settle(&mut h);
+    assert!(h.state().status.contains("selected asset changed"));
+    assert!(ctx.catalog().annotation(1).unwrap().is_none());
+    assert!(ctx.catalog().annotation(3).unwrap().is_none());
+}
 
 #[test]
 fn five_star_editor_supports_pointer_keyboard_clear_and_disabled_state() {

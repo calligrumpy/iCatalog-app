@@ -3479,6 +3479,28 @@ impl App {
         }
     }
 
+    fn rating_shortcut(&mut self, ctx: &egui::Context) -> Option<Params> {
+        let stars = ctx.input(rating::selection_shortcut)?;
+        if self.selection.ids.is_empty()
+            || self.workspace_blocked()
+            || !self.can_edit_catalogue()
+            || ctx.text_edit_focused()
+            || egui::Popup::is_any_open(ctx)
+        {
+            return None;
+        }
+        // Reloading Details after an edit would discard the draft.
+        if !self.keyword_input.is_empty() {
+            self.status = "Add or clear the unfinished keyword in Details before rating.".into();
+            return None;
+        }
+        Some(selection_edit_params(
+            &self.selection.ordered(&self.assets),
+            "rating",
+            &stars.to_string(),
+        ))
+    }
+
     fn details_panel(&mut self, ui: &mut egui::Ui) -> Option<Params> {
         if self.selection.ids.len() > 1 {
             ui.heading(format!("{} assets selected", self.selection.ids.len()));
@@ -4456,7 +4478,7 @@ impl eframe::App for App {
             .retain(|id, _| self.visible_thumbnails.contains(id));
         self.list_metadata
             .retain(|id, _| self.visible_thumbnails.contains(id));
-        if let Some(params) = edit {
+        if let Some(params) = edit.or_else(|| self.rating_shortcut(&ctx)) {
             self.run_command("edit", &params);
         }
         if let Some(params) = collection_command {

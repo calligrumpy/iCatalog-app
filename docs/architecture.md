@@ -554,3 +554,9 @@ D139 extends `edit` with bounded multi-asset ids. One dispatch transaction appli
 each edit to every selected asset, retaining independent annotation revisions for
 sync. A catalogue aggregate query supplies common or mixed rating and label
 values to the Details panel, which caches them for the exact selection.
+
+The desktop checks for rating shortcuts after drawing the workspace so text
+fields and menus get the first chance to handle input (D175). Grid and List
+use the same selection regardless of Details visibility. As with inspector
+edits, the shell attaches the selected asset UIDs and the engine verifies
+them inside the `edit` transaction before changing any rating.

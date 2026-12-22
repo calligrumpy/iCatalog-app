@@ -2264,3 +2264,14 @@ Share the ZIP and PNG limits with Rebelle and Procreate/ProCraft. Keep the
 existing catalogue commands, generator version and sync protocol. The optional
 corpus checks the original PNG bytes and compares pixels with the export.
 See [Moko evidence and limits](moko-format.md).
+
+## D175 — Rate selected assets from the keyboard (2026-12-22)
+
+Use Ctrl or Cmd with 1–5 in Grid and List to set an absolute star rating.
+Send one `edit` for the current selection, including when Details is hidden.
+Ignore key repeats and keep the existing focused star controls for clearing
+ratings and editing Smart Collection rules.
+
+Respect the workspace and catalogue edit guards. Leave text input and
+popups alone. If reloading Details would discard an unfinished keyword,
+keep the draft and tell the user how to finish it first.

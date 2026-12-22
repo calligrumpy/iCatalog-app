@@ -551,7 +551,7 @@ The owner requested static CLI builds for x86-64 and ARM64 Linux. Add `nas:build
 
 Extend `release:package` with CLI-only `icatalog-<version>-<triple>.tar.gz` archives for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`. Check the actual ELF machine, executable type, load segments, absence of an interpreter and absence of NEEDED shared libraries. Native release tests cover existing CLI behavior, including clone/edit/sync; the extracted archive originally contained only the executable (D105 adds required licence notices), report the expected version and create/reopen a synthetic SQLite catalogue. Archive layout/permissions/path-with-spaces checks run on Unix hosts; Linux-specific regressions accept a static ELF and reject dynamic, wrong-architecture and corrupt files.
 
-Use native `ubuntu-24.04` and `ubuntu-24.04-arm` runners in a reusable `nas.yml`, also triggered on PRs, main pushes and manual dispatch. The release workflow passes its resolved application commit and recovery tooling revision to the reusable workflow and waits for both NAS jobs before publishing eight assets and checksums. No extra write permissions are granted to build jobs. Validation update (2026-11-12): native x86-64/ARM64 build, archive and extracted-CLI checks passed in [hosted run 43113311921](https://github.com/atwright147/iCatalog/actions/runs/43113311921) at `a26a708` on 2026-11-11. At that validation date NAS release publication was unverified; the historical v0.1.0 release still has its original six desktop assets. Both NAS archives were subsequently published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). Docker/Compose, systemd installation and TLS/auth are separate work.
+Use native `ubuntu-24.04` and `ubuntu-24.04-arm` runners in a reusable `nas.yml`, also triggered on PRs, main pushes and manual dispatch. The release workflow passes its resolved application commit and recovery tooling revision to the reusable workflow and waits for both NAS jobs before publishing eight assets and checksums. No extra write permissions are granted to build jobs. Validation update (2026-11-12): native x86-64/ARM64 build, archive and extracted-CLI checks passed in [hosted run 43113311921](https://github.com/calligrumpy/iCatalog-app/actions/runs/43113311921) at `a26a708` on 2026-11-11. At that validation date NAS release publication was unverified; the historical v0.1.0 release still has its original six desktop assets. Both NAS archives were subsequently published in [v0.2.0](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.2.0). Docker/Compose, systemd installation and TLS/auth are separate work.
 
 ## D59. Project-scoped development agents (2026-11-08)
 
@@ -607,7 +607,7 @@ ARM64 CI also exercises the supplied Compose stop/down/up lifecycle. Images rema
 local; the workflow has read-only repository permissions and no registry login,
 push, deployment or release-publication step. Validation update (2026-11-12): native
 x86-64/ARM64 Docker runtime and supplied Compose up/stop/down/replacement checks
-passed in [hosted run 43113311871](https://github.com/atwright147/iCatalog/actions/runs/43113311871)
+passed in [hosted run 43113311871](https://github.com/calligrumpy/iCatalog-app/actions/runs/43113311871)
 at `a26a708` on 2026-11-11.
 
 References: [Dockerfile USER and exec-form ENTRYPOINT](https://docs.docker.com/reference/dockerfile/),
@@ -1037,9 +1037,9 @@ and early-rejection/TLS regressions with a committed standalone test lockfile.
 Validation update (2026-11-13): native ARM64 Linux static build, archive checks,
 all 10 HTTPS/authentication tests and 27 sync integration tests passed at `36bf941`
 after retrying the local Podman VM. Hosted validation at `f59b12b` then passed on
-both native x86-64 and ARM64 in [NAS run 43439617184](https://github.com/atwright147/iCatalog/actions/runs/43439617184):
+both native x86-64 and ARM64 in [NAS run 43439617184](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617184):
 static build, CLI/packaging checks, all 10 security and 27 sync integration tests,
-extracted-archive checks and artifact uploads. [Container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)
+extracted-archive checks and artifact uploads. [Container run 43439617255](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617255)
 also passed Docker/Compose round trips and replacement checks on both architectures
 with the TLS-enabled build (HTTP container fixtures). Release/registry publication
 remains separate unfinished work.
@@ -1685,7 +1685,7 @@ that expected Unix mount roots from macOS-style fixture paths. The host-specific
 `device_of` implementation correctly returns the Windows root for those foreign
 paths. Tests now assert each host behavior without changing production code.
 
-Final D121 validation: [artifact-only release run 46172707782](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46172707782) passed Windows x64/ARM64, macOS ARM64, desktop Linux x64, native NAS musl x64/ARM64 and Debian/Fedora/Arch install checks. [UI run 46147477437](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477437), [NAS run 46147477451](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477451) and [container run 46147477461](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477461) passed on the validation branch. Local `task ci` and `task ui:visual` passed. No release was published.
+Final D121 validation: [artifact-only release run 46172707782](https://github.com/calligrumpy/iCatalog-app/actions/runs/46172707782) passed Windows x64/ARM64, macOS ARM64, desktop Linux x64, native NAS musl x64/ARM64 and Debian/Fedora/Arch install checks. [UI run 46147477437](https://github.com/calligrumpy/iCatalog-app/actions/runs/46147477437), [NAS run 46147477451](https://github.com/calligrumpy/iCatalog-app/actions/runs/46147477451) and [container run 46147477461](https://github.com/calligrumpy/iCatalog-app/actions/runs/46147477461) passed on the validation branch. Local `task ci` and `task ui:visual` passed. No release was published.
 
 
 ## D122 — Bounded browsing and cancellable scans (2026-11-28)
@@ -1893,7 +1893,7 @@ tests or independent human assessment.
 
 ## D133 — Prepare releases as drafts (2026-12-03)
 
-Add a project-scoped publishing skill for alpha, beta and stable releases. Dispatch the release matrix manually against a draft tag; upload eight checked packages and checksums only after the build, install and NAS jobs pass. Verify assets before separately publishing the draft. Artifact-only dispatch remains available. Explicit recovery permits replacement and published-release uploads, preserving historical packaging repair without silently clobbering releases. Dispatched tooling overlays remain as in D34. The draft-status check is not atomic with GitHub's upload API. Validation update: the draft-first workflow passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47435106322), including the final upload job.
+Add a project-scoped publishing skill for alpha, beta and stable releases. Dispatch the release matrix manually against a draft tag; upload eight checked packages and checksums only after the build, install and NAS jobs pass. Verify assets before separately publishing the draft. Artifact-only dispatch remains available. Explicit recovery permits replacement and published-release uploads, preserving historical packaging repair without silently clobbering releases. Dispatched tooling overlays remain as in D34. The draft-status check is not atomic with GitHub's upload API. Validation update: the draft-first workflow passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/calligrumpy/iCatalog-app/actions/runs/47435106322), including the final upload job.
 
 ## D134 — Show scan results in a desktop notification (2026-12-03)
 
@@ -1909,11 +1909,11 @@ Add File → Close to the native macOS and in-app File menus, with the platform'
 
 ## D137 — Add native Windows installers beside portable archives (2026-12-04)
 
-Build per-user x64 and ARM64 MSIs with WiX 5.0.2 on the native Windows release runners. MSI provides standard install, upgrade and uninstall behavior for both the desktop app and CLI, and permits managed deployment. Install under the current user's Local AppData Programs directory without elevation. Add a Start menu shortcut and register `.icatalog` for Open with and Default apps without taking over the user's chosen default. Keep the existing ZIPs and their opt-in association helper for portable use. Include the same licence notices in both formats. WiX 5 is pinned to avoid WiX 6/7's Open Source Maintenance Fee terms; it is a build tool, not an application dependency. The release matrix tests MSI install, CLI use, registration and uninstall on each native architecture before publishing. The upload now expects ten packages plus checksums. MSI ProductVersion uses the numeric X.Y.Z part of prerelease versions, with same-version major upgrades allowed. Signing remains separate. Windows x64 and ARM64 MSI install/uninstall checks passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47435106322).
+Build per-user x64 and ARM64 MSIs with WiX 5.0.2 on the native Windows release runners. MSI provides standard install, upgrade and uninstall behavior for both the desktop app and CLI, and permits managed deployment. Install under the current user's Local AppData Programs directory without elevation. Add a Start menu shortcut and register `.icatalog` for Open with and Default apps without taking over the user's chosen default. Keep the existing ZIPs and their opt-in association helper for portable use. Include the same licence notices in both formats. WiX 5 is pinned to avoid WiX 6/7's Open Source Maintenance Fee terms; it is a build tool, not an application dependency. The release matrix tests MSI install, CLI use, registration and uninstall on each native architecture before publishing. The upload now expects ten packages plus checksums. MSI ProductVersion uses the numeric X.Y.Z part of prerelease versions, with same-version major upgrades allowed. Signing remains separate. Windows x64 and ARM64 MSI install/uninstall checks passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/calligrumpy/iCatalog-app/actions/runs/47435106322).
 
 ## D138 — Preserve release ordering and independent Windows registrations (2026-12-04)
 
-Run tagged application tests before overlaying current packaging on recovery builds, including NAS tests. Check the current upload script separately against the exact ten expected asset names. Map alpha, beta, RC and stable releases to increasing MSI numeric versions and reject unsupported version ranges, so stable upgrades RC while an older RC cannot replace stable. Give the MSI its own ProgID and Default Apps registration, leaving the portable ZIP helper's existing identity intact. The Windows lifecycle check covers removal in both orders. Hosted MSI validation passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47435106322).
+Run tagged application tests before overlaying current packaging on recovery builds, including NAS tests. Check the current upload script separately against the exact ten expected asset names. Map alpha, beta, RC and stable releases to increasing MSI numeric versions and reject unsupported version ranges, so stable upgrades RC while an older RC cannot replace stable. Give the MSI its own ProgID and Default Apps registration, leaving the portable ZIP helper's existing identity intact. The Windows lifecycle check covers removal in both orders. Hosted MSI validation passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/calligrumpy/iCatalog-app/actions/runs/47435106322).
 
 ## D139 — Edit annotations across selected assets (2026-12-04)
 
@@ -1925,7 +1925,7 @@ The pinned `winrt-notification` crate links a Windows import library that it doe
 
 ## D141 — Share Windows scan notifications across x64 and ARM64 (2026-12-05)
 
-Replace the x64-only toast crate with the safe Rust bindings already used for Windows APIs, updated to a version with a safe COM apartment initializer. Build a text-only WinRT toast on the background notification thread for both Windows architectures. Register a distinct per-user AppUserModelID for portable launches, and put the same ID on the MSI Start menu shortcut. Registry and WinRT failures are best effort and do not change the scan result or in-app card. [Artifact-only run 47569668986](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47569668986) passed native x64/ARM64 compilation and MSI shortcut checks; a logged-in desktop check is still needed to confirm visible system presentation. D141 supersedes D140's ARM64 omission without changing catalogue commands, schema or sync.
+Replace the x64-only toast crate with the safe Rust bindings already used for Windows APIs, updated to a version with a safe COM apartment initializer. Build a text-only WinRT toast on the background notification thread for both Windows architectures. Register a distinct per-user AppUserModelID for portable launches, and put the same ID on the MSI Start menu shortcut. Registry and WinRT failures are best effort and do not change the scan result or in-app card. [Artifact-only run 47569668986](https://github.com/calligrumpy/iCatalog-app/actions/runs/47569668986) passed native x64/ARM64 compilation and MSI shortcut checks; a logged-in desktop check is still needed to confirm visible system presentation. D141 supersedes D140's ARM64 omission without changing catalogue commands, schema or sync.
 
 ## D142 — Show the installed version and check releases on request (2026-12-06)
 

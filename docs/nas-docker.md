@@ -311,7 +311,7 @@ Run runtime checks on Linux-local storage visible to the engine. Local validatio
 passed on native ARM64 Linux and with the x86-64 application under emulation.
 Compose v2.40.3 also passed using Podman's Docker-compatible API. Native Docker
 and Compose lifecycle checks subsequently passed on both x86-64 and ARM64 in
-[hosted run 43113311871](https://github.com/atwright147/iCatalog/actions/runs/43113311871)
+[hosted run 43113311871](https://github.com/calligrumpy/iCatalog-app/actions/runs/43113311871)
 at `a26a708` on 2026-11-11, including explicit up/stop/down/replacement checks. The Mac/libkrun shared
 filesystem returned a SQLite I/O error editing a cloned fixture, so those checks
 used the VM's native temporary storage instead.
@@ -325,14 +325,14 @@ Compose service keeps normal host labeling enabled.
 The native x86-64/ARM64 `docker.yml` workflow builds and tests images without
 publishing to a registry. The corresponding native static CLI builds, ELF checks,
 archive extraction and catalogue creation/reopen checks passed in
-[hosted run 43113311921](https://github.com/atwright147/iCatalog/actions/runs/43113311921)
+[hosted run 43113311921](https://github.com/calligrumpy/iCatalog-app/actions/runs/43113311921)
 at the same commit. Both NAS archives shipped in [v0.2.0](releases/v0.2.0.md).
 Container registry publication remains open.
 
 The TLS-enabled build at `f59b12b` passed both native architectures again on
-2026-11-13: [container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)
+2026-11-13: [container run 43439617255](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617255)
 covers Docker round trips and supplied Compose up/stop/down/replacement checks.
-These container fixtures use HTTP; the separate [NAS run 43439617184](https://github.com/atwright147/iCatalog/actions/runs/43439617184)
+These container fixtures use HTTP; the separate [NAS run 43439617184](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617184)
 passed all 10 authentication/HTTPS and 27 sync integration tests per musl target,
 plus static ELF, packaging and extracted-CLI checks. Both NAS archives were
 uploaded as workflow artifacts, without release or registry publication.
@@ -340,7 +340,7 @@ uploaded as workflow artifacts, without release or registry publication.
 Implementation references: [Docker USER and exec-form ENTRYPOINT](https://docs.docker.com/reference/dockerfile/),
 [Compose bind mounts and init](https://docs.docker.com/reference/compose-file/services/).
 
-For hosts where a container is unnecessary, the [systemd service guide](nas-service.md) provides a restricted native service and optional HTTPS configuration. D99 also passed both native architectures in [NAS run 43640244806](https://github.com/atwright147/iCatalog/actions/runs/43640244806) and [Docker/Compose run 43640244692](https://github.com/atwright147/iCatalog/actions/runs/43640244692) at `a117808` on 2026-11-14.
+For hosts where a container is unnecessary, the [systemd service guide](nas-service.md) provides a restricted native service and optional HTTPS configuration. D99 also passed both native architectures in [NAS run 43640244806](https://github.com/calligrumpy/iCatalog-app/actions/runs/43640244806) and [Docker/Compose run 43640244692](https://github.com/calligrumpy/iCatalog-app/actions/runs/43640244692) at `a117808` on 2026-11-14.
 
 D105 images also retain Craft dependency and embedded-font/profile notices at
 `/usr/share/licenses/icatalog/craft-libs/`. The [D121 checks](development.md#current-platform-qualification-d121)

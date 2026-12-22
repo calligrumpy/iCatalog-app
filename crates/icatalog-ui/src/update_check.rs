@@ -69,8 +69,8 @@ impl Controller {
                     ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
                     ui.label("A native media catalogue.");
                     ui.hyperlink_to(
-                        "iCatalog on GitHub",
-                        "https://github.com/giant-jungle-squirrel/iCatalog-app",
+                        format!("{APP_NAME} on GitHub"),
+                        "https://github.com/calligrumpy/iCatalog-app",
                     );
                     ui.separator();
                     ui.horizontal(|ui| {
@@ -84,7 +84,7 @@ impl Controller {
                     });
                     if let Some(message) = &self.message {
                         for line in message.lines() {
-                            if line == "https://github.com/atwright147/iCatalog/releases" {
+                            if line == icatalog_sync::RELEASES_PAGE {
                                 ui.hyperlink_to("View releases", line);
                             } else {
                                 ui.label(line);

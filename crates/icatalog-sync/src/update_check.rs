@@ -5,9 +5,10 @@ use serde::Deserialize;
 use std::io::Read;
 use std::time::Duration;
 
-// GitHub redirects the old owner/name to this immutable repository ID.
+// The repository ID survives GitHub renames and transfers without redirects.
 const RELEASES: &str = "https://api.github.com/repositories/1437413477/releases?per_page=100";
-const RELEASES_PAGE: &str = "https://github.com/atwright147/iCatalog/releases";
+/// The trusted release link shared by the command report and desktop About window.
+pub const RELEASES_PAGE: &str = "https://github.com/calligrumpy/iCatalog-app/releases";
 const MAX_RESPONSE: u64 = 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -93,7 +94,7 @@ mod tests {
             .contains("1.0.0-alpha.10 is available"));
         assert_eq!(
             report(&Version::parse("0.9.0").unwrap(), &releases),
-            format!("Your version of iCatalog is up to date.\n{RELEASES_PAGE}")
+            "Your version of iCatalog is up to date.\nhttps://github.com/calligrumpy/iCatalog-app/releases"
         );
         assert!(report(&Version::parse("0.8.0").unwrap(), &releases).contains("0.9.0 is available"));
     }

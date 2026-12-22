@@ -23,7 +23,7 @@
 
 ## Get started
 
-Download packaged builds from [GitHub Releases](https://github.com/giant-jungle-squirrel/iCatalog-app/releases), or [build from source](#development-setup). New catalogues normally use the `.icatalog` extension; existing `.sqlite` catalogues remain supported.
+Download packaged builds from [GitHub Releases](https://github.com/calligrumpy/iCatalog-app/releases), or [build from source](#development-setup). New catalogues normally use the `.icatalog` extension; existing `.sqlite` catalogues remain supported.
 
 **Desktop:** launch `icatalog-ui` to see New, Open and recently opened catalogues. Create a catalogue, then use **Catalogue → Import…** to select a media directory. Open an existing catalogue by passing its path to `icatalog-ui` or choosing **File → Open…**.
 
@@ -58,7 +58,7 @@ Install Git and [Rust through rustup](https://rustup.rs/). The repository pins R
 Clone the repository, then run these commands from its root:
 
 ```sh
-git clone https://github.com/giant-jungle-squirrel/iCatalog-app.git
+git clone https://github.com/calligrumpy/iCatalog-app.git
 cd iCatalog-app
 rustup show active-toolchain
 cargo run -p icatalog-cli -- --help

@@ -4,10 +4,12 @@
 pub mod clip;
 mod color;
 mod craft_documents;
+pub mod moko;
 mod prepare;
 pub mod procreate;
 pub mod ptg;
 pub mod reb;
+mod zip_preview;
 pub use prepare::{
     is_raw_extension, prepare_media, prepare_media_with_orientation, supported_extension,
     PreparedMedia,

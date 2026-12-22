@@ -16,14 +16,11 @@ iCatalog-Project/
   media-format-samples/      # Standalone repository; edit/reorganise here
 ```
 
-The initial repository has a `main` branch and no publishing remote. The current
-iCatalog checkout's local submodule URL and the submodule checkout's `origin`
-point to the sibling repository. `.gitmodules` stores `../media-format-samples`:
-Git resolves that relative to the parent repository's remote, not necessarily its
-working directory. Once both repositories are hosted side by side under the same
-GitHub owner, that relative URL can resolve there. Until then, use the local URL
-override below for a fresh iCatalog checkout; ordinary recursive cloning from
-GitHub cannot fetch this unpublished corpus.
+In this layout the submodule's `origin` points to the sibling checkout.
+The sibling can have its own publishing remote. Check both remotes before
+transferring samples. Git resolves the tracked `../media-format-samples` URL
+relative to the parent repository's remote. Use the local override below for
+commits available only in the sibling checkout, including the Moko case.
 
 ## Initialise from a local sibling repository
 
@@ -37,8 +34,7 @@ task test:corpus
 
 The file-transport allowance applies to that one Git command. No global Git
 security setting is changed. `git submodule sync` resets local URL overrides to
-the tracked URL; restore the local override afterwards while the corpus remains
-unpublished.
+the tracked URL. Restore the override afterwards when using local samples.
 
 ## Reorganise or add samples
 
@@ -71,8 +67,9 @@ It checks source/export SHA-256 hashes, byte-exact extracted PNG hash, canvas an
 preview dimensions, full image decoding and the allowed mean RGBA difference
 against a Lanczos3-resized export. Missing corpus data, invalid paths, unknown
 formats and failed expectations return an error. Supported cases are the supplied
-CLIP v1, Rebelle 8.3.4/format-8, ArtRage Vitae and ProCraft 0.8.0 files.
-See [CLIP](clip-format.md), [REB](reb-format.md), [PTG](ptg-format.md) and
+CLIP v1, Rebelle 8.3.4/format-8, ArtRage Vitae, Moko v1 and ProCraft 0.8.0 files.
+See [CLIP](clip-format.md), [REB](reb-format.md), [PTG](ptg-format.md),
+[Moko](moko-format.md) and
 [Procreate/ProCraft](procreate-format.md) for sample-specific evidence.
 
 Only `ProCraft v080.png`, `ProCraft_v080.procreate` and

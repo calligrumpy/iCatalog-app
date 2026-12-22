@@ -155,6 +155,11 @@ tasks:
     cmds:
       - cargo run -q -p icatalog-media --example media_corpus -- samples/manifest.toml
 
+  media:moko-preview:
+    desc: "Extract the saved Moko PNG to a new file and optionally compare an export (-- input.moko new-output.png [reference.png])"
+    cmds:
+      - cargo run -q -p icatalog-media --example moko_preview -- {{.CLI_ARGS}}
+
   media:ptg-preview:
     desc: "Extract a saved PTG PNG to a new file; optionally compare an export (-- input.ptg new-output.png [reference.png])"
     cmds:

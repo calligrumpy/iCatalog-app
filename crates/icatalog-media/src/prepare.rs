@@ -82,6 +82,7 @@ pub fn supported_extension(ext: &str) -> bool {
                 | "clip"
                 | "reb"
                 | "ptg"
+                | "moko"
                 | "procreate"
                 | "procraft"
         )
@@ -161,6 +162,14 @@ fn prepare(
             hint,
             Some((preview.canvas_width, preview.canvas_height)),
         )
+    } else if hint == "moko" {
+        let preview = crate::moko::extract_preview(bytes)?;
+        source = "moko_preview";
+        (
+            crate::decode_image(&preview.png)?,
+            hint,
+            Some((preview.canvas_width, preview.canvas_height)),
+        )
     } else if matches!(hint.as_str(), "procreate" | "procraft") {
         let preview = crate::procreate::extract_preview(bytes)?;
         source = "procreate_quicklook";
@@ -227,6 +236,7 @@ fn prepare(
             | "clip"
             | "reb"
             | "ptg"
+            | "moko"
             | "procreate"
             | "procraft"
             | "psb"

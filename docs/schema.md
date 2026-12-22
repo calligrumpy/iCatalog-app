@@ -351,6 +351,7 @@ and verified stored blob; absent/older/mismatched markers cause regeneration.
 | `clip_canvas_preview` | CLIP saved canvas |
 | `reb_canvas_preview` | Rebelle saved canvas |
 | `ptg_canvas_preview` | ArtRage saved canvas |
+| `moko_preview` | Moko saved root PNG |
 | `procreate_quicklook` | Procreate or ProCraft QuickLook image |
 | `rendered` | Other paths, including ordinary raster decoding and RAW conversion |
 

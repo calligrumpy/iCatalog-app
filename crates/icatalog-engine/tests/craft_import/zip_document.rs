@@ -1,4 +1,4 @@
-//! Generated ZIP/binary-plist/PNG fixtures only; no application artwork or private metadata.
+//! Generated ZIP/plist/JSON/PNG fixtures only. No application artwork or private metadata.
 #![cfg(test)]
 use icatalog_engine::{dispatch, Context, Outcome, Params};
 use std::io::Cursor;
@@ -88,17 +88,22 @@ const DOCUMENT: &[u8] = &[
     0x03,
 ];
 
-fn procreate(value: u8, saved_canvas: bool) -> Vec<u8> {
+fn document(format: &str, value: u8, saved_canvas: bool) -> Vec<u8> {
     let mut png = Cursor::new(Vec::new());
     image::RgbImage::from_pixel(8, 4, image::Rgb([value, 60, 20]))
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
+    const MOKO: &[u8] = br#"{"app":"mokobrush","version":25,"codec":"native-half-v3",
+        "w":80,"h":40,"preview":{"file":"preview.png","w":8,"h":4}}"#;
+    let (metadata, preview_name) = match format {
+        "moko" => (("manifest.json", MOKO), "preview.png"),
+        _ => (("Document.archive", DOCUMENT), "QuickLook/Thumbnail.png"),
+    };
     zip(&[
-        ("Document.archive", DOCUMENT),
-        // Layer pixels cannot substitute for the saved QuickLook rendition.
+        metadata,
         (
             if saved_canvas {
-                "QuickLook/Thumbnail.png"
+                preview_name
             } else {
                 "layer0.png"
             },
@@ -117,15 +122,20 @@ fn run(context: &mut Context, command: &str, pairs: &[(&str, &str)]) -> Outcome 
 
 #[test]
 fn procreate_import_update_and_offline_preview_preserve_edits_and_last_good_data() {
-    import_update_and_offline_preview("PROCREATE", "procreate");
+    import_update_and_offline_preview("PROCREATE", "procreate", "procreate_quicklook");
 }
 
 #[test]
 fn procraft_import_update_and_offline_preview_preserve_edits_and_last_good_data() {
-    import_update_and_offline_preview("procraft", "procraft");
+    import_update_and_offline_preview("procraft", "procraft", "procreate_quicklook");
 }
 
-fn import_update_and_offline_preview(extension: &str, format: &str) {
+#[test]
+fn moko_import_update_and_offline_preview_preserve_edits_and_last_good_data() {
+    import_update_and_offline_preview("MOKO", "moko", "moko_preview");
+}
+
+fn import_update_and_offline_preview(extension: &str, format: &str, thumbnail_source: &str) {
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -134,7 +144,7 @@ fn import_update_and_offline_preview(extension: &str, format: &str) {
     let media = root.join("media");
     std::fs::create_dir_all(&media).unwrap();
     let source = media.join(format!("canvas.{extension}"));
-    std::fs::write(&source, procreate(80, true)).unwrap();
+    std::fs::write(&source, document(format, 80, true)).unwrap();
     let catalogue = root.join("test.icatalog");
     let mut context = Context::open(&catalogue).unwrap();
     run(&mut context, "init", &[]);
@@ -143,7 +153,7 @@ fn import_update_and_offline_preview(extension: &str, format: &str) {
     assert_eq!(original.format.as_deref(), Some(format));
     assert_eq!((original.width, original.height), (Some(80), Some(40)));
     let thumbnail = context.catalog().thumbnail(1, 256).unwrap().unwrap();
-    assert_eq!(thumbnail.source, "procreate_quicklook");
+    assert_eq!(thumbnail.source, thumbnail_source);
     assert_eq!((thumbnail.width, thumbnail.height), (8, 4));
     run(
         &mut context,
@@ -162,7 +172,7 @@ fn import_update_and_offline_preview(extension: &str, format: &str) {
 
     // A malformed container and a valid archive without a saved canvas both keep
     // the last successful source record and both renditions, never showing a layer.
-    for damaged in [b"PK damaged".to_vec(), procreate(200, false)] {
+    for damaged in [b"PK damaged".to_vec(), document(format, 200, false)] {
         std::fs::write(&source, damaged).unwrap();
         let Outcome::Table { rows, .. } = run(&mut context, "update", &[]) else {
             panic!("expected update summary")
@@ -200,7 +210,7 @@ fn import_update_and_offline_preview(extension: &str, format: &str) {
         context.catalog().store_preview(&preview).unwrap();
     }
 
-    std::fs::write(&source, procreate(200, true)).unwrap();
+    std::fs::write(&source, document(format, 200, true)).unwrap();
     run(&mut context, "update", &[]);
     run(&mut context, "previews", &[("action", "generate")]);
     let changed = context.catalog().asset(1).unwrap().unwrap();

@@ -95,6 +95,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task cli:clone -- local.sqlite --url http://nas:8080`: initialise a new local replica from the server.
 - `task cli:previews -- <catalogue> status|generate|remove|external|embed`: generate, remove and manage previews. Use `generate --assets 1,2` for a selection.
 - `task media:ptg-preview -- input.ptg new-output.png [export.png]`: extract a saved PTG canvas PNG to a new file and optionally compare an export; [format evidence](ptg-format.md).
+- `task media:moko-preview -- input.moko new-output.png [export.png]` extracts the [saved Moko PNG](moko-format.md) to a new file and optionally compares a full-size export. It refuses existing output files.
 - `task media:procreate-preview -- input.procreate new-output.png [export.png]`: extract the saved QuickLook PNG from observed Procreate/ProCraft documents (`.procraft` also accepted); [format evidence](procreate-format.md). Refuses existing output files.
 - `task media:reb-preview -- input.reb new-output.png [export.png]`: extract a saved REB PNG to a new file and optionally compare an export; [format evidence](reb-format.md).
 - `task media:clip-preview -- input.clip new-output.png [export.png]`: developer corpus check; extract the saved PNG without overwriting an existing file and optionally compare a full-size export. See [CLIP format evidence](clip-format.md). Runtime import uses the existing commands.

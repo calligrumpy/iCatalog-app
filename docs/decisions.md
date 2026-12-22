@@ -2252,3 +2252,15 @@ its content and keeps its own panel ID so egui tracks their sizes separately.
 Home and catalogue status messages are read-only. Show the standard arrow
 when hovering over them, including the catalogue file name. Preserve text
 selection so users can copy messages and leave button cursors unchanged.
+
+## D174 — Read the saved Moko PNG (2026-12-22)
+
+Use the root `preview.png` in the observed Moko v1 ZIP. Require the
+`mokobrush` version 25 manifest with codec `native-half-v3` and validate both
+sets of dimensions. Keep canvas dimensions on the asset and use the saved
+pixels without enlargement. Never follow document paths or decode layer packs.
+
+Share the ZIP and PNG limits with Rebelle and Procreate/ProCraft. Keep the
+existing catalogue commands, generator version and sync protocol. The optional
+corpus checks the original PNG bytes and compares pixels with the export.
+See [Moko evidence and limits](moko-format.md).

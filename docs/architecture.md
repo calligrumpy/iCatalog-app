@@ -325,6 +325,11 @@ have display orientation. No layer renderer or new engine command is needed.
 [Procreate evidence](procreate-format.md) separates the private real-file
 validation from the owner-authorized ProCraft corpus fixtures.
 
+D174 adds [Moko](moko-format.md) with fixed ZIP entry names and a typed
+`serde_json` manifest reader. Moko, Rebelle and Procreate/ProCraft share
+ZIP preflight, entry budgets and PNG geometry checks in
+`icatalog-media::zip_preview`. Each adapter validates its own metadata.
+
 Thumbnail generator 3 participates in Update's unchanged-file checks. For
 stored previews, Generate checks the generator marker, recorded source hash,
 preview checksum and JPEG header dimensions. It can reuse a preview without

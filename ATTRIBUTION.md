@@ -16,6 +16,10 @@ Media or Phase One source code or assets are included.
 | `craft-zip` and `craft-xml` | Same exact craft-libs revision above | MIT OR Apache-2.0; covered by the retained Craft licence texts | Bounded ZIP/XML reads for saved `.reb` canvas PNG extraction (D108); no layer rendering or external file access. |
 | `craft-plist` | Same exact craft-libs revision above | MIT OR Apache-2.0; covered by the retained Craft licence texts and upstream attribution | Bounded binary property-list reading for Procreate/ProCraft document geometry; existing craft-zip reads the saved QuickLook PNG (D111). No application code copied. |
 
+D174 uses the same `craft-zip` pin and generated Rust fixtures. The supplied
+Moko document and export stay in the optional sample corpus. See
+[Moko evidence](docs/moko-format.md).
+
 D111 normal tests generate original binary plist/ZIP/PNG fixtures. Only the
 owner-authorized ProCraft examples belong in the optional corpus; the private
 third-party Procreate document, reference image and extracted artwork are excluded.

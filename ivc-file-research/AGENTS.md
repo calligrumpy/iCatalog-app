@@ -18,7 +18,7 @@ Big-endian. Header = u32be item count + magic `025i` / `030i`. Then N variable-l
 | `ivc-file-research/samples/` | EXISTS | 16 real iView/Expression/Phase One catalogue files, our test oracles. **Read-only: never modify.** Provenance: samples courtesy of Tyler Thorsted's PRONOM_Research project (https://github.com/thorsted/PRONOM_Research/tree/main/Submissions/iView/Samples), licensed **CC0 1.0** (public domain). The samples are committed (CC0 1.0). `ivc-file-research/samples/fetch.sh` + `ivc-file-research/samples/SHA256SUMS` are retained as an optional re-fetch/verifier (pinned commit); run `fetch.sh` if the corpus is missing. It is not required before `cargo test -p ivc` |
 | `ivc-file-research/crates/ivc/` | EXISTS | L0 parser: `src/lib.rs`, `tests/samples.rs` (oracle suite), `examples/dump.rs` |
 
-`ivc` is the format-knowledge crate: standalone, **no workspace dependencies**. The app consumes it via a path dependency. It keeps the name `ivc` because it is format-specific, not app-branded.
+`ivc` is the format-knowledge crate: standalone, **no workspace dependencies**. Application import is planned. No app crate depends on `ivc` yet. It keeps the name `ivc` because it is format-specific, not app-branded.
 
 ## 3. Golden rules
 
@@ -29,7 +29,7 @@ Big-endian. Header = u32be item count + magic `025i` / `030i`. Then N variable-l
 - **Tests are the gate.** `cargo test -p ivc`, checked against `ivc-file-research/samples/` via `ivc-file-research/crates/ivc/tests/samples.rs`; add synthetic tests as well.
 - **Evidence standard.** Never promote a field from UNKNOWN/PARTIAL to CONFIRMED without citing sample bytes (file, offset, observed values). Every format finding updates `ivc-file-research/docs/ivc-format.md` in the same change.
 - **Clean-room.** Implement from observation and the spec; never copy iView/Expression/Phase One code or assets.
-- **Never break wasm.** `ivc` is pure byte parsing and must stay compilable for `wasm32-unknown-unknown`. Status: the target is NOT installed here (`rustup target list --installed` shows only `aarch64-apple-darwin`), so `cargo check -p ivc --target wasm32-unknown-unknown` has not been run and no wasm status is claimed.
+- **Never break wasm.** `ivc` is pure byte parsing and must stay compilable for `wasm32-unknown-unknown`. Check installed targets with `rustup target list --installed` and run `cargo check -p ivc --target wasm32-unknown-unknown` before claiming compatibility. See the [browser backlog](../docs/roadmap.md#5-open-backlog).
 
 ## 4. Before you finish a task
 
@@ -48,4 +48,4 @@ Take the UNKNOWN summary in `ivc-file-research/docs/ivc-format.md` §6. Current 
 
 ## 6. Parallel agents
 
-Use your own target dir (`CARGO_TARGET_DIR=target/agent-<name>`) to avoid the Cargo build lock and edit only files you own. The root `Cargo.toml` is shared: make small, surgical edits and re-read before editing. Keep every `Cargo.toml` valid at all times: write to a temp file outside the crate directories, then `mv` it into place. If someone else's in-progress edit breaks the build, wait and retry; don't fix their files. Delete `target/agent-*` dirs of finished agents.
+Follow the [root worker rules](../AGENTS.md#8-parallel-agents) for isolated builds, approvals, cleanup, file ownership and atomic manifest edits.

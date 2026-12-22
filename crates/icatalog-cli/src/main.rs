@@ -131,6 +131,9 @@ fn dispatch_cli(cmd: &str, rest: &[OsString], protect_originals: bool) -> ExitCo
         "sync-resolve" if matches!(inv.params.get("action"), Some("list" | "show")) => {
             icatalog_engine::Context::open_read_only(&inv.catalogue)
         }
+        "collection" if inv.params.get("action") == Some("preview-smart") => {
+            icatalog_engine::Context::open_read_only(&inv.catalogue)
+        }
         "folder" if matches!(inv.params.get("action"), Some("list" | "pending")) => {
             icatalog_engine::Context::open_read_only(&inv.catalogue)
         }
@@ -140,6 +143,9 @@ fn dispatch_cli(cmd: &str, rest: &[OsString], protect_originals: bool) -> ExitCo
                     && inv.params.get("confirm").is_none()) =>
         {
             icatalog_engine::Context::open_read_only(&inv.catalogue)
+        }
+        "previews" if inv.params.get("expected-catalogue-id").is_some() => {
+            icatalog_engine::Context::open_current(&inv.catalogue)
         }
         _ => icatalog_engine::Context::open_existing(&inv.catalogue),
     };

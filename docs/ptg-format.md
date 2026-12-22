@@ -74,9 +74,12 @@ PNG decoding, white-background composition and JPEG generation are reused.
 
 These are component bounds, not process isolation or a total time/memory bound.
 Errors preserve the last good catalogue data through the existing commands.
-Generator 3, schema v8 and sync protocol v2 stay unchanged because PTG files
-were previously skipped. Other versions and native NAS/browser qualification
-remain outstanding.
+Adding support for previously skipped PTG files required no generator,
+schema or sync protocol change. Other versions need more evidence.
+
+[D121](development.md#current-platform-qualification-d121) covered native
+x86-64 and ARM64 NAS builds and synthetic tests. Real-library testing on NAS
+and browser qualification remain open.
 
 ## Verification
 

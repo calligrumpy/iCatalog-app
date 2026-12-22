@@ -10,6 +10,7 @@ use std::thread::JoinHandle;
 pub struct Worker {
     handle: Option<JoinHandle<Result<Outcome>>>,
     pub(super) annotation_edit: bool,
+    pub(super) removing_previews: bool,
     edit_generations: Arc<Mutex<Option<EditGenerations>>>,
     progress: std::sync::Arc<std::sync::Mutex<Option<icatalog_engine::SyncProgress>>>,
     scan_progress: Arc<Mutex<Option<icatalog_engine::ScanProgress>>>,
@@ -81,22 +82,28 @@ pub(crate) fn open_initialized_existing(path: &Path) -> Result<Context> {
 impl Worker {
     #[cfg(test)]
     pub(crate) fn blocked_for_test(release: std::sync::mpsc::Receiver<()>) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
         Self {
             handle: Some(std::thread::spawn(move || {
                 let _ = release.recv();
+                if worker_cancel.load(Ordering::Relaxed) {
+                    return Err(EngineError::Cancelled);
+                }
                 Ok(Outcome::Text("test worker finished".into()))
             })),
             progress: LatestProgress::default().0,
             scan_progress: LatestScanProgress::default().0,
-            cancel: Arc::new(AtomicBool::new(false)),
+            cancel,
             cancellable: true,
             annotation_edit: false,
+            removing_previews: false,
             edit_generations: Arc::new(Mutex::new(None)),
         }
     }
 
     pub fn start(path: PathBuf, id: String, params: Params) -> std::io::Result<Self> {
-        Self::start_with_media_protection(path, id, params, false)
+        Self::start_with_media_protection(path, id, params, false, None)
     }
 
     pub fn start_with_media_protection(
@@ -104,6 +111,7 @@ impl Worker {
         id: String,
         params: Params,
         media_read_only: bool,
+        expected_file: Option<icatalog_engine::CatalogueFileIdentity>,
     ) -> std::io::Result<Self> {
         let progress = LatestProgress::default();
         let progress_sink = progress.clone();
@@ -113,9 +121,11 @@ impl Worker {
         let cancel_for_thread = cancel.clone();
         let source_action = (id == "source").then(|| params.get("action")).flatten();
         let cancellable = matches!(id.as_str(), "import" | "update" | "describe")
-            || source_action == Some("relink");
+            || source_action == Some("relink")
+            || (id == "previews" && params.get("action") == Some("generate"));
         let source_inspection = matches!(source_action, Some("list" | "show"));
         let annotation_edit = id == "edit";
+        let removing_previews = id == "previews" && params.get("action") == Some("remove");
         let edit_generations = Arc::new(Mutex::new(None));
         let generations_for_thread = Arc::clone(&edit_generations);
         let handle = std::thread::Builder::new()
@@ -129,6 +139,21 @@ impl Worker {
                 let mut context = match id.as_str() {
                     "clone" => Context::for_destination(path)?,
                     "init" => Context::open(path)?,
+                    "previews" | "describe"
+                        if removing_previews || params.get("action") == Some("generate") =>
+                    {
+                        let current = Context::open_current(&path)?;
+                        // A copy can have the same catalogue ID, generation and asset UIDs.
+                        if expected_file.is_none()
+                            || current.opened_catalogue_identity() != expected_file
+                        {
+                            return Err(EngineError::BadParam(
+                                "catalogue changed at this path. Reopen it before trying again."
+                                    .into(),
+                            ));
+                        }
+                        current
+                    }
                     _ if read_only => Context::open_read_only(&path)?,
                     _ => open_initialized_existing(&path)?,
                 };
@@ -188,6 +213,7 @@ impl Worker {
             cancel,
             cancellable,
             annotation_edit,
+            removing_previews,
             edit_generations,
         })
     }

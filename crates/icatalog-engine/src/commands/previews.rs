@@ -1,6 +1,10 @@
 use super::is_initialised;
 use super::scan::{read_source, MAX_FILE};
-use crate::{Command, Context, EngineError, Outcome, ParamSpec, Params, Result};
+use crate::{
+    Command, Context, EngineError, Outcome, ParamSpec, Params, PreviewGeneration, Result,
+    ScanPhase, ScanProgress,
+};
+use icatalog_catalog::{Asset, AssetQuery};
 
 pub(crate) struct Previews;
 impl Command for Previews {
@@ -11,18 +15,65 @@ impl Command for Previews {
         "Generate and manage catalogue previews"
     }
     fn params(&self) -> &'static [ParamSpec] {
-        &[ParamSpec {
-            name: "action",
-            required: true,
-            positional: true,
-            doc: "status | generate | external | embed; generation uses stored media paths",
-        }]
+        &[
+            ParamSpec {
+                name: "action",
+                required: true,
+                positional: true,
+                doc: "status | generate | remove | external | embed; generation uses stored media paths",
+            },
+            ParamSpec {
+                name: "assets",
+                required: false,
+                positional: false,
+                doc: "generate or remove: comma-separated asset IDs (generate defaults to all)",
+            },
+            ParamSpec {
+                name: "asset-uids",
+                required: false,
+                positional: false,
+                doc: "generate or remove: expected asset UIDs as a JSON array in assets order",
+            },
+            ParamSpec {
+                name: "expected-catalogue-id",
+                required: false,
+                positional: false,
+                doc: "generate or remove: require this catalogue identity",
+            },
+            ParamSpec {
+                name: "all",
+                required: false,
+                positional: false,
+                doc: "remove only: pass true instead of --assets to remove all stored previews",
+            },
+            ParamSpec {
+                name: "expected-generation",
+                required: false,
+                positional: false,
+                doc: "remove only: require this catalogue generation",
+            },
+        ]
     }
     fn enabled(&self, ctx: &Context) -> bool {
         is_initialised(ctx)
     }
     fn run(&self, ctx: &mut Context, p: &Params) -> Result<Outcome> {
         let action = p.require("action")?;
+        if action != "remove" && (p.get("all").is_some() || p.get("expected-generation").is_some())
+        {
+            return Err(EngineError::BadParam(
+                "all and expected-generation are only valid for preview removal".into(),
+            ));
+        }
+        if !matches!(action, "generate" | "remove")
+            && ["assets", "asset-uids", "expected-catalogue-id"]
+                .iter()
+                .any(|name| p.get(name).is_some())
+        {
+            return Err(EngineError::BadParam(
+                "preview selection and catalogue identity require generate or remove".into(),
+            ));
+        }
         if action == "status" {
             return Ok(Outcome::text(format!(
                 "previews: {}; {} referenced blobs",
@@ -30,13 +81,21 @@ impl Command for Previews {
                 ctx.catalog().preview_hashes()?.len()
             )));
         }
-        if !matches!(action, "generate" | "external" | "embed") {
+        if !matches!(action, "generate" | "remove" | "external" | "embed") {
             return Err(EngineError::BadParam(
-                "previews action must be status, generate, external or embed".into(),
+                "previews action must be status, generate, remove, external or embed".into(),
+            ));
+        }
+        if ctx.is_read_only() {
+            return Err(EngineError::Unsupported(
+                "this catalogue is read-only".into(),
             ));
         }
         if ctx.catalog().is_replica()? {
-            return Err(EngineError::Unsupported("generate or convert previews on the server or a standalone catalogue; replicas fetch previews with sync --preview".into()));
+            return Err(EngineError::Unsupported("generate, remove or convert previews on the server or a standalone catalogue; replicas fetch previews with sync --preview".into()));
+        }
+        if action == "remove" {
+            return remove(ctx, p);
         }
         if action != "generate" {
             let mode = if action == "embed" {
@@ -61,74 +120,187 @@ impl Command for Previews {
             ctx.catalog().prune_unreferenced_preview_blobs()?;
             return Ok(Outcome::text(format!("previews stored {mode}")));
         }
-        let assets = ctx.catalog().query_assets(&Default::default())?;
-        let mode = ctx.catalog().preview_mode()?;
-        let (mut generated, mut cached, mut failed) = (0usize, 0usize, 0usize);
-        for asset in assets {
-            if let Some(p) = ctx.catalog().preview(asset.id)? {
-                if current_generator(ctx, &p)?
-                    && Some(p.source_hash.as_str()) == asset.content_hash.as_deref()
-                    && crate::previews::read_recoverable(ctx.catalog(), ctx.path(), &p.hash)?
-                        .is_some()
-                {
-                    cached += 1;
-                    continue;
-                }
-            }
-            // Media paths are catalogued data, explicitly used only by Generate.
-            let Some(bytes) = read_original(&asset.path) else {
-                failed += 1;
-                continue;
-            };
-            let source_hash = icatalog_media::content_hash(&bytes);
-            if asset
-                .content_hash
-                .as_ref()
-                .is_some_and(|h| h != &source_hash)
-            {
-                failed += 1;
-                continue;
-            }
-            let orientation = ctx
-                .catalog()
-                .asset_meta(asset.id)?
-                .and_then(|m| m.orientation);
-            let preview = match icatalog_media::prepare_media_with_orientation(
-                &bytes,
-                asset.format.as_deref().unwrap_or_default(),
-                1920,
-                orientation,
-            ) {
-                Ok(prepared) => prepared.thumbnail,
-                Err(_) => {
-                    failed += 1;
-                    continue;
-                }
-            };
-            let hash = crate::previews::hash(&preview.bytes);
-            crate::previews::store(ctx.catalog(), ctx.path(), &hash, &preview.bytes, &mode)?;
-            ctx.catalog().store_preview(&icatalog_catalog::Preview {
-                asset_id: asset.id,
-                hash: hash.clone(),
-                width: preview.width,
-                height: preview.height,
-                source_hash,
-            })?;
-            ctx.catalog()
-                .insert_metadata_raw(&icatalog_catalog::MetadataRaw {
-                    asset_id: asset.id,
-                    scheme: "preview_generator".into(),
-                    key: "jpeg".into(),
-                    seq: 0,
-                    value: format!("{}:{hash}", icatalog_media::GENERATOR_VERSION).into_bytes(),
-                })?;
-            generated += 1;
-        }
-        ctx.catalog().prune_unreferenced_preview_blobs()?;
-        Ok(Outcome::text(format!(
-            "previews: generated {generated}; cached {cached}; unavailable, changed or unsupported {failed} (run update for changed media)"
-        )))
+        generate(ctx, p)
     }
+}
+
+fn targets(ctx: &Context, params: &Params) -> Result<Option<Vec<i64>>> {
+    ctx.check_cancelled()?;
+    if params.get("id").is_some() {
+        return Err(EngineError::BadParam(
+            "use assets to select previews".into(),
+        ));
+    }
+    if let Some(expected) = params.get("expected-catalogue-id") {
+        if super::require_catalogue(ctx)?.id != expected {
+            return Err(EngineError::BadParam(
+                "catalogue changed; reopen it before managing previews".into(),
+            ));
+        }
+    }
+
+    // Validate every target in the command transaction before touching original
+    // media or the external cache. Never fall back to all assets on bad input.
+    if params.get("assets").is_some() {
+        let ids = super::edit::asset_ids(params)?;
+        super::edit::verify_asset_uids(ctx, params, &ids)?;
+        if params.get("asset-uids").is_none() {
+            for &id in &ids {
+                ctx.check_cancelled()?;
+                selected_asset(ctx, id)?;
+            }
+        }
+        Ok(Some(ids))
+    } else if params.get("asset-uids").is_some() {
+        Err(EngineError::BadParam("asset-uids requires assets".into()))
+    } else {
+        Ok(None)
+    }
+}
+
+fn remove(ctx: &Context, params: &Params) -> Result<Outcome> {
+    if !matches!(
+        (params.get("all"), params.get("assets")),
+        (Some("true"), None) | (None, Some(_))
+    ) {
+        return Err(EngineError::BadParam(
+            "remove requires either --assets <ids> or --all true".into(),
+        ));
+    }
+    let selection = targets(ctx, params)?;
+    if let Some(expected) = params.get_i64("expected-generation")? {
+        if ctx.catalog().generation()? != Some(expected) {
+            return Err(EngineError::BadParam(
+                "catalogue changed; review the previews again before removing them".into(),
+            ));
+        }
+    }
+    let removed = ctx.catalog().remove_previews(selection.as_deref())?;
+    let noun = if removed == 1 { "preview" } else { "previews" };
+    Ok(Outcome::text(format!("Removed {removed} {noun}.")))
+}
+
+fn generate(ctx: &Context, params: &Params) -> Result<Outcome> {
+    let selection = targets(ctx, params)?;
+    let total = match &selection {
+        Some(ids) => i64::try_from(ids.len())
+            .map_err(|_| EngineError::BadParam("too many selected assets".into()))?,
+        None => ctx.catalog().count_assets(&Default::default())?,
+    };
+    let mode = ctx.catalog().preview_mode()?;
+    let mut summary = PreviewGeneration::default();
+    let mut progress = ScanProgress {
+        phase: ScanPhase::Processing,
+        completed: 0,
+        total: Some(
+            u64::try_from(total)
+                .map_err(|_| EngineError::Internal("invalid asset count".into()))?,
+        ),
+    };
+    ctx.report_scan_progress(progress);
+    let mut process = |asset: Asset| -> Result<()> {
+        ctx.check_cancelled()?;
+        let count = match generate_asset(ctx, &asset, &mode)? {
+            Generated::Cached => &mut summary.cached,
+            Generated::Unavailable => &mut summary.failed,
+            Generated::Created => &mut summary.generated,
+        };
+        *count = count.saturating_add(1);
+        progress.completed = progress.completed.saturating_add(1);
+        ctx.report_scan_progress(progress);
+        Ok(())
+    };
+
+    if let Some(ids) = selection {
+        for id in ids {
+            process(selected_asset(ctx, id)?)?;
+        }
+    } else {
+        // The asset order is stable for the transaction. Keep only one page in memory.
+        for offset in (0..total).step_by(512) {
+            ctx.check_cancelled()?;
+            let page = ctx.catalog().query_assets(&AssetQuery {
+                limit: Some(512),
+                offset: Some(offset),
+                ..Default::default()
+            })?;
+            for asset in page {
+                process(asset)?;
+            }
+        }
+    }
+    ctx.check_cancelled()?;
+    ctx.catalog().prune_unreferenced_preview_blobs()?;
+    ctx.check_cancelled()?;
+    Ok(Outcome::PreviewGeneration(summary))
+}
+
+fn selected_asset(ctx: &Context, id: i64) -> Result<Asset> {
+    ctx.catalog()
+        .asset(id)?
+        .ok_or_else(|| EngineError::BadParam(format!("asset {id} does not exist")))
+}
+
+enum Generated {
+    Created,
+    Cached,
+    Unavailable,
+}
+
+fn generate_asset(ctx: &Context, asset: &Asset, mode: &str) -> Result<Generated> {
+    if let Some(p) = ctx.catalog().preview(asset.id)? {
+        if current_generator(ctx, &p)?
+            && Some(p.source_hash.as_str()) == asset.content_hash.as_deref()
+            && crate::previews::read_recoverable(ctx.catalog(), ctx.path(), &p.hash)?
+                .is_some_and(|bytes| super::preview::matches_header(&p, &bytes))
+        {
+            return Ok(Generated::Cached);
+        }
+    }
+    // Media paths are catalogued data, explicitly used only by Generate.
+    let Some(bytes) = read_original(&asset.path) else {
+        return Ok(Generated::Unavailable);
+    };
+    let source_hash = icatalog_media::content_hash(&bytes);
+    if asset
+        .content_hash
+        .as_ref()
+        .is_some_and(|h| h != &source_hash)
+    {
+        return Ok(Generated::Unavailable);
+    }
+    let orientation = ctx
+        .catalog()
+        .asset_meta(asset.id)?
+        .and_then(|m| m.orientation);
+    let preview = match icatalog_media::prepare_media_with_orientation(
+        &bytes,
+        asset.format.as_deref().unwrap_or_default(),
+        1920,
+        orientation,
+    ) {
+        Ok(prepared) => prepared.thumbnail,
+        Err(_) => return Ok(Generated::Unavailable),
+    };
+    ctx.check_cancelled()?;
+    let hash = crate::previews::hash(&preview.bytes);
+    crate::previews::store(ctx.catalog(), ctx.path(), &hash, &preview.bytes, mode)?;
+    ctx.catalog().store_preview(&icatalog_catalog::Preview {
+        asset_id: asset.id,
+        hash: hash.clone(),
+        width: preview.width,
+        height: preview.height,
+        source_hash,
+    })?;
+    ctx.catalog()
+        .insert_metadata_raw(&icatalog_catalog::MetadataRaw {
+            asset_id: asset.id,
+            scheme: "preview_generator".into(),
+            key: "jpeg".into(),
+            seq: 0,
+            value: format!("{}:{hash}", icatalog_media::GENERATOR_VERSION).into_bytes(),
+        })?;
+    Ok(Generated::Created)
 }
 
 pub(super) fn current_generator(

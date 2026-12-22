@@ -22,14 +22,24 @@ filename or SQLite header alone is not a catalogue identity check.
 - Every migration has a round-trip test on synthetic data; a never-panic test feeds corrupt or truncated files.
 - Back up before migrating a user catalogue (**Open**: exact mechanism).
 
-Engine command writes are grouped in a single deferred transaction (D23), with rollback on error, panic or failed commit. This does not change the schema version. Direct catalogue CRUD callers manage their own transaction boundaries.
+Most engine commands run in one SQLite transaction (D23). Dispatch uses
+`BEGIN IMMEDIATE` on writable connections for import, update, refresh, source
+rename, confirmed relink and forget, and folder operations that change or
+recover files (including cancel). Resumable `describe generate` takes a
+deferred selection snapshot and uses a separate immediate transaction for
+each result (D163). Other commands use `BEGIN DEFERRED`.
+A command error, panic or failed commit rolls back uncommitted SQL writes.
+An original may already have moved, and journal cleanup can fail after commit.
+[Check pending operations](development.md#organise-originals-on-disk-d146)
+before retrying. Direct catalogue CRUD callers manage their own transactions.
 
 Sync recovery uses a separate bounded `<catalogue>.sync-state.sqlite`
-companion journal (D99) for its required-sync latch, conflict drafts and field
-choices, and interrupted-replacement stage/digest/backup details. It is not
-part of the catalogue schema, does not change the schema version, and does not
-travel in catalogue snapshots. Its recovery records are bound to the catalogue
-identity.
+companion journal for its required-sync latch, conflict drafts and field choices,
+and interrupted-replacement stage/digest/backup details (D99). Before upload,
+the client records the affected entity keys against the current replica
+baseline so a retry can detect local undos after a lost reply (D172). This
+journal stays local to the client, outside the catalogue schema and downloaded
+snapshots. Its recovery records are bound to the catalogue identity.
 
 Smart rule and Collection name updates write only when values change (D90).
 An identical save therefore does not advance catalogue generation or a
@@ -57,7 +67,7 @@ CREATE TABLE schema_migrations (
 CREATE TABLE source (
   id              INTEGER PRIMARY KEY,
   kind            TEXT NOT NULL DEFAULT 'local',   -- local | optical | removable | network
-  label           TEXT NOT NULL,                   -- import root's directory name
+  label           TEXT NOT NULL,                   -- editable, initially the root name or path
   identity        TEXT NOT NULL UNIQUE,            -- absolute import-root path (see D21)
   last_mount_path TEXT,                            -- where it was last seen
   last_seen_utc   TEXT,                            -- ISO-8601
@@ -82,11 +92,11 @@ CREATE TABLE asset (
   id          INTEGER PRIMARY KEY,
   uid         TEXT NOT NULL UNIQUE,    -- stable asset identity, assigned once on import (D147)
   folder_id   INTEGER REFERENCES folder(id),
-  path        TEXT NOT NULL,           -- normalised POSIX, not unique (D10)
+  path        TEXT NOT NULL,           -- absolute native UTF-8 path for imports, not unique (D10)
   path_raw    BLOB,                    -- original legacy bytes
   name        TEXT NOT NULL,
   name_raw    BLOB,
-  format      TEXT,                    -- 4cc from legacy import
+  format      TEXT,                    -- detected media format for native imports
   file_size   INTEGER,
   width       INTEGER,
   height      INTEGER,
@@ -100,7 +110,7 @@ CREATE TABLE asset (
 CREATE TABLE thumbnail (
   asset_id    INTEGER NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
   size_class  INTEGER NOT NULL,
-  source      TEXT NOT NULL,   -- legacy_ivc_jfif | legacy_ivc_pict | exif_ifd1 | mpf_preview | raw_preview | psd_resource | rendered
+  source      TEXT NOT NULL,   -- provenance, see "Thumbnail sources" below
   format      TEXT NOT NULL,   -- e.g. jpeg
   width       INTEGER NOT NULL,
   height      INTEGER NOT NULL,
@@ -252,14 +262,14 @@ such as Greek sigma and expansions such as ß/ss. These changes need no migratio
 
 `replica_base` contains the last accepted server generation and a bounded binary baseline of user-editable values/revisions (codec in `icatalog-sync::delta`). It is established in a verified download before replacement, or before initial publication by `clone` (D45). Cloned replicas can immediately upload their first user edits; only manually seeded/untracked copies need the backup-first initial sync. Its presence identifies a replica; no manual mode flag or baseline sidecar is needed. Triggers reject media/metadata/source/folder/preview-setting writes on replicas. Rating/label edits update an existing annotation row while preserving any server-owned caption, headline, creator and copyright; inserting or changing that text on a replica remains forbidden. Collection edits, including deletion (D125), remain available. This baseline replaces D19 fingerprint markers, which are ignored on upgrade. First v2 sync backs up the previous local state and establishes the server baseline without uploading unknown local edits.
 
-Previews default to embedded bytes. External mode records the same hash and reference but stores bytes in `previews/<sha>.jpg` beside the catalogue. JPEG generation is explicit through the engine, using a 1920-pixel maximum long edge and existing media decoding/orientation. Source content-hash changes remove stale references. Generate and conversion commands remove unreferenced preview blobs transactionally, retaining blobs shared by another asset (D67). Conversion verifies all referenced bytes before committing; external files are retained. Grid thumbnails keep their existing embedded representation. Generation/cache reads and writes are bounded; SHA-256 verification and filesystem storage live in the engine/media layers. Full protocol, safety and CLI behavior: `docs/sync.md`.
+Previews default to embedded bytes. External mode records the same hash and reference but stores bytes in `previews/<sha>.jpg` beside the catalogue. JPEG generation is explicit through the engine, using a 1920-pixel maximum long edge and existing media decoding/orientation. Source content-hash changes remove stale references. D168 removal deletes the targeted `preview` rows and their `preview_generator` metadata. Generation, removal and conversion prune unreferenced preview blobs transactionally, retaining blobs shared by another asset (D67). Conversion verifies all referenced bytes before committing; external files are retained. Grid thumbnails keep their existing embedded representation. Generation/cache reads and writes are bounded; SHA-256 verification and filesystem storage live in the engine/media layers. Full protocol, safety and CLI behavior: `docs/sync.md`.
 
 Notes (**Proposed**, per D8):
 
-- **Thumbnail sources:** `legacy_ivc_jfif`, `legacy_ivc_pict`, `exif_ifd1`, `mpf_preview`, `raw_preview`, `psd_resource`, `rendered`. Legacy embedded JPEGs are stored unchanged, never re-encoded.
+- **Thumbnail sources.** For current values see [generator metadata](#craft-generator-invalidation-d105-no-migration). Proposed sources include `legacy_ivc_jfif`, `legacy_ivc_pict`, `exif_ifd1` and `mpf_preview`. The proposed legacy importer would retain embedded JPEGs unchanged.
 - **`metadata_raw` rows:** EXIF as one blob, XMP as one packet, IPTC one row per field, `ex??` one row per block. Legacy `tail_blocks` go to scheme `ivc_tail`. Changed-media Update replaces the `xmp_packet` scheme from the new source bytes and removes it when the replacement has no XMP (D80); user annotations remain separate.
 - **Source colour display data (D32, EXISTS):** `metadata_raw` scheme `image_info`, keys `color_model` and `icc_profile`, `seq=0`, contain UTF-8 model/profile descriptions from supported source image headers/ICC data. Empty values mean unavailable; both rows are replaced together during import/changed-file Update, so lost profiles clear. Update fills absent rows in older entries, retaining unchanged thumbnail bytes and asset identity. RAW entries store empty values rather than the embedded preview's colour. The existing integer `asset.color_space` is unchanged. No migration or whole ICC blob is needed; `metadata_raw_for_asset_scheme` reads one scheme without loading unrelated binary packets.
-- **Legacy `pict`:** raw bytes are retained only for items with no extracted JPEG, so the PICT decoder (in `ivc`) can fill the thumbnail later.
+- **Legacy `pict` (planned).** Retain raw PICT bytes for items without an embedded JPEG so a future pixmap decoder can generate a thumbnail.
 - **User annotations** (keywords, rating, label, caption) are authoritative and stored separately from extracted metadata. Merge/display order: EXIF, then IPTC fills gaps, then XMP overrides, then the user's edit wins.
 - **Sources and folders (v4, D21):** `import` makes the import root a `source` (`identity` = its absolute path) and mirrors the directory tree below it into `folder` rows keyed by `(source_id, path)`. Each asset's `folder_id` points at the folder for its own directory. `--kind` declares `optical`/`removable`/`network`; detection by volume identity is **Open**. `update` treats a source whose `last_mount_path` is absent as **offline**: it neither scans it nor marks its assets missing.
 - **On-disk folder changes (D146):** the engine updates existing folder paths
@@ -331,7 +341,7 @@ text alone. Smart Collection text rules continue to match filename/path.
 - **Path normalisation:** separators (legacy Mac paths versus POSIX/Windows), case, Unicode normalisation, and the rule that a catalogued path is never trusted to stay inside a directory (**Decided** in golden rules; representation **Open**).
 - Stable asset UIDs are used by D20 sync and preserved when a whole source is relinked (D143). Detecting individual files moved within a source remains open.
 - **Source identity:** the absolute import-root path. D143 relinks a moved root by updating its identity and mount path in place while preserving the source ID. Automatic volume UUID/label detection remains **Open**.
-- `size_class` (long edge in pixels, grid = 256), `source` (`"rendered"`), `derived_from` (`"<file_size>:<mtime>"`) and `content_hash` (`"sha256:<hex>"`) are **RESOLVED per D13**. New imports use a random 128-bit `asset.uid` prefixed with `asset:` (D147). Import and Update deduplicate by `content_hash`. Existing rows retain their original UIDs, including historical hash-based IDs (D66). Since D31, generator version 2 sets `orientation_applied` true when a valid EXIF orientation (1–8, including identity) has been applied to the thumbnail pixels. Thumbnail width/height describe the oriented pixels; asset dimensions and `asset_meta.orientation` retain source values. Missing/invalid orientation leaves pixels unchanged and the flag false. Older false-flag thumbnails use stored asset orientation at display time without a migration or rewrite. Raw-versus-decoded metadata storage is answered by D8.
+- `size_class` (long edge in pixels, grid = 256), `source` (`"rendered"` for ordinary raster images), `derived_from` (`"<file_size>:<mtime>"`) and `content_hash` (`"sha256:<hex>"`) are **RESOLVED per D13**. New imports use a random 128-bit `asset.uid` prefixed with `asset:` (D147). Import and Update deduplicate by `content_hash`. Existing rows retain their original UIDs, including historical hash-based IDs (D66). Since D31, generator version 2 sets `orientation_applied` true when a valid EXIF orientation (1–8, including identity) has been applied to the thumbnail pixels. Thumbnail width/height describe the oriented pixels; asset dimensions and `asset_meta.orientation` retain source values. Missing/invalid orientation leaves pixels unchanged and the flag false. Older false-flag thumbnails use stored asset orientation at display time without a migration or rewrite. Raw-versus-decoded metadata storage is answered by D8.
 
 ## 5. Test requirements
 
@@ -346,7 +356,18 @@ fast path. Stored preview generation records `metadata_raw` scheme
 `preview_generator`, key `jpeg`, seq 0, UTF-8 value
 `<generator-version>:<preview-hash>`. It complements the unchanged source hash
 and verified stored blob; absent/older/mismatched markers cause regeneration.
-`thumbnail.source` keeps existing values: `raw_preview` for embedded RAW images,
-`psd_resource` for Photoshop thumbnail resources and `rendered` for other paths.
+
+`thumbnail.source` records how the media adapter obtained the thumbnail.
+
+| Value | Origin |
+|---|---|
+| `raw_preview` | Embedded RAW preview |
+| `psd_resource` | Photoshop thumbnail resource |
+| `clip_canvas_preview` | CLIP saved canvas |
+| `reb_canvas_preview` | Rebelle saved canvas |
+| `ptg_canvas_preview` | ArtRage saved canvas |
+| `procreate_quicklook` | Procreate or ProCraft QuickLook image |
+| `rendered` | Other paths, including ordinary raster decoding and RAW conversion |
+
 True source pixel dimensions remain nullable; PDF points/preview dimensions do not
 replace unknown canvas dimensions. This media preparation adds no schema or protocol change.

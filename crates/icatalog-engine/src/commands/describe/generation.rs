@@ -269,6 +269,8 @@ fn prepare(
                 Ok(image) => return Ok(Some((image, previous))),
                 Err(
                     EngineError::Unsupported(_)
+                    | EngineError::MissingPreview(_)
+                    | EngineError::InvalidPreview(_)
                     | EngineError::CorruptPreview
                     | EngineError::BadParam(_)
                     | EngineError::Io(_),

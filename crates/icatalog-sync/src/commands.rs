@@ -104,6 +104,11 @@ impl Command for SyncCheck {
             total: None,
         });
         let latched_required = ctx.sync_required()?;
+        if crate::journal::recovery_phase(ctx)?.as_deref() == Some("snapshot_ready") {
+            return Err(EngineError::Unsupported(
+                "a snapshot is pending; run sync-resolve --action recover before sync-check".into(),
+            ));
+        }
         let (row, replica, baseline, base_generation, changes) = {
             let snapshot = ctx
                 .catalog()
@@ -116,12 +121,11 @@ impl Command for SyncCheck {
                 .ok_or_else(|| EngineError::Unsupported("catalogue is not initialised".into()))?;
             let replica = ctx.catalog().is_replica()?;
             let baseline = ctx.catalog().replica_base()?;
-            let (base_generation, changes) =
-                crate::delta::pending(&row.id, baseline.as_ref(), ctx.catalog())?;
+            let changes = client::pending(ctx, &row.id, baseline.as_ref())?;
             snapshot
                 .commit()
                 .map_err(icatalog_catalog::CatalogError::from)?;
-            (row, replica, baseline, base_generation, changes)
+            (row, replica, baseline, changes.generation, changes)
         };
         if !replica {
             return Ok(Outcome::Sync(SyncOutcome::Check(SyncCheckResult {
@@ -1295,7 +1299,7 @@ impl Command for Sync {
             // Offline is deferred and reported, never fatal (docs/sync.md section 1).
             Err(SyncError::Unreachable(m)) => Ok(Outcome::Sync(SyncOutcome::Run(
                 icatalog_engine::SyncRunResult {
-                    text: format!("sync deferred: {m}"),
+                    text: format!("sync deferred: {m}. The server may have accepted edits. Retry sync and check the result."),
                     conflicts: journal_conflicts(ctx)?,
                     backup: None,
                 },

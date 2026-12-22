@@ -96,7 +96,7 @@ tasks:
       - cargo run -q -p icatalog-cli -- clone {{.CLI_ARGS}}
 
   cli:previews:
-    desc: Generate/manage previews (e.g. -- photos.sqlite generate; status/external/embed also available)
+    desc: Generate or remove previews (e.g. -- photos.sqlite remove --assets 1,2) or manage storage
     cmds:
       - cargo run -q -p icatalog-cli -- previews {{.CLI_ARGS}}
 
@@ -157,7 +157,7 @@ tasks:
       - env UPDATE_SNAPSHOTS=true cargo test --workspace --bin icatalog-ui ui_tests::visual_snapshots -- --ignored --nocapture
 
   ui:smoke:
-    desc: Native macOS menus/Settings shortcut, workspace reset, picker cancellation, rescan and Command-Q (requires desktop permissions)
+    desc: Native macOS menus/Settings shortcut, workspace reset, picker cancellation, rescan, preview generation, removal confirmation and Command-Q (requires desktop permissions)
     preconditions:
       - sh: 'test "$(uname -s)" = Darwin'
         msg: Native UI smoke tests require a logged-in macOS desktop

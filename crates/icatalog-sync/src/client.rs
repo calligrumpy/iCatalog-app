@@ -142,6 +142,9 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
         .catalogue()?
         .ok_or_else(|| SyncError::Protocol("local catalogue is not initialised".into()))?
         .id;
+    // Keep the verified descriptor until after rollback or swap. Closing it
+    // early on Unix could release the writer's process-wide SQLite locks.
+    let mut source = None;
     let result = (|| -> Result<()> {
         // Reserve the current path, which may differ from an older Context handle
         // after an interrupted replacement. Keep this reservation through every
@@ -152,6 +155,11 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
             return Err(SyncError::Integrity(
                 "catalogue at the recovery path changed while acquiring its writer reservation"
                     .into(),
+            ));
+        }
+        if journal::staged_snapshot(ctx)?.as_ref() != Some(&record) {
+            return Err(SyncError::Integrity(
+                "snapshot recovery changed while reserving the catalogue".into(),
             ));
         }
         ctx.require_no_pending_media_operation()?;
@@ -227,6 +235,13 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
             // before rename, as it does for sync. Keeping a separate SQLite handle
             // across rename prevents replacement on Windows.
             ctx.adopt_catalogue_reservation(recovery_guard, identity)?;
+            // Sibling replicas can share both ID and generation but contain
+            // different local drafts. Only replace the file we backed up.
+            if !util::matches_backup(source.insert(ctx.open_catalogue_backup_source()?), backup)? {
+                return Err(SyncError::Integrity("catalogue differs from the recovery backup; local work is preserved and the staged snapshot was not installed".into()));
+            }
+            #[cfg(windows)]
+            drop(source.take());
             ctx.replace_catalogue_file(&staged)?;
             util::sync_parent(ctx.path())?;
         } else {
@@ -235,10 +250,12 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
             let installed_generation = recovery_guard
                 .replica_base()?
                 .map(|(generation, _)| generation);
+            ctx.adopt_catalogue_reservation(recovery_guard, identity)?;
             if installed_generation != Some(record.server_generation)
-                || util::sha256_file(ctx.path())? != record.expected_digest
+                || util::sha256_reader(source.insert(ctx.open_catalogue_backup_source()?))?
+                    != record.expected_digest
             {
-                crate::journal::set_phase(ctx, "retry")?;
+                journal::finish_snapshot(ctx, name, &record.expected_digest, false)?;
                 return Err(SyncError::Integrity("sync stopped before replacing the catalogue; your local file and backup are intact; run sync again".into()));
             }
             let backup = record.backup_path.as_ref().ok_or_else(|| {
@@ -250,7 +267,6 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
                 ));
             }
             journal::verify_deleted_asset_backup(ctx, &journal::conflicts(ctx)?)?;
-            ctx.adopt_catalogue_reservation(recovery_guard, identity)?;
         }
         Ok(())
     })();
@@ -262,14 +278,9 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
             .execute_batch("ROLLBACK")
             .map_err(CatalogError::from)?;
     }
+    drop(source);
     result?;
-    if crate::journal::has_unresolved(ctx)? {
-        crate::journal::set_phase(ctx, "conflicts")?;
-        ctx.set_sync_required(true)?;
-    } else {
-        crate::journal::clear_conflicts(ctx)?;
-        ctx.set_sync_required(false)?;
-    }
+    journal::finish_snapshot(ctx, &record.staged_name, &record.expected_digest, true)?;
     // The durable digest no longer guards an interrupted replacement. Only now
     // may opening the installed catalogue migrate its schema and advance its
     // generation; a crash before this point must retain the recorded bytes.
@@ -299,6 +310,73 @@ fn reserve_recovery_writer(path: &std::path::Path) -> Result<icatalog_catalog::C
     )?)
 }
 
+pub(crate) struct Pending {
+    pub generation: i64,
+    changes: Vec<delta::Change>,
+    // Previously uploaded keys now absent from the ordinary diff. Compare
+    // against the download, never post a guessed revision for an undo.
+    reverted: Vec<delta::Change>,
+}
+
+impl Pending {
+    pub fn iter(&self) -> impl Iterator<Item = &delta::Change> {
+        self.changes.iter().chain(&self.reverted)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty() && self.reverted.is_empty()
+    }
+}
+
+pub(crate) fn pending(
+    ctx: &Context,
+    id: &str,
+    baseline: Option<&(i64, Vec<u8>)>,
+) -> Result<Pending> {
+    let (generation, changes) = delta::pending(id, baseline, ctx.catalog())?;
+    let mut keys: BTreeSet<_> = journal::upload_keys(ctx, baseline)?.into_iter().collect();
+    let mut reverted = Vec::new();
+    for change in &changes {
+        keys.remove(&change.key());
+    }
+    if !keys.is_empty() {
+        for value in delta::current(ctx.catalog())? {
+            if keys.remove(&value.key()) {
+                reverted.push(value);
+            }
+        }
+        // Created after the baseline and deleted after the POST. The local
+        // tombstone proves deletion, but cannot authorize a server delete.
+        for key in keys {
+            let Some(uid) = key.strip_prefix("collection:") else {
+                return Err(SyncError::Integrity(
+                    "pending upload has no local asset".into(),
+                ));
+            };
+            let revision = ctx
+                .catalog()
+                .collection_tombstone_revision(uid)?
+                .ok_or_else(|| {
+                    SyncError::Integrity(
+                        "pending upload has no local Collection or tombstone".into(),
+                    )
+                })?;
+            reverted.push(delta::Change {
+                base_revision: Some(revision),
+                value: delta::Value::CollectionDeletion {
+                    uid: uid.to_owned(),
+                    revision,
+                },
+            });
+        }
+    }
+    Ok(Pending {
+        generation,
+        changes,
+        reverted,
+    })
+}
+
 fn sync_locked(
     ctx: &mut Context,
     t: &dyn Transport,
@@ -307,20 +385,22 @@ fn sync_locked(
 ) -> Result<SyncReport> {
     ctx.verify_open_catalogue_path()?;
     ctx.require_no_pending_media_operation()?;
+    // Recheck after reserving the writer, including for direct sync_once callers.
+    let phase = journal::recovery_phase(ctx)?;
+    if phase.as_deref() == Some("snapshot_ready") {
+        return Err(SyncError::Protocol(
+            "a snapshot is pending; resume sync recovery first".into(),
+        ));
+    }
     let recovery = journal::conflicts(ctx)?;
-    if recovery
-        .iter()
-        .any(|item| matches!(item.server, RecoveryValue::DeletedAsset { .. }))
-    {
-        match journal::recovery_phase(ctx)?.as_deref() {
+    if !recovery.is_empty() {
+        match phase.as_deref() {
             Some("applied") => {
                 journal::verify_deleted_asset_backup(ctx, &recovery)?;
             }
-            // A failed swap can be retried while the original draft is still
-            // present in the active replica.
             Some("retry") => journal::verify_deleted_asset_drafts(ctx.catalog(), &recovery)?,
             _ => return Err(SyncError::Protocol(
-                "unresolved deleted asset conflicts are stored; review them with sync-resolve and apply your choices".into(),
+                "unresolved sync conflicts are stored; review them with sync-resolve and apply your choices".into(),
             )),
         }
     }
@@ -341,13 +421,14 @@ fn sync_locked(
         ));
     }
     let baseline = ctx.catalog().replica_base()?;
-    let (base_generation, changes) = delta::pending(&row.id, baseline.as_ref(), ctx.catalog())?;
+    let pending = pending(ctx, &row.id, baseline.as_ref())?;
+    let base_generation = pending.generation;
     if baseline.is_some() && remote.generation < base_generation {
         return Err(SyncError::Protocol(
             "server generation moved backwards; refusing to replace the local catalogue".into(),
         ));
     }
-    if baseline.is_some() && remote.generation == base_generation && changes.is_empty() {
+    if baseline.is_some() && remote.generation == base_generation && pending.is_empty() {
         crate::journal::clear_conflicts(ctx)?;
         ctx.set_sync_required(false)?;
         return Ok(SyncReport {
@@ -366,14 +447,21 @@ fn sync_locked(
     let mut sent_bytes = 0;
     let mut conflicts = Vec::new();
     let mut minimum_generation = remote.generation;
-    if !changes.is_empty() {
+    if !pending.changes.is_empty() {
         ctx.report_progress(icatalog_engine::SyncProgress {
             phase: icatalog_engine::SyncPhase::Uploading,
             completed: None,
             total: None,
         });
         ctx.verify_open_catalogue_path()?;
-        let body = delta::encode(&row.id, &changes)?;
+        let body = delta::encode(&row.id, &pending.changes)?;
+        let base_state = baseline.as_ref().ok_or_else(|| {
+            SyncError::Integrity("cannot upload without a replica baseline".into())
+        })?;
+        // Record the union before POST, even on a second failed attempt.
+        // A lost response or a failed pull can follow a successful commit.
+        let keys: Vec<_> = pending.iter().map(delta::Change::key).collect();
+        journal::remember_upload(ctx, base_state, &keys)?;
         let resp = t.post(&join(base, "/annotations"), &body)?;
         if resp.status != 200 {
             return Err(resp.status_error("POST /annotations"));
@@ -384,7 +472,7 @@ fn sync_locked(
                 "edit response generation moved backwards".into(),
             ));
         }
-        let sent: BTreeSet<_> = changes.iter().map(|c| c.key()).collect();
+        let sent: BTreeSet<_> = pending.changes.iter().map(|c| c.key()).collect();
         let mut seen = BTreeSet::new();
         if returned
             .iter()
@@ -442,7 +530,19 @@ fn sync_locked(
     // Windows cannot rename the staged source while its SQLite handle is open.
     // Only owned values escape the scope above; keep the local writer reservation
     // unchanged until Context closes it immediately before atomic replacement.
-    let local_changes: BTreeMap<_, _> = changes.into_iter().map(|v| (v.key(), v)).collect();
+    let mut local_changes: BTreeMap<_, _> =
+        pending.changes.into_iter().map(|v| (v.key(), v)).collect();
+    for local in pending.reverted {
+        let key = local.key();
+        let agreed = match server_current.get(&key) {
+            Some(server) => local.same_value(server),
+            None => matches!(local.value, delta::Value::CollectionDeletion { .. }),
+        };
+        if !agreed {
+            conflicts.push(key.clone());
+            local_changes.insert(key, local);
+        }
+    }
     // An upload may succeed just before the server deletes the asset. Review
     // that absence too if the downloaded snapshot no longer contains its UID.
     let reported: BTreeSet<_> = conflicts.iter().cloned().collect();
@@ -459,9 +559,7 @@ fn sync_locked(
     let mut durable_conflicts = Vec::new();
     for key in &conflicts {
         let local = local_changes.get(key).ok_or_else(|| {
-            SyncError::Integrity(
-                "server returned a conflict for an edit that was not uploaded".into(),
-            )
+            SyncError::Integrity("sync conflict is missing its local draft".into())
         })?;
         let server = match (server_current.get(key), &local.value) {
             (Some(server), _) => RecoveryValue::Change(server.clone()),
@@ -550,13 +648,7 @@ fn sync_locked(
             backup: backup.clone(),
         }
     };
-    if !conflicts.is_empty() {
-        crate::journal::set_phase(ctx, "conflicts")?;
-        ctx.set_sync_required(true)?;
-    } else {
-        crate::journal::clear_conflicts(ctx)?;
-        ctx.set_sync_required(false)?;
-    }
+    journal::finish_snapshot(ctx, staged_name, &expected_digest, true)?;
     ctx.resume_after_sync_recovery()?;
     ctx.report_progress(icatalog_engine::SyncProgress {
         phase: icatalog_engine::SyncPhase::Complete,
@@ -716,6 +808,7 @@ mod replacement_tests {
     fn recovery_rejects_changed_current_path_despite_an_old_context_handle() {
         for (replacement_id, generation, message) in [
             ("original", 2, "catalogue changed"),
+            ("original", 0, "differs from the recovery backup"),
             ("different", 0, "different catalogue"),
         ] {
             let directory = tempfile::tempdir().unwrap();
@@ -745,6 +838,10 @@ mod replacement_tests {
             let catalog = icatalog_catalog::Catalog::open(&replacement).unwrap();
             catalog
                 .insert_catalogue(replacement_id, "2026-01-01T00:00:00Z")
+                .unwrap();
+            catalog
+                .connection()
+                .execute("INSERT INTO collection(name) VALUES('Sibling draft')", [])
                 .unwrap();
             catalog.set_generation(generation).unwrap();
             drop(catalog);

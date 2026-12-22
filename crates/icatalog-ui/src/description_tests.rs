@@ -429,10 +429,12 @@ fn collection_menu_requires_the_collection_that_was_shown() {
 fn whole_catalogue_generation_rejects_a_replaced_file() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([1100.0, 720.0]);
-    h.get_by_label("File").click();
+    h.get_by_label("Catalogue").click();
     h.run_steps(3);
-    let replacement = Fixture::new();
-    std::fs::rename(replacement.path(), fixture.path()).unwrap();
+    // A copy retains the catalogue ID, asset UIDs and generation.
+    let replacement = fixture.dir.path().join("copy.icatalog");
+    std::fs::copy(fixture.path(), &replacement).unwrap();
+    std::fs::rename(replacement, fixture.path()).unwrap();
     h.get_by_label(descriptions::ALL).click();
     settle(&mut h);
     let result = h.state().last_scan_result.as_ref().unwrap();
@@ -483,7 +485,7 @@ fn generation_actions_use_the_session_model_for_the_requested_scope() {
     h.get_by_label("Album").click_secondary();
     h.run_steps(3);
     generate(&mut h, descriptions::GENERATE, 1);
-    h.get_by_label("File").click();
+    h.get_by_label("Catalogue").click();
     h.run_steps(3);
     generate(&mut h, descriptions::ALL, 3);
     assert_eq!(
@@ -493,7 +495,7 @@ fn generation_actions_use_the_session_model_for_the_requested_scope() {
 
     // A fresh launch returns to SmolVLM and skips its current description.
     let mut fresh = fixture.harness([1100.0, 720.0]);
-    fresh.get_by_label("File").click();
+    fresh.get_by_label("Catalogue").click();
     fresh.run_steps(3);
     generate(&mut fresh, descriptions::ALL, 2);
 }

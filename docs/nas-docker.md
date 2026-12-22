@@ -1,8 +1,9 @@
 # Run iCatalog in a NAS container
 
 The container runs the existing `icatalog` CLI and HTTP sync service. Each desktop
-keeps its own local catalogue and connects through **File → Connect to Server…**
-or `icatalog clone`. Clients never open the NAS SQLite file over a network share.
+keeps its own local catalogue. On a new client,
+[clone and open a replica](sync-user-guide.md#3-clone-a-local-catalogue-on-each-client).
+Clients never open the NAS SQLite file over a network share.
 
 Images can be built for Linux x86-64 (`linux/amd64`) and ARM64 (`linux/arm64`).
 There is no published container registry image yet; build locally or load an image
@@ -32,8 +33,12 @@ media and the repository are not sent to the image builder.
 The standard Compose example below uses Docker Engine; the rootless variant uses
 Podman Compose. `CARGO_TARGET_DIR` is honored;
 `ICATALOG_DOCKER_BINARY=/absolute/path/to/icatalog` can select an extracted, trusted
-NAS archive binary instead of a local build. The ELF checker requires `readelf`
-on the machine invoking `docker:build`. Neither task builds through CPU emulation.
+NAS archive binary instead of a local build. Verify the archive against its
+release `SHA256SUMS`, check out the matching release tag and confirm the
+executable's `--version` before building. The image version
+and licence notices come from the checkout. The ELF checker requires `readelf`
+on the machine invoking `docker:build` and checks architecture and static linkage.
+Neither task builds through CPU emulation.
 
 To transfer an image from another Linux builder of the same architecture:
 
@@ -63,8 +68,9 @@ configuration. For scripts, use `podman compose` directly. See
 [Podman's Compose instructions](https://docs.podman.io/en/latest/markdown/podman-compose.1.html)
 for provider setup.
 
-Use the published x86-64 NAS archive, or build the static CLI as above. After
-extracting the archive's `icatalog` executable, build the image from the repo root:
+Build the static CLI as above or extract `icatalog` from the published x86-64
+NAS archive. For the archive, [match the checkout to the release](#build-the-image),
+then build from the repository root.
 
 ```sh
 ICATALOG_CONTAINER_ENGINE=podman ICATALOG_DOCKER_BINARY=/absolute/path/to/icatalog \
@@ -121,10 +127,11 @@ then use `start`. These previews persist under the catalogue directory.
 `podman-compose` 1.0.6 tries to create a second container when `up -d` follows
 `stop`; `start` resumes the existing container.
 
-Allow port 8080 through the VM and Proxmox firewalls for trusted clients, then
-use `http://192.168.1.20:8080` in **File → Connect to Server…** with a new local
-`.icatalog` file. Use **File → Sync…** after edits. This example has no HTTPS or
-authentication: do not expose its port to the public internet. Configure TLS
+Allow port 8080 through the VM and Proxmox firewalls for trusted clients. Use
+`http://192.168.1.20:8080` to [clone and open a local replica](sync-user-guide.md#3-clone-a-local-catalogue-on-each-client).
+**Server → Connect to Server…** requires an editable catalogue already open.
+Use **Server → Sync…** after edits. This example has no HTTPS or authentication.
+Keep its port off the public internet. Configure TLS
 and a token as described below before protected remote access. On SELinux hosts,
 assign suitable bind-mount labels for the catalogue and media directories.
 Rootless Podman restart behavior after a VM reboot depends on its systemd setup;
@@ -180,14 +187,16 @@ The preview steps are optional. The whole catalogue directory is persistent,
 including `previews/<sha>.jpg`. Startup never initializes a missing catalogue;
 `serve` reports an error without creating a SQLite file. `init` remains explicit.
 
-To use an existing authoritative catalogue, stop all writers, preserve a backup,
-and copy the catalogue and its external `previews` directory into the mounted data
-directory. The established Compose example uses `catalogue.sqlite` for existing
-deployments. For a new `.icatalog` file, change the Compose command and the
-maintenance paths to the same name. Stored media paths are not rewritten: an
-existing catalogue that references `/srv/photos` needs its media bind target kept
-at `/srv/photos`, or media reimported into a new catalogue using `/media`. Keep
-those targets stable across container updates.
+For an existing authoritative catalogue, follow the
+[safe copy procedure](development.md#copy-an-authoritative-catalogue) on the
+original machine to back up the directory and resolve interrupted writes or file
+moves. Copy the closed catalogue and its external `previews` directory into the
+mounted data directory. Compose defaults to `catalogue.sqlite`. If you use another
+name, set `ICATALOG_CATALOGUE_FILE` and use the same name in maintenance commands.
+
+Copying preserves stored media paths. If the catalogue references `/srv/photos`,
+keep the media bind target at `/srv/photos` or reimport into a new catalogue
+using `/media`. Keep those targets stable across container updates.
 
 ## Start, connect and maintain
 
@@ -204,19 +213,26 @@ Inside the container the listener binds to `0.0.0.0:8080`; `ICATALOG_BIND` contr
 the published host interface. Omit it to retain the loopback-only default. Allow
 the selected port through the NAS firewall for trusted clients.
 
-On each desktop, connect to `http://192.168.1.20:8080` and choose a new local file.
-For CLI use:
+On each new client, [clone and open a replica](sync-user-guide.md#3-clone-a-local-catalogue-on-each-client)
+using `http://192.168.1.20:8080`. If an editable catalogue is already open,
+**Server → Connect to Server…** can clone to a new local file.
+
+For a CLI round trip, replace `ASSET_ID` with an ID from the list before editing.
 
 ```sh
 icatalog clone local.sqlite --url http://192.168.1.20:8080
-icatalog edit local.sqlite --id 1 --rating 5
+icatalog list local.sqlite
+icatalog edit local.sqlite --id ASSET_ID --rating 5
 icatalog sync local.sqlite --url http://192.168.1.20:8080
 ```
 
-Use an actual asset ID from `icatalog list local.sqlite`. See the
-[sync user guide](sync-user-guide.md) for offline edits and conflict recovery.
+See the [sync user guide](sync-user-guide.md) for offline edits and conflict recovery.
 
-For a rescan, stop the service, run the maintenance commands, then restart:
+For a rescan, stop the service, run `update` once per imported root and then
+restart. Substitute the recorded **container** path for `/media` in each run.
+For example, use `--path /srv/photos` if you kept that target. The image
+contains an empty `/media` directory even when photos are mounted elsewhere,
+so scanning the default path can miss every change.
 
 ```sh
 docker compose -f packaging/docker/compose.yml stop icatalog
@@ -247,10 +263,12 @@ the [secure sync instructions](sync-user-guide.md#secure-server-and-clients).
 Mount their directory separately from media/catalogue data, read-only, with files
 readable by the configured numeric UID. Do not bake secrets into the image.
 
-For the supplied Compose service, replace its `command` with:
+Keep the configured catalogue filename when adding the TLS and token options
+to the supplied Compose service. Use this `command` entry.
 
 ```yaml
-command: [serve, /catalogue/catalogue.sqlite, --bind, "0.0.0.0", --port, "8080",
+command: [serve, "/catalogue/${ICATALOG_CATALOGUE_FILE:-catalogue.sqlite}",
+          --bind, "0.0.0.0", --port, "8080",
           --tls-cert, /security/server-chain.pem, --tls-key, /security/server-key.pem,
           --token-file, /security/sync.token]
 ```
@@ -267,8 +285,10 @@ Add a read-only bind mount under the existing `volumes` list:
 ```
 
 Keep the existing catalogue/media mounts, numeric user, init, read-only root,
-capability restrictions and port mapping. Restart the service after changing
-configuration or rotating secrets. Clients connect to `https://<certificate-host>:<published-port>`
+capability restrictions and port mapping. Recreate the service with
+`docker compose up -d` from the service directory to apply the changed
+command and mount. Restart it after rotating secrets. Clients connect to
+`https://<certificate-host>:<published-port>`
 and select their token and, for a private CA, its public certificate. HTTPS trust
 uses bundled roots or an explicit CA file, so the scratch image does not need an
 OS certificate package. The default supplied Compose file itself stays in HTTP
@@ -277,9 +297,11 @@ mode until its command and security mount are changed.
 ## Verification
 
 `task docker:test` uses disposable generated media and catalogues, an isolated
-container network and no host-published port by default. With
-`ICATALOG_TEST_COMPOSE=1`, the same test also exercises the supplied Docker Compose
-service using an ephemeral loopback port and its isolated network. It checks
+container network and no host-published port by default. To exercise the supplied
+Compose service, set `ICATALOG_TEST_COMPOSE=1` and use the Docker CLI with Compose
+v2. Leave `ICATALOG_CONTAINER_ENGINE` unset or set it to `docker`, even when
+using Podman's Docker-compatible API. The Compose test uses an ephemeral
+loopback port and its isolated network. It checks
 startup failure without file creation, import, external-preview
 generation/fetch, originals protection, read-only mounts, non-root
 configuration, clone/edit/Collection sync, prompt signal handling and
@@ -304,8 +326,8 @@ The native x86-64/ARM64 `docker.yml` workflow builds and tests images without
 publishing to a registry. The corresponding native static CLI builds, ELF checks,
 archive extraction and catalogue creation/reopen checks passed in
 [hosted run 43113311921](https://github.com/atwright147/iCatalog/actions/runs/43113311921)
-at the same commit. Workflow artifacts are verified; NAS release publication
-and container registry publication remain separate unfinished work.
+at the same commit. Both NAS archives shipped in [v0.2.0](releases/v0.2.0.md).
+Container registry publication remains open.
 
 The TLS-enabled build at `f59b12b` passed both native architectures again on
 2026-11-13: [container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)
@@ -321,5 +343,6 @@ Implementation references: [Docker USER and exec-form ENTRYPOINT](https://docs.d
 For hosts where a container is unnecessary, the [systemd service guide](nas-service.md) provides a restricted native service and optional HTTPS configuration. D99 also passed both native architectures in [NAS run 43640244806](https://github.com/atwright147/iCatalog/actions/runs/43640244806) and [Docker/Compose run 43640244692](https://github.com/atwright147/iCatalog/actions/runs/43640244692) at `a117808` on 2026-11-14.
 
 D105 images also retain Craft dependency and embedded-font/profile notices at
-`/usr/share/licenses/icatalog/craft-libs/`. The new media dependency graph still
-requires native x86-64/ARM64 build and container qualification before release.
+`/usr/share/licenses/icatalog/craft-libs/`. The [D121 checks](development.md#current-platform-qualification-d121)
+passed native x86-64 and ARM64 musl builds, synthetic media tests and
+container lifecycle tests. Real-library benchmarking remains open.

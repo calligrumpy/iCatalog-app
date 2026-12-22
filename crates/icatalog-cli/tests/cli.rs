@@ -793,6 +793,109 @@ fn rename_both_collection_kinds_through_cli() {
 }
 
 #[test]
+fn previews_generate_accepts_selected_assets_and_retains_cli_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("selected.icatalog");
+    let name = path.to_str().unwrap();
+    assert!(icatalog(&["init", name]).status.success());
+    let ctx = icatalog_engine::Context::open_existing(&path).unwrap();
+    ctx.catalog()
+        .connection()
+        .execute(
+            "INSERT INTO asset(id,uid,path,name) VALUES(1,'one',?1,'one'),(2,'two',?2,'two')",
+            [
+                dir.path().join("one").to_str().unwrap(),
+                dir.path().join("two").to_str().unwrap(),
+            ],
+        )
+        .unwrap();
+    let id = ctx.catalog().catalogue().unwrap().unwrap().id;
+    let result = icatalog(&[
+        "previews",
+        name,
+        "generate",
+        "--assets",
+        "2",
+        "--asset-uids",
+        r#"["two"]"#,
+        "--expected-catalogue-id",
+        &id,
+    ]);
+    assert!(result.status.success(), "{}", s(&result.stderr));
+    assert_eq!(
+        s(&result.stdout).trim(),
+        "previews: generated 0; cached 0; unavailable, changed or unsupported 1 (run update for changed media)"
+    );
+    let all = icatalog(&["previews", name, "generate"]);
+    assert!(all.status.success());
+    assert!(s(&all.stdout).contains("unavailable, changed or unsupported 2"));
+    for action in ["status", "external", "embed"] {
+        assert!(!icatalog(&["previews", name, action, "--assets", "1"])
+            .status
+            .success());
+    }
+    assert_eq!(ctx.catalog().preview_mode().unwrap(), "embedded");
+}
+
+#[test]
+fn previews_remove_requires_explicit_scope_and_counts_asset_references() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("remove.icatalog");
+    let name = path.to_str().unwrap();
+    assert!(icatalog(&["init", name]).status.success());
+    let ctx = icatalog_engine::Context::open_existing(&path).unwrap();
+    ctx.catalog().connection().execute_batch(
+        "INSERT INTO asset(id,uid,path,name) VALUES(1,'one','a','a'),(2,'two','b','b'),(3,'three','c','c');
+         INSERT INTO preview_blob(hash) VALUES(lower(hex(zeroblob(32))));
+         INSERT INTO preview(asset_id, hash, width, height, source_hash)
+         SELECT id, hash, 1, 1, 'synthetic' FROM asset CROSS JOIN preview_blob;"
+    ).unwrap();
+    let generation = ctx.catalog().generation().unwrap().unwrap().to_string();
+    for args in [
+        vec!["remove"],
+        vec!["remove", "--all", "false"],
+        vec!["remove", "--all", "true", "--assets", "1"],
+        vec!["remove", "--all", "true", "--asset-uids", "[]"],
+        vec!["remove", "--assets", ""],
+        vec!["remove", "--assets", "1,9"],
+        vec![
+            "remove",
+            "--assets",
+            "1",
+            "--expected-generation",
+            "invalid",
+        ],
+        vec!["generate", "--all", "true"],
+        vec!["status", "--expected-generation", "1"],
+        vec!["external", "--all", "true"],
+        vec!["embed", "--expected-generation", "1"],
+    ] {
+        let mut command = vec!["previews", name];
+        command.extend(args);
+        assert!(!icatalog(&command).status.success(), "{command:?}");
+    }
+    let selected = icatalog(&[
+        "previews",
+        name,
+        "remove",
+        "--assets",
+        "1",
+        "--asset-uids",
+        r#"["one"]"#,
+        "--expected-generation",
+        &generation,
+    ]);
+    assert!(selected.status.success(), "{}", s(&selected.stderr));
+    assert_eq!(s(&selected.stdout).trim(), "Removed 1 preview.");
+    assert!(ctx.catalog().preview(1).unwrap().is_none());
+    assert!(ctx.catalog().preview(2).unwrap().is_some());
+    let all = icatalog(&["previews", name, "remove", "--all", "true"]);
+    assert!(all.status.success(), "{}", s(&all.stderr));
+    assert_eq!(s(&all.stdout).trim(), "Removed 2 previews.");
+    assert!(ctx.catalog().preview_hashes().unwrap().is_empty());
+}
+
+#[test]
 fn previews_are_registered_and_validate_actions_through_the_cli() {
     let p = std::env::temp_dir().join(format!("icat-cli-previews-{}.sqlite", std::process::id()));
     let _ = std::fs::remove_file(&p);

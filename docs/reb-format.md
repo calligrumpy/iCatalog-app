@@ -67,8 +67,12 @@ These are component caps, not process isolation or a total time/memory guarantee
 Missing/corrupt/oversized previews are per-file failures that preserve the last
 good catalogue data. No preview freshness indicator is known. Other format
 versions, units and boundary modes need more evidence; layer rendering is absent.
-Generator 3, schema v8 and sync protocol v2 remain unchanged because `.reb` was
-previously skipped. Native NAS/browser qualification remains outstanding (D105).
+Adding support for previously skipped `.reb` files required no generator,
+schema or sync protocol change.
+
+[D121](development.md#current-platform-qualification-d121) covered native
+x86-64 and ARM64 NAS builds and synthetic tests. Real-library testing on NAS
+and browser qualification remain open.
 
 ## Verification
 

@@ -60,7 +60,7 @@ fn keep(rows: Outcome) -> String {
     match rows {
         Outcome::Text(t) => t,
         Outcome::Table { .. } => panic!("expected text outcome"),
-        Outcome::Sync(_) | Outcome::Preview(_) => panic!("unexpected typed outcome"),
+        _ => panic!("unexpected typed outcome"),
     }
 }
 

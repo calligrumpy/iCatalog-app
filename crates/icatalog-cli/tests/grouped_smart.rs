@@ -19,6 +19,43 @@ fn success(args: &[&str]) -> String {
 }
 
 #[test]
+fn preview_smart_does_not_apply_pending_migrations() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("backup.icatalog");
+    let path = path.to_str().unwrap();
+    success(&["init", path]);
+    // Mark a compatible fixture as awaiting the v11 category migration.
+    let ctx = icatalog_engine::Context::open_existing(path).unwrap();
+    ctx.catalog()
+        .connection()
+        .execute_batch(
+            "INSERT INTO asset(id,uid,name,path,format) VALUES(1,'a','a.jpg','/a.jpg','JPEG');
+             INSERT INTO annotation(asset_id,rating) VALUES(1,4);
+             DELETE FROM schema_migrations WHERE version > 10;
+             UPDATE catalogue SET schema_version = 10;",
+        )
+        .unwrap();
+    let generation = ctx.catalog().generation().unwrap();
+    drop(ctx);
+    let before = std::fs::read(path).unwrap();
+
+    let preview = success(&[
+        "collection",
+        path,
+        "preview-smart",
+        "--format",
+        "JPEG",
+        "--min-rating",
+        "4",
+    ]);
+    assert!(preview.starts_with("1 matching item\n"), "{preview}");
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    let ctx = icatalog_engine::Context::open_read_only(path).unwrap();
+    assert_eq!(ctx.catalog().schema_version().unwrap(), 10);
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+}
+
+#[test]
 fn grouped_rules_round_trip_through_cli_and_reopen() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("grouped.icatalog");

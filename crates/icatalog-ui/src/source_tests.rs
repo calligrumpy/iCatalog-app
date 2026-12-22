@@ -78,7 +78,7 @@ fn folder_source_manager_renames_relinks_and_retains_assets_when_forgotten() {
     dispatch_guarded(&mut original, "original", &params).unwrap();
 
     click(&mut h, "Close dialog");
-    click(&mut h, "File");
+    click(&mut h, "Catalogue");
     click(&mut h, "Update");
     assert_eq!(ctx.catalog().all_sources().unwrap().len(), 1);
     assert_eq!(ctx.catalog().stats().unwrap().assets, 4);

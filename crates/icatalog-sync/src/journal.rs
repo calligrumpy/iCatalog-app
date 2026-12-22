@@ -57,9 +57,68 @@ pub(crate) fn open(ctx: &Context) -> Result<icatalog_catalog::sync_state::SyncSt
          );
          CREATE TABLE IF NOT EXISTS sync_session(
            singleton INTEGER PRIMARY KEY CHECK(singleton=1), session_id TEXT NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS sync_upload(
+           singleton INTEGER PRIMARY KEY CHECK(singleton=1), digest BLOB NOT NULL, keys BLOB NOT NULL
          );",
     )?;
     Ok(state)
+}
+
+// Reuse the bounded generation + entity-key encoding. Bind it to the exact
+// server baseline, including its revisions, without duplicating the baseline.
+fn upload_digest(baseline: &[u8], keys: &[u8]) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(Sha256::digest(baseline))
+        .chain_update(keys)
+        .finalize()
+        .into()
+}
+
+pub(crate) fn remember_upload(
+    ctx: &Context,
+    baseline: &(i64, Vec<u8>),
+    keys: &[String],
+) -> Result<()> {
+    let bytes = delta::encode_reply(baseline.0, keys)?;
+    let digest = upload_digest(&baseline.1, &bytes);
+    open(ctx)?.connection().execute(
+        "INSERT INTO sync_upload(singleton,digest,keys) VALUES(1,?1,?2)
+         ON CONFLICT(singleton) DO UPDATE SET digest=excluded.digest,keys=excluded.keys",
+        params![digest, bytes],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn upload_keys(ctx: &Context, baseline: Option<&(i64, Vec<u8>)>) -> Result<Vec<String>> {
+    if !companion_exists(ctx)? {
+        return Ok(Vec::new());
+    }
+    let conn = open_read(ctx)?;
+    if !has_table(&conn, "sync_upload")? {
+        return Ok(Vec::new());
+    }
+    let record = conn
+        .query_row(
+            "SELECT CASE WHEN typeof(digest)='blob' AND length(digest)=32 THEN digest END,
+                CASE WHEN typeof(keys)='blob' AND length(keys)<=?1 THEN keys END
+         FROM sync_upload WHERE singleton=1",
+            [icatalog_catalog::MAX_SYNC_BYTES as i64],
+            |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
+        )
+        .optional()?;
+    let Some((digest, bytes)) = record else {
+        return Ok(Vec::new());
+    };
+    let (generation, keys) = delta::decode_reply(&bytes)?;
+    if baseline
+        .is_none_or(|(base, data)| *base != generation || digest != upload_digest(data, &bytes))
+    {
+        return Err(SyncError::Integrity(
+            "pending upload does not match the replica baseline; check the catalogue and its sync recovery companion".into(),
+        ));
+    }
+    Ok(keys)
 }
 
 fn open_read(ctx: &Context) -> Result<Connection> {
@@ -341,17 +400,48 @@ pub(crate) fn resolution_records(ctx: &Context) -> Result<Vec<(String, RecoveryV
     Ok(out)
 }
 
-pub(crate) fn set_phase(ctx: &Context, phase: &str) -> Result<()> {
-    if phase.is_empty() || phase.len() > MAX_RECOVERY_PHASE_BYTES {
-        return Err(SyncError::Protocol(
-            "sync recovery phase exceeds its size limit".into(),
+/// Another process can finish recovery after the catalogue writer closes.
+/// Only the owner of this exact staged replacement can retire its upload.
+pub(crate) fn finish_snapshot(
+    ctx: &Context,
+    staged_name: &str,
+    digest: &str,
+    installed: bool,
+) -> Result<()> {
+    let mut state = open(ctx)?;
+    let tx = state
+        .connection_mut()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let changed = tx.execute(
+        "UPDATE sync_recovery SET phase=?1
+         WHERE singleton=1 AND phase='snapshot_ready' AND staged_path=?2 AND expected_digest=?3",
+        params![
+            if installed { "conflicts" } else { "retry" },
+            staged_name,
+            digest
+        ],
+    )?;
+    if changed != 1 {
+        return Err(SyncError::Integrity(
+            "snapshot recovery changed; reopen the replica and check sync status".into(),
         ));
     }
-    let mut state = open(ctx)?;
-    state.connection_mut().execute(
-        "UPDATE sync_recovery SET phase=?1 WHERE singleton=1",
-        [phase],
-    )?;
+    if installed {
+        let conflicts: bool =
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM sync_conflict)", [], |row| {
+                row.get(0)
+            })?;
+        if !conflicts {
+            clear_records(&tx)?;
+        }
+        tx.execute("DELETE FROM sync_upload", [])?;
+        tx.execute(
+            "INSERT INTO state(key,value) VALUES('sync-required',?1)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [conflicts],
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -525,7 +615,13 @@ pub(crate) fn choose(
 
 pub(crate) fn clear_conflicts(ctx: &Context) -> Result<()> {
     let mut state = open(ctx)?;
-    let conn = state.connection_mut();
+    let tx = state.connection_mut().transaction()?;
+    clear_records(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn clear_records(conn: &Connection) -> Result<()> {
     conn.execute("DELETE FROM sync_resolution", [])?;
     conn.execute("DELETE FROM sync_choice", [])?;
     conn.execute("DELETE FROM sync_conflict", [])?;
@@ -728,6 +824,7 @@ fn recovery_phase_from(conn: &Connection) -> Result<Option<String>> {
     }
 }
 
+#[derive(PartialEq, Eq)]
 pub(crate) struct RecoveryRecord {
     pub staged_name: String,
     pub backup_path: Option<PathBuf>,
@@ -1006,6 +1103,46 @@ mod tests {
         ctx
     }
 
+    #[test]
+    fn stale_snapshot_completion_cannot_clear_a_new_upload_or_its_latch() {
+        let root = tempfile::tempdir().unwrap();
+        let ctx = resolution_context(root.path());
+        let digest = "0".repeat(64);
+        let stage = |name| {
+            replace_conflicts(
+                &ctx,
+                SnapshotRecovery {
+                    catalogue_id: "resolution",
+                    conflicts: &[],
+                    staged_name: Some(name),
+                    backup_path: None,
+                    local_generation: 2,
+                    server_generation: 3,
+                    expected_digest: &digest,
+                },
+            )
+            .unwrap();
+        };
+        stage("old");
+        finish_snapshot(&ctx, "old", &digest, true).unwrap();
+        let baseline = (3, vec![1, 2, 3]);
+        let keys = vec!["asset:one".to_owned()];
+        remember_upload(&ctx, &baseline, &keys).unwrap();
+        ctx.set_sync_required(true).unwrap();
+        assert!(finish_snapshot(&ctx, "old", &digest, true).is_err());
+        assert!(upload_keys(&ctx, Some(&(3, vec![3, 2, 1]))).is_err());
+        stage("new");
+        assert!(finish_snapshot(&ctx, "old", &digest, true).is_err());
+        assert!(finish_snapshot(&ctx, "new", &"1".repeat(64), false).is_err());
+        finish_snapshot(&ctx, "new", &digest, false).unwrap();
+        assert!(ctx.sync_required().unwrap());
+        assert_eq!(upload_keys(&ctx, Some(&baseline)).unwrap(), keys);
+        stage("retry");
+        finish_snapshot(&ctx, "retry", &digest, true).unwrap();
+        assert!(upload_keys(&ctx, Some(&baseline)).unwrap().is_empty());
+        assert!(!ctx.sync_required().unwrap());
+    }
+
     fn draft(rating: i64) -> delta::Change {
         delta::Change {
             base_revision: Some(1),
@@ -1030,7 +1167,7 @@ mod tests {
                     server: RecoveryValue::Change(draft(5)),
                     choices: Vec::new(),
                 }],
-                staged_name: None,
+                staged_name: Some("test-stage"),
                 backup_path: None,
                 local_generation: 2,
                 server_generation: 3,
@@ -1038,7 +1175,7 @@ mod tests {
             },
         )
         .unwrap();
-        set_phase(ctx, "conflicts").unwrap();
+        finish_snapshot(ctx, "test-stage", &"0".repeat(64), true).unwrap();
         session_id(ctx).unwrap().unwrap()
     }
 

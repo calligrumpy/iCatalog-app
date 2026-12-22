@@ -1,7 +1,11 @@
 #![cfg(test)]
 
-use icatalog_engine::{Context, Params};
+use icatalog_engine::{Context, EngineError, Outcome, Params, PreviewGeneration, ScanPhase};
 use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 
 fn view(c: &mut Context, id: &str) -> icatalog_engine::Result<icatalog_engine::Outcome> {
     let mut params = Params::new();
@@ -39,10 +43,9 @@ fn viewer_reads_oriented_pixels_without_originals_or_writes_even_when_sync_requi
 fn viewer_reports_missing_and_corrupt_previews_without_repairing_or_generating() {
     let (root, mut c) = fixture("viewer-errors");
     let before = std::fs::read(c.path()).unwrap();
-    assert!(view(&mut c, "1")
-        .unwrap_err()
-        .to_string()
-        .contains("generate"));
+    let missing = view(&mut c, "1").unwrap_err();
+    assert!(matches!(missing, EngineError::MissingPreview(_)));
+    assert!(missing.to_string().contains("generate"));
     for id in ["", "0", "-1", "9223372036854775808", "NaN", "999"] {
         assert!(view(&mut c, id).is_err());
     }
@@ -55,17 +58,22 @@ fn viewer_reports_missing_and_corrupt_previews_without_repairing_or_generating()
         .join(format!("{}.jpg", reference.hash));
     std::fs::remove_file(&path).unwrap();
     let before = std::fs::read(c.path()).unwrap();
-    let error = view(&mut c, "1").unwrap_err().to_string();
+    let missing = view(&mut c, "1").unwrap_err();
+    assert!(matches!(missing, EngineError::MissingPreview(_)));
+    let error = missing.to_string();
     assert!(error.contains(&reference.hash) && error.contains("--preview"));
     assert!(!path.exists());
     std::fs::write(&path, b"corrupt").unwrap();
-    assert!(view(&mut c, "1").is_err());
+    assert!(matches!(
+        view(&mut c, "1"),
+        Err(EngineError::CorruptPreview)
+    ));
     assert_eq!(std::fs::read(&path).unwrap(), b"corrupt");
     assert_eq!(std::fs::read(c.path()).unwrap(), before);
 }
 
 #[test]
-fn viewer_rejects_hash_valid_non_images_oversized_pixels_and_mismatched_dimensions() {
+fn hash_valid_previews_with_invalid_headers_or_dimensions_are_rejected_then_regenerated() {
     let (_, mut c) = fixture("viewer-hostile");
     // Model a foreign/corrupt database that bypassed the writer's CHECK constraints.
     c.catalog()
@@ -75,11 +83,21 @@ fn viewer_rejects_hash_valid_non_images_oversized_pixels_and_mismatched_dimensio
     for (width, height, bytes) in [
         (1, 1, b"not a jpeg".to_vec()),
         (1, 1, jpeg(1921, 1)),
+        (1921, 1, jpeg(1921, 1)),
         (1, 1, jpeg(2, 1)),
         (i64::MAX, 1, jpeg(2, 1)),
     ] {
         let hash = icatalog_engine::previews::hash(&bytes);
         c.catalog().store_preview_blob(&hash, Some(&bytes)).unwrap();
+        c.catalog()
+            .insert_metadata_raw(&icatalog_catalog::MetadataRaw {
+                asset_id: 1,
+                scheme: "preview_generator".into(),
+                key: "jpeg".into(),
+                seq: 0,
+                value: format!("{}:{hash}", icatalog_media::GENERATOR_VERSION).into_bytes(),
+            })
+            .unwrap();
         c.catalog()
             .store_preview(&icatalog_catalog::Preview {
                 asset_id: 1,
@@ -89,7 +107,19 @@ fn viewer_rejects_hash_valid_non_images_oversized_pixels_and_mismatched_dimensio
                 source_hash: c.catalog().asset(1).unwrap().unwrap().content_hash.unwrap(),
             })
             .unwrap();
-        assert!(view(&mut c, "1").is_err());
+        assert!(matches!(
+            view(&mut c, "1"),
+            Err(EngineError::InvalidPreview(_))
+        ));
+        assert_eq!(
+            command(&mut c, "generate").unwrap(),
+            Outcome::PreviewGeneration(PreviewGeneration {
+                generated: 1,
+                cached: 0,
+                failed: 0
+            })
+        );
+        assert!(view(&mut c, "1").is_ok());
     }
 }
 
@@ -186,6 +216,182 @@ fn fixture_with_dimensions(name: &str, width: u32, height: u32) -> (PathBuf, Con
     p.set("path", media.to_str().unwrap());
     icatalog_engine::dispatch(&mut c, "import", &p).unwrap();
     (root, c)
+}
+
+#[test]
+fn generation_respects_selection_identity_and_preserves_unselected_assets() {
+    let (root, mut ctx) = fixture("selection");
+    let first = ctx.catalog().asset(1).unwrap().unwrap();
+    let mut second = first.clone();
+    second.uid = "second".into();
+    second.path = root.join("media/second.png").to_str().unwrap().into();
+    std::fs::copy(&first.path, &second.path).unwrap();
+    assert_eq!(ctx.catalog().insert_asset(&second).unwrap(), 2);
+    let mut third = second.clone();
+    third.uid = "third".into();
+    third.path = root.join("media/third.png").to_str().unwrap().into();
+    std::fs::copy(&first.path, &third.path).unwrap();
+    assert_eq!(ctx.catalog().insert_asset(&third).unwrap(), 3);
+
+    let mut params = Params::new();
+    params
+        .set("action", "generate")
+        .set(
+            "expected-catalogue-id",
+            ctx.catalog().catalogue().unwrap().unwrap().id,
+        )
+        .set("assets", "3,2")
+        .set("asset-uids", r#"["third","second"]"#);
+    ctx.set_media_read_only(true);
+    assert_eq!(
+        icatalog_engine::dispatch_guarded(&mut ctx, "previews", &params).unwrap(),
+        Outcome::PreviewGeneration(PreviewGeneration {
+            generated: 2,
+            cached: 0,
+            failed: 0
+        })
+    );
+    assert!(ctx.catalog().preview(1).unwrap().is_none());
+    assert!(view(&mut ctx, "2").is_ok());
+    assert!(view(&mut ctx, "3").is_ok());
+    assert_eq!(
+        command(&mut ctx, "generate").unwrap(),
+        Outcome::PreviewGeneration(PreviewGeneration {
+            generated: 1,
+            cached: 2,
+            failed: 0
+        })
+    );
+}
+
+#[test]
+fn selected_generation_leaves_changed_originals_for_update() {
+    let (root, mut ctx) = fixture("changed-original");
+    let generation = ctx.catalog().generation().unwrap();
+    image::RgbImage::from_pixel(16, 12, image::Rgb([10, 20, 30]))
+        .save(root.join("media/generated.png"))
+        .unwrap();
+    let mut params = Params::new();
+    params.set("action", "generate").set("assets", "1");
+    assert_eq!(
+        icatalog_engine::dispatch_guarded(&mut ctx, "previews", &params).unwrap(),
+        Outcome::PreviewGeneration(PreviewGeneration {
+            generated: 0,
+            cached: 0,
+            failed: 1,
+        })
+    );
+    assert!(ctx.catalog().preview(1).unwrap().is_none());
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+}
+
+#[test]
+fn stale_or_invalid_generation_targets_never_populate_the_external_cache() {
+    let (root, mut ctx) = fixture("stale-preview-selection");
+    command(&mut ctx, "external").unwrap();
+    let mut second = ctx.catalog().asset(1).unwrap().unwrap();
+    let uids = serde_json::to_string(&[second.uid.as_str(), "second"]).unwrap();
+    second.uid = "second".into();
+    second.path = root.join("media/second.png").to_str().unwrap().into();
+    std::fs::copy(root.join("media/generated.png"), &second.path).unwrap();
+    assert_eq!(ctx.catalog().insert_asset(&second).unwrap(), 2);
+    let mut params = Params::new();
+    params
+        .set("action", "generate")
+        .set("assets", "1,2")
+        .set("asset-uids", uids);
+    ctx.catalog().delete_asset(2).unwrap();
+    second.uid = "replacement".into();
+    assert_eq!(ctx.catalog().insert_asset(&second).unwrap(), 2);
+    let generation = ctx.catalog().generation().unwrap();
+    let err = icatalog_engine::dispatch_guarded(&mut ctx, "previews", &params).unwrap_err();
+    assert!(err.to_string().contains("selected asset changed"));
+    for (key, value) in [
+        ("assets", "1,9"),
+        ("assets", ""),
+        ("assets", "0"),
+        ("asset-uids", "[]"),
+        ("expected-catalogue-id", "different"),
+        ("id", "1"),
+    ] {
+        let mut params = Params::new();
+        params.set("action", "generate").set(key, value);
+        assert!(icatalog_engine::dispatch_guarded(&mut ctx, "previews", &params).is_err());
+    }
+    let mut reader = Context::open_read_only(ctx.path()).unwrap();
+    assert!(command(&mut reader, "generate").is_err());
+    assert!(command(&mut reader, "status").is_ok());
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+    assert!(ctx.catalog().preview(1).unwrap().is_none());
+    assert!(ctx.catalog().preview(2).unwrap().is_none());
+    assert!(!root.join("previews").exists());
+}
+
+#[test]
+fn cancelling_after_the_last_asset_rolls_back_generation() {
+    let (_, mut ctx) = fixture("cancel-generation");
+    let before = ctx.catalog().generation().unwrap();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    ctx.set_cancel_flag(Some(cancelled.clone()));
+    ctx.set_scan_progress_sink(Some(Arc::new(move |progress| {
+        if progress.completed == 1 {
+            cancelled.store(true, Ordering::Relaxed);
+        }
+    })));
+    assert!(matches!(
+        command(&mut ctx, "generate"),
+        Err(EngineError::Cancelled)
+    ));
+    assert_eq!(ctx.catalog().generation().unwrap(), before);
+    assert!(ctx.catalog().preview(1).unwrap().is_none());
+    assert!(ctx
+        .catalog()
+        .metadata_raw_for_asset_scheme(1, "preview_generator")
+        .unwrap()
+        .is_empty());
+    ctx.set_scan_progress_sink(None);
+    ctx.set_cancel_flag(None);
+    assert!(command(&mut ctx, "generate").is_ok());
+}
+
+#[test]
+fn catalogue_generation_reports_every_asset_across_pages_including_cache_hits_and_failures() {
+    let (root, mut ctx) = fixture("generation-progress");
+    command(&mut ctx, "generate").unwrap();
+    ctx.catalog()
+        .connection()
+        .execute(
+            "WITH RECURSIVE ids(n) AS (SELECT 2 UNION ALL SELECT n + 1 FROM ids WHERE n < 512)
+         INSERT INTO asset(uid, path, name) SELECT 'absent-' || n, ?1 || n, n || '.png' FROM ids",
+            [root.join("missing-").to_str().unwrap()],
+        )
+        .unwrap();
+    let mut last = ctx.catalog().asset(1).unwrap().unwrap();
+    last.uid = "last".into();
+    last.path = root.join("media/last.png").to_str().unwrap().into();
+    std::fs::copy(root.join("media/generated.png"), &last.path).unwrap();
+    assert_eq!(ctx.catalog().insert_asset(&last).unwrap(), 513);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = events.clone();
+    ctx.set_scan_progress_sink(Some(Arc::new(move |progress| {
+        sink.lock().unwrap().push(progress);
+    })));
+    assert_eq!(
+        command(&mut ctx, "generate").unwrap(),
+        Outcome::PreviewGeneration(PreviewGeneration {
+            generated: 1,
+            cached: 1,
+            failed: 511
+        })
+    );
+    assert!(ctx.catalog().preview(513).unwrap().is_some());
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 514);
+    for (i, progress) in events.iter().enumerate() {
+        assert_eq!(progress.phase, ScanPhase::Processing);
+        assert_eq!(progress.completed, i as u64);
+        assert_eq!(progress.total, Some(513));
+    }
 }
 
 #[test]
@@ -491,6 +697,170 @@ fn changed_media_invalidates_preview_and_replica_generation_is_rejected() {
     assert!(command(&mut c, "generate").is_err());
     assert!(command(&mut c, "external").is_err());
     assert!(command(&mut c, "status").is_ok());
+}
+
+#[test]
+fn removal_preserves_shared_bytes_until_last_owner_and_only_removes_preview_metadata() {
+    let (root, mut ctx) = fixture("remove-shared");
+    let first = ctx.catalog().asset(1).unwrap().unwrap();
+    let mut second = first.clone();
+    second.uid = "second".into();
+    second.path = root.join("media/second.png").to_str().unwrap().into();
+    std::fs::copy(&first.path, &second.path).unwrap();
+    assert_eq!(ctx.catalog().insert_asset(&second).unwrap(), 2);
+    let thumbnail = ctx.catalog().thumbnail(1, 256).unwrap().unwrap();
+    let other = icatalog_catalog::MetadataRaw {
+        asset_id: 1,
+        scheme: "other".into(),
+        key: "jpeg".into(),
+        seq: 0,
+        value: vec![7],
+    };
+    ctx.catalog().insert_metadata_raw(&other).unwrap();
+    command(&mut ctx, "generate").unwrap();
+    let hash = ctx.catalog().preview(1).unwrap().unwrap().hash;
+    assert_eq!(ctx.catalog().preview(2).unwrap().unwrap().hash, hash);
+    let mut selection = Params::new();
+    selection
+        .set("action", "remove")
+        .set("assets", "1")
+        .set("asset-uids", serde_json::to_string(&[&first.uid]).unwrap())
+        .set(
+            "expected-catalogue-id",
+            ctx.catalog().catalogue().unwrap().unwrap().id,
+        )
+        .set(
+            "expected-generation",
+            ctx.catalog().generation().unwrap().unwrap().to_string(),
+        );
+    ctx.set_media_read_only(true);
+    let result = icatalog_engine::dispatch_guarded(&mut ctx, "previews", &selection).unwrap();
+    assert_eq!(result.render(), "Removed 1 preview.");
+    assert!(ctx.catalog().preview(1).unwrap().is_none());
+    assert!(ctx
+        .catalog()
+        .metadata_raw_for_asset_scheme(1, "preview_generator")
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        ctx.catalog()
+            .metadata_raw_for_asset_scheme(1, "other")
+            .unwrap(),
+        vec![other]
+    );
+    assert_eq!(ctx.catalog().thumbnail(1, 256).unwrap(), Some(thumbnail));
+    assert_eq!(ctx.catalog().asset(1).unwrap(), Some(first));
+    assert_eq!(
+        ctx.catalog()
+            .metadata_raw_for_asset_scheme(2, "preview_generator")
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut all = Params::new();
+    all.set("action", "remove").set("all", "true");
+    for shared in [true, false] {
+        if !shared {
+            let result = icatalog_engine::dispatch_guarded(&mut ctx, "previews", &all).unwrap();
+            assert_eq!(result.render(), "Removed 1 preview.");
+        }
+        let snapshot = root.join(format!("snapshot-{shared}.sqlite"));
+        ctx.catalog()
+            .connection()
+            .execute("VACUUM INTO ?1", [snapshot.to_str().unwrap()])
+            .unwrap();
+        let mut copy = Context::open_read_only(&snapshot).unwrap();
+        for db in [&mut ctx, &mut copy] {
+            assert_eq!(db.catalog().has_preview_blob(&hash).unwrap(), shared);
+            assert_eq!(db.catalog().preview(2).unwrap().is_some(), shared);
+            assert_eq!(view(db, "2").is_ok(), shared);
+        }
+    }
+    let generation = ctx.catalog().generation().unwrap();
+    assert_eq!(
+        icatalog_engine::dispatch_guarded(&mut ctx, "previews", &all)
+            .unwrap()
+            .render(),
+        "Removed 0 previews."
+    );
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+    assert!(command(&mut ctx, "generate")
+        .unwrap()
+        .render()
+        .contains("generated 2"));
+}
+
+#[test]
+fn removal_rejects_changed_catalogue_generation_reused_asset_and_unsafe_modes() {
+    let (root, mut ctx) = fixture("remove-stale");
+    command(&mut ctx, "external").unwrap();
+    command(&mut ctx, "generate").unwrap();
+    let mut original = ctx.catalog().asset(1).unwrap().unwrap();
+    let preview = ctx.catalog().preview(1).unwrap().unwrap();
+    let cache = root.join("previews").join(format!("{}.jpg", preview.hash));
+    let bytes = std::fs::read(&cache).unwrap();
+    let mut selected = Params::new();
+    selected.set("action", "remove").set("assets", "1").set(
+        "asset-uids",
+        serde_json::to_string(&[&original.uid]).unwrap(),
+    );
+    let mut stale = Params::new();
+    stale.set("action", "remove").set("all", "true").set(
+        "expected-generation",
+        ctx.catalog().generation().unwrap().unwrap().to_string(),
+    );
+    ctx.catalog().delete_asset(1).unwrap();
+    original.uid = "replacement".into();
+    assert_eq!(ctx.catalog().insert_asset(&original).unwrap(), 1);
+    command(&mut ctx, "generate").unwrap();
+    let mut all = Params::new();
+    all.set("action", "remove").set("all", "true");
+    let mut wrong_catalogue = all.clone();
+    wrong_catalogue.set("expected-catalogue-id", "different");
+    let before = ctx.catalog().generation().unwrap();
+    for params in [selected, stale, wrong_catalogue] {
+        assert!(icatalog_engine::dispatch_guarded(&mut ctx, "previews", &params).is_err());
+    }
+    let mut reader = Context::open_read_only(ctx.path()).unwrap();
+    assert!(icatalog_engine::dispatch_guarded(&mut reader, "previews", &all).is_err());
+    assert_eq!(ctx.catalog().generation().unwrap(), before);
+    assert_eq!(ctx.catalog().preview(1).unwrap(), Some(preview));
+    let mut copy = Context::open_existing(ctx.path()).unwrap();
+    copy.catalog().set_replica_base(0, b"test").unwrap();
+    assert!(icatalog_engine::dispatch_guarded(&mut ctx, "previews", &all).is_err());
+    assert!(view(&mut copy, "1").is_ok());
+    copy.catalog()
+        .connection()
+        .execute("DELETE FROM replica_base", [])
+        .unwrap();
+    std::fs::remove_file(&original.path).unwrap();
+    let result = icatalog_engine::dispatch_guarded(&mut ctx, "previews", &all).unwrap();
+    assert_eq!(result.render(), "Removed 1 preview.");
+    assert!(ctx.catalog().preview(1).unwrap().is_none());
+    assert_eq!(ctx.catalog().preview_mode().unwrap(), "external");
+    assert_eq!(std::fs::read(cache).unwrap(), bytes);
+}
+
+#[test]
+fn removal_rolls_back_references_and_metadata_when_pruning_fails() {
+    let (_, mut ctx) = fixture("remove-rollback");
+    command(&mut ctx, "generate").unwrap();
+    let before = ctx.catalog().generation().unwrap();
+    let metadata = ctx.catalog().metadata_raw_for_asset(1).unwrap();
+    ctx.catalog()
+        .connection()
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_prune BEFORE DELETE ON preview_blob
+         BEGIN SELECT RAISE(ABORT, 'cannot prune'); END;",
+        )
+        .unwrap();
+    let mut params = Params::new();
+    params.set("action", "remove").set("assets", "1");
+    let error = icatalog_engine::dispatch_guarded(&mut ctx, "previews", &params).unwrap_err();
+    assert!(error.to_string().contains("cannot prune"));
+    assert_eq!(ctx.catalog().generation().unwrap(), before);
+    assert_eq!(ctx.catalog().metadata_raw_for_asset(1).unwrap(), metadata);
+    assert!(view(&mut ctx, "1").is_ok());
 }
 
 #[test]

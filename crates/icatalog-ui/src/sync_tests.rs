@@ -22,7 +22,7 @@ fn catalogue_id(path: &Path) -> String {
 }
 
 fn menu(h: &mut Harness<'_, App>, label: &str) {
-    h.get_by_label("File").click();
+    h.get_by_label("Server").click();
     settle(h);
     h.get_by_label(label).click();
     settle(h);

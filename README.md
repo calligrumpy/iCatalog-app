@@ -19,7 +19,7 @@
 
 Download packaged builds from [GitHub Releases](https://github.com/giant-jungle-squirrel/iCatalog-app/releases), or [build from source](#development-setup). New catalogues normally use the `.icatalog` extension; existing `.sqlite` catalogues remain supported.
 
-**Desktop:** launch `icatalog-ui` to see New, Open and recently opened catalogues. Create a catalogue, then use **File → Import…** to select a media directory. Open an existing catalogue by passing its path to `icatalog-ui` or choosing **File → Open…**.
+**Desktop:** launch `icatalog-ui` to see New, Open and recently opened catalogues. Create a catalogue, then use **Catalogue → Import…** to select a media directory. Open an existing catalogue by passing its path to `icatalog-ui` or choosing **File → Open…**.
 
 **CLI:** create a catalogue, import a directory, then browse it:
 
@@ -47,7 +47,7 @@ Install Git and [Rust through rustup](https://rustup.rs/). The repository pins R
 
 - **macOS:** Xcode Command Line Tools (`xcode-select --install`).
 - **Ubuntu/Debian desktop:** `sudo apt-get update && sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libgtk-3-dev libvulkan1 mesa-vulkan-drivers`.
-- **Windows:** Visual Studio C++ Build Tools with the **Desktop development with C++** workload and a Windows SDK. Windows ARM64 also needs the MSVC ARM64/ARM64EC tools and LLVM/Clang. See the [platform details](docs/development.md#1-prerequisites).
+- **Windows:** Visual Studio C++ Build Tools with the **Desktop development with C++** workload and a Windows SDK. Windows ARM64 also needs the MSVC ARM64/ARM64EC tools and LLVM/Clang. For workspace tests, install PowerShell 7 and check that `pwsh --version` works on your PATH. See the [platform details](docs/development.md#1-prerequisites).
 
 Clone the repository, then run these commands from its root:
 

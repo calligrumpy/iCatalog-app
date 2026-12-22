@@ -100,6 +100,8 @@ impl Home {
             menu.import.set_enabled(false);
             menu.update.set_enabled(false);
             menu.describe.set_enabled(false);
+            menu.generate_previews.set_enabled(false);
+            menu.remove_previews.set_enabled(false);
             menu.connect.set_enabled(false);
             menu.sync.set_enabled(false);
             menu.settings.set_enabled(false);

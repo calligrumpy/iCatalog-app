@@ -76,6 +76,35 @@ pub fn sync_parent(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Local files may exceed the network snapshot limit. Compare exactly the
+/// initial length in bounded chunks while the caller holds the writer.
+pub(crate) fn matches_backup(source: &mut std::fs::File, path: &Path) -> Result<bool> {
+    use std::io::Read;
+    let mut backup = std::fs::File::open(path)?;
+    let len = source.metadata()?.len();
+    if backup.metadata()?.len() != len {
+        return Ok(false);
+    }
+    let mut left = [0u8; 32 * 1024];
+    let mut right = [0u8; 32 * 1024];
+    let mut remaining = len;
+    while remaining > 0 {
+        let count = remaining.min(left.len() as u64) as usize;
+        let (Some(a), Some(b)) = (left.get_mut(..count), right.get_mut(..count)) else {
+            return Err(SyncError::Integrity(
+                "invalid backup comparison length".into(),
+            ));
+        };
+        source.read_exact(a)?;
+        backup.read_exact(b)?;
+        if a != b {
+            return Ok(false);
+        }
+        remaining -= count as u64;
+    }
+    Ok(source.metadata()?.len() == len && backup.metadata()?.len() == len)
+}
+
 /// SHA-256 a regular file in bounded chunks for interrupted-swap identity checks.
 pub fn sha256_file(path: &Path) -> Result<String> {
     let metadata = std::fs::symlink_metadata(path)?;
@@ -89,12 +118,15 @@ pub fn sha256_file(path: &Path) -> Result<String> {
             "sync file exceeds the snapshot limit".into(),
         ));
     }
-    let mut file = std::fs::File::open(path)?;
+    sha256_reader(&mut std::fs::File::open(path)?)
+}
+
+pub(crate) fn sha256_reader(file: &mut std::fs::File) -> Result<String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     let mut total = 0u64;
     loop {
-        let count = std::io::Read::read(&mut file, &mut buffer)?;
+        let count = std::io::Read::read(file, &mut buffer)?;
         if count == 0 {
             break;
         }
@@ -293,6 +325,25 @@ mod tests {
         let metadata = std::fs::metadata(&path).unwrap();
         assert_eq!(metadata.gid(), group);
         assert_eq!(metadata.permissions().mode() & 0o777, 0o640);
+    }
+
+    #[test]
+    fn recovery_compares_the_entire_backup_including_a_partial_last_chunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("replica");
+        let backup = dir.path().join("backup");
+        let bytes = vec![1_u8; 65_537];
+        std::fs::write(&path, &bytes).unwrap();
+        let matches = || matches_backup(&mut std::fs::File::open(&path).unwrap(), &backup).unwrap();
+        std::fs::write(&backup, &bytes).unwrap();
+        assert!(matches());
+        let mut changed = bytes;
+        *changed.last_mut().unwrap() = 2;
+        std::fs::write(&backup, &changed).unwrap();
+        assert!(!matches());
+        changed.pop();
+        std::fs::write(&backup, changed).unwrap();
+        assert!(!matches());
     }
 
     #[test]

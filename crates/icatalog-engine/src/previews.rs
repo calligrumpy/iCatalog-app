@@ -100,8 +100,22 @@ pub fn read_recoverable(c: &Catalog, path: &Path, hash: &str) -> Result<Option<V
         other => other,
     }
 }
-fn write_external(path: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
+fn write_external(c: &Catalog, path: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
     let dir = store_dir(path)?;
+    let name = format!("{hash}.jpg");
+    let destination = dir.join(&name);
+    // The catalogue may have moved beside a previously imported previews
+    // folder. Never replace a catalogued original, even when repairing a cache.
+    let resolved = std::fs::canonicalize(&dir)?.join(&name);
+    for candidate in [&destination, &resolved] {
+        if let Some(original) = candidate.to_str() {
+            if c.asset_by_path(original)?.is_some() {
+                return Err(EngineError::Unsupported(format!(
+                    "preview destination is a catalogued original: {original}. Move the catalogue or use embedded previews."
+                )));
+            }
+        }
+    }
     let mut slot = None;
     for n in 0..100u32 {
         let p = dir.join(format!(".{hash}-{}-{n}.tmp", std::process::id()));
@@ -124,7 +138,7 @@ fn write_external(path: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        std::fs::rename(&temp, dir.join(format!("{hash}.jpg")))?;
+        std::fs::rename(&temp, destination)?;
         #[cfg(unix)]
         std::fs::File::open(&dir)?.sync_all()?;
         Ok(())
@@ -155,7 +169,7 @@ pub(crate) fn store(c: &Catalog, path: &Path, hash: &str, bytes: &[u8], mode: &s
         return Err(EngineError::BadParam("invalid preview bytes".into()));
     }
     if mode == "external" {
-        write_external(path, hash, bytes)?;
+        write_external(c, path, hash, bytes)?;
         c.store_preview_blob(hash, None)?;
     } else {
         c.store_preview_blob(hash, Some(bytes))?;

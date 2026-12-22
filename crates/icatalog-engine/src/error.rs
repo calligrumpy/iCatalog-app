@@ -15,6 +15,10 @@ pub enum EngineError {
     Unsupported(String),
     /// Internal failure (e.g. a caught panic).
     Internal(String),
+    /// An asset has no stored preview reference or its external bytes are absent.
+    MissingPreview(String),
+    /// A stored JPEG header or its catalogue dimensions need rebuilding.
+    InvalidPreview(String),
     /// A referenced preview has invalid bytes.
     CorruptPreview,
     /// A local scan was cancelled before its transaction committed.
@@ -31,7 +35,11 @@ impl fmt::Display for EngineError {
             EngineError::BadParam(m) => write!(f, "bad parameter: {m}"),
             EngineError::Io(e) => write!(f, "I/O error: {e}"),
             EngineError::UnknownCommand(id) => write!(f, "unknown command '{id}'"),
-            EngineError::Unsupported(m) => write!(f, "unsupported: {m}"),
+            EngineError::Unsupported(m)
+            | EngineError::MissingPreview(m)
+            | EngineError::InvalidPreview(m) => {
+                write!(f, "unsupported: {m}")
+            }
             EngineError::Internal(m) => write!(f, "internal error: {m}"),
             EngineError::CorruptPreview => write!(f, "preview failed its size or SHA-256 check"),
             EngineError::Cancelled => write!(f, "scan cancelled; catalogue changes rolled back"),

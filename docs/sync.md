@@ -20,7 +20,7 @@ Catalogue IDs must match. New IDs contain 1–1024 printable ASCII bytes without
 
 The generation advances transactionally on writes to catalogue data tables, including direct catalogue CRUD and server-side ingest/updates. It can advance several times in one command; it is an increasing change counter, not a command count. Internal replica-baseline bookkeeping does not advance it. Revision and generation overflow abort the triggering write. Media/metadata and preview settings on an established replica are server-managed; Import/Update are disabled in the desktop and engine. Ratings, labels, keywords and Collection editing remain available offline.
 
-Import and Update assign a fresh asset UID when they insert a new row (D147). If the server removes an asset and later imports the same bytes, pending edits for the removed UID stay on the replica and sync reports the missing asset. Existing replicas can keep their baselines. Upgrade every CLI and desktop installation that imports or rescans the canonical catalogue, since older writers can still assign a historical hash-based UID.
+Import and Update assign a fresh asset UID when they insert a new row (D147). If the server removes an asset and later imports the same bytes, sync reports the missing asset and preserves the old UID’s draft in the recovery backup (D151). Existing replicas can keep their baselines. Upgrade every CLI and desktop installation that imports or rescans the canonical catalogue, since older writers can still assign a historical hash-based UID.
 
 ## Establishing a replica and tracking edits
 
@@ -32,7 +32,7 @@ A copied catalogue has no trustworthy record of its last synced annotations. On 
 
 Afterward `replica_base` stores the last server generation plus a bounded binary baseline of user-editable state. Comparing current values with that baseline identifies pending edits, even after restarting the app. Local revision changes never masquerade as server revisions. An idle sync sends no upload, downloads no catalogue and does not advance the server generation. No additional baseline sidecar is created.
 
-Do original imports and rescans on the server or a standalone catalogue. To start a replica, use `clone` and then edit, or manually copy the server catalogue and run `sync` before editing. Existing local-only work remains recoverable from the first-sync backup; it is not automatically merged without a known base.
+Do original imports and rescans on the server or a standalone catalogue. To start a replica, use `clone` and then edit, or manually copy the server catalogue and run `sync` before editing. The first sync saves local-only work in the backup. It creates no conflict session for these edits. Review the backup and reapply wanted changes manually.
 
 Run `sync` with the real catalogue filename, not a symlink. On Unix and Windows,
 use a separate copy rather than a hard-linked catalogue. Sync and preview fetches
@@ -48,7 +48,40 @@ Collection changes carry UID, baseline revision, name, optional typed Smart Coll
 
 The server validates the whole batch, then checks revisions under a SQLite `BEGIN IMMEDIATE` transaction. Matching entities are applied; stale or missing entities and missing Collection members are reported as conflicts. If a storage operation fails, all writes from that batch roll back. A retry whose desired value is already present is accepted as a no-op, including retries after the server committed but its reply was lost. No silent last-writer-wins occurs.
 
-After uploading, the client pulls the current catalogue. Conflicting drafts are preserved in the pre-replacement backup and their stable keys are printed; the active copy shows server values. Other accepted entities remain applied. A failed upload/download leaves the local baseline and pending work intact; retrying cannot duplicate new Collections or reapply an already accepted value. Restoring a backup also restores its baseline and drafts; reconciliation is manual when edits still conflict.
+After uploading, the client pulls the current catalogue. For conflicts with
+a recoverable server state, the client backs up the local drafts, records
+the conflict keys and installs the server values. Other accepted edits remain
+applied. A failed transfer leaves the local baseline and pending work intact.
+Retries recognise previously accepted changes.
+
+**Interrupted uploads (D172).** A connection failure can occur after commit.
+Before each POST of edits, the client durably records the attempted entity
+keys in `sync_upload` in the catalogue's `.sync-state.sqlite` journal. The
+bounded key list uses the v2 reply encoding with the baseline generation.
+A digest binds the list to the exact baseline bytes. A missing table in an
+older companion means there is no recorded attempt. A mismatched record
+stops sync before upload or replacement.
+
+Ordinary changes still use revision checks. A previously attempted key can
+disappear from the diff when the user restores a value to its baseline or
+deletes a newly created Collection. Both `sync-check` and `sync` count these
+keys as pending. The client keeps them across repeated failures and compares
+them with the verified download without uploading speculative edits. A match
+needs no action. Differences follow the usual conflict and backup rules.
+For a new Collection subsequently deleted, the local tombstone identifies
+the UID. Deletion on the server requires an explicit conflict choice.
+
+After installation, an immediate transaction checks the recorded stage name,
+digest and phase before clearing the upload keys and updating the required-sync
+marker and conflict state. A failed swap retains the keys for retry. Older
+clients cannot use these records. Finish interrupted syncs with the updated
+client and keep the companion with its replica.
+
+A conflicting Collection can be absent from the downloaded snapshot. This
+happens if the server deleted a Collection edited on the replica or rejected
+a new offline Collection with a missing member. The client stops before
+backup, recovery session creation or replacement. The draft remains in the
+active replica. See [how to preserve it](sync-user-guide.md#if-a-conflicting-collection-is-absent-from-the-server).
 
 ## Desktop check and conflict recovery (D99)
 
@@ -57,9 +90,9 @@ the server URL, opt-in `check_on_open` and `remember_security_files` flags,
 optional token/CA file paths, and the catalogue identity. This file is bound to
 the catalogue ID; the durable sync-required marker is stored in the companion
 journal. A user's Browse read-only choice is transient, not a preference.
-Security file paths are remembered only when the user enables that option;
-token contents are never stored. The strict,
-versioned TOML file is written atomically; legacy
+A session can reuse security file paths. Only an explicit opt-in persists
+them across sessions. Token contents are never stored. The strict,
+versioned TOML file is written atomically. Legacy
 `<catalogue>.sync-url` files migrate to it with check-on-open and security-file
 remembering disabled. The CLI remains explicit and requires its normal `--url`
 argument.
@@ -84,37 +117,51 @@ preserving browsing and sync/recovery actions. Latch read errors fail closed
 and keep editing disabled; the browsing choice itself is not stored in the
 preferences file.
 
-`sync-check` reports catalogue ID, baseline/local/server generations, tracked
-or untracked state, pending-edit count and whether sync is required. It does
+`sync-check` directs users to recover a pending `snapshot_ready` replacement
+first. Otherwise it reports catalogue ID, baseline/local/server generations,
+tracked or untracked state, pending-edit count and whether sync is required. It does
 not replace the main catalogue, though a detected requirement updates the
-journal latch. That latch is persisted before snapshot staging/replacement,
-so an interrupted operation cannot leave the replica apparently editable
-against an uncertain baseline.
+journal latch. A check can set this marker before a transfer. During ordinary
+replacement the client stages and verifies the snapshot, then creates and
+flushes the backup. It sets the marker before writing the `snapshot_ready`
+record and replacing the catalogue.
 
 `sync-resolve list` returns a durable session ID, total conflict count, page
-number and bounded conflict records. Pages are zero-based, default to 50
-conflicts and allow 1–200 with `--page-size`. Each record includes a bounded,
+number and bounded conflict records. Requests are zero-based while displayed
+page numbers start at one. Pages default to 50 conflicts and allow 1–200
+with `--page-size`. Each record includes a bounded,
 human-readable asset filename or Collection name plus the stable key; the key
 disambiguates duplicate names. Fields that differ show the local/server
 values and saved choice. Equal fields appear as read-only shared context. The
 same view is paginated in the desktop, where previous/next controls show the
 current conflict position. Users can select local or server values per field;
 keyword sets and manual Collection membership also support a combined choice.
+Apply rejects members absent from the downloaded catalogue. If Local and
+Combined both retain an absent asset, choose server membership and restore
+surviving additions from the backup after resolution.
 For a replica deletion that conflicts with a server edit, the `existence` field
 shows local `deleted` and server `present`. Choosing local retries deletion
 against the downloaded server revision; choosing server keeps that Collection.
-The conflict also shows the server name and type, the complete bounded Smart
-rule summary or a count and clearly labelled first-50 manual member preview.
+The structured record includes the server name and type, the complete bounded
+Smart rule summary or a count and up to 50 manual members. CLI `list` and
+`show` render at most five set entries of 48 characters each and shorten text
+to 96 characters. The desktop renders up to five entries of 80 characters
+each and shortens text to 512 characters. See the
+[comparison instructions](sync-user-guide.md#if-sync-reports-conflict-keys-and-a-backup)
+before choosing between apparently identical previews.
 Choices and the underlying local/server drafts are kept in a bounded companion
 `<catalogue>.sync-state.sqlite` journal, outside the catalogue schema and
-protocol. Recovery applies all chosen fields transactionally while retaining
-unselected server fields, then retries sync. An interrupted catalogue
+protocol. Apply requires a choice for every differing field across all pages.
+It commits the choices in one transaction and retries sync. An interrupted catalogue
 replacement records its staged file, expected digest, generations and backup
 path. New recovery records store an absolute backup path. For older records with a relative path, recovery locates the backup by filename beside the catalogue. Opening the catalogue and listing recovery only report this pending
 state; they never retry the transfer automatically. For a `snapshot_ready`
 phase, run `sync-resolve --action recover` explicitly (or choose **Resume
-interrupted sync** in the desktop). It checks the staged file's digest,
-identity, generation and backup before installing it; if replacement already
+interrupted sync** in the desktop). It rechecks the recovery record under
+the writer reservation, verifies the staged file's digest, identity and
+generation, and compares the active file byte for byte with its backup
+before installing the stage. This protects different drafts with the same
+catalogue ID and generation. If replacement already
 happened, it verifies the installed catalogue instead. It does not upload or
 start another sync. A `retry` phase means replacement did not happen, so run
 ordinary `sync` explicitly. A failed recovery leaves the journal and read-only
@@ -129,7 +176,7 @@ the backup and the UID's absence in the replica. The choice sends no asset edits
 to the server, and the backup remains available after sync. Reimported assets
 have their own UIDs. The HTTP protocol and catalogue schema are unchanged.
 Use an updated client to finish an active deleted-asset conflict. Recovery for
-Collections deleted on the server remains open. Details of CLI
+conflicting Collections absent from the server remains open. Details of CLI
 action names and desktop controls are in the [development guide](development.md)
 and [sync user guide](sync-user-guide.md). `show`, `choose` and `apply` require
 the current `--session-id`. Choose checks it in the transaction that saves the
@@ -206,7 +253,9 @@ releases the cache before creating its snapshot to bound temporary disk use.
   each selected block. It validates the full reconstructed digest before
   SQLite checks, baseline creation, backup and replacement. Local hashes
   stay on the client.
-- Sync downloads a full snapshot when the peer lacks the capability, the
+- Full and incremental pulls both require protocol v2 and compatible
+  catalogue schemas. Sync downloads a full snapshot when a compatible
+  peer lacks the capability, the
   manifest and missing blocks would save less than 10%, or a block request
   returns 409. A malformed or corrupt response fails the transfer. Clone
   and first sync of an untracked copy use a full download. The transfer
@@ -295,11 +344,12 @@ Explicit staged recovery reserves a fresh connection to the current pathname, va
 
 ## Preview storage and commands
 
-Grid thumbnails stay embedded. A `preview` row links an asset to a SHA-256 JPEG hash, oriented dimensions and source content hash. Previews use a 1920-pixel maximum long edge, JPEG quality 80, no upscaling and the existing EXIF orientation/media decoder; RAW uses its embedded JPEG preview without demosaicing. Generation is explicit and runs on the machine holding the original media:
+Grid thumbnails stay embedded. A `preview` row links an asset to a SHA-256 JPEG hash, oriented dimensions and source content hash. Previews use a 1920-pixel maximum long edge, JPEG quality 80, no upscaling and the existing EXIF orientation/media decoder; RAW prefers an embedded JPEG with a basic conversion fallback (D105). Generation is explicit and runs on the machine holding the original media:
 
 ```sh
 task cli:previews -- photos.sqlite status
 task cli:previews -- photos.sqlite generate
+task cli:previews -- photos.sqlite generate --assets 1,2
 task cli:previews -- nas.sqlite external
 task cli:previews -- nas.sqlite generate
 task cli:previews -- photos.sqlite embed
@@ -307,7 +357,13 @@ task cli:previews -- photos.sqlite embed
 
 The per-catalogue default is **embedded**, giving a standalone portable SQLite file usable without the originals. **External** stores verified bytes in `previews/<sha>.jpg` beside the catalogue; choose this for a NAS so catalogue downloads contain references and grid thumbnails, while previews arrive lazily. External directories must be real directories, not symlinks. Writes use exclusive temporary files and rename; filenames derive only from validated hashes.
 
-Import and Update skip SHA-named cache JPEGs in the preview store beside the catalogue, including files left after switching to embedded storage. Other media files in that directory remain eligible. Under an alternate store directory left by an earlier catalogue alias, scans skip a cache file when its filename and bytes both match a preview hash recorded in the catalogue. Conversion verifies every referenced blob before committing the new mode. Missing/corrupt bytes or write failures leave the previous database representation intact. Generate counts unreadable or non-regular originals as unavailable and continues processing the other assets. Catalogue or preview storage errors still stop the command. Generate repairs corrupt cached bytes when the original media still matches its recorded hash; `sync --preview` downloads a verified replacement for a corrupt local cache (D86). External files are retained after embedding and harmless unreferenced files may remain after failed generation/conversion; automatic garbage collection is not implemented. Updating an asset's content hash invalidates its old preview reference. Missing/changed/unsupported source files are counted and reported by Generate; changed sources require Update first.
+Import and Update skip SHA-named cache JPEGs in the preview store beside the catalogue, including files left after switching to embedded storage. Other media files in that directory remain eligible. Under an alternate store directory left by an earlier catalogue alias, scans skip a cache file when its filename and bytes both match a preview hash recorded in the catalogue. Conversion verifies every referenced blob before committing the new mode. Missing/corrupt bytes or write failures leave the previous database representation intact. Generate counts unreadable or non-regular originals as unavailable and continues processing the other assets. Catalogue or preview storage errors still stop the command. Generate can repair a failed checksum or invalid header when the original media still matches its recorded hash. [Cache checks](media-support.md#preview-cache-checks) do not decode every pixel. `sync --preview` can fetch a verified replacement for a local checksum failure (D86). External files are retained after embedding and harmless unreferenced files may remain after failed generation/conversion; automatic garbage collection is not implemented. Updating an asset's content hash invalidates its old preview reference. Missing/changed/unsupported source files are counted and reported by Generate; changed sources require Update first.
+
+On the server or a standalone catalogue, `previews remove --assets 1,2`
+or `previews remove --all true` removes stored references (D168).
+The next pull carries these changes to replicas. Unreferenced embedded
+blobs are pruned, and external files stay on disk. Replicas cannot upload
+preview removals.
 
 A replica fetches a referenced preview explicitly with:
 
@@ -319,7 +375,7 @@ This performs GET only, verifies SHA-256 before caching and makes no request whe
 
 ## Remaining work
 
-Automatic background sync; manual/Smart Collection conversion; preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/atwright147/iCatalog/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
+Automatic background sync; manual/Smart Collection conversion; recovery for conflicting Collections absent from the server snapshot; external preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/atwright147/iCatalog/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
 
 Local descriptions (D163) are generated on the authoritative catalogue and
 travel with regular catalogue pulls, including incremental pulls. Replicas
@@ -337,7 +393,7 @@ conflicting file operation, then reopen the server before clients retry.
 
 ## Desktop client
 
-D46 exposes the existing `clone` and `sync` commands through native File-menu dialogs. D99 adds opt-in check-on-open and read-only/consent controls; D124 consolidates connection preferences in Settings with an explicit save that does not start a transfer; actual sync remains explicit. Operations run on a worker; the desktop closes its catalogue reader during sync and reopens/refreshes after completion. Worker and recovery reopening require an existing, initialised catalogue (D75); a missing or empty file remains an error rather than being created or presented as a successful refresh. Full command output, offline deferrals and conflict backup paths remain visible. Untracked first sync requires acknowledging the backup-first policy. The desktop remembers URL and behavior settings locally in versioned `<catalogue>.sync.toml`; optional remembered token/CA paths contain no credential data. Legacy `.sync-url` preferences migrate with checking and security-path remembering disabled. These settings never travel inside catalogue snapshots and do not alter CLI `--url` requirements. See the [user guide](sync-user-guide.md) for the click-by-click workflow.
+The Server menu (D169) opens the desktop dialogs for `clone` and `sync` (D46). D99 adds opt-in check-on-open and read-only/consent controls; D124 consolidates connection preferences in Settings with an explicit save that does not start a transfer; actual sync remains explicit. Operations run on a worker; the desktop closes its catalogue reader during sync and reopens/refreshes after completion. Worker and recovery reopening require an existing, initialised catalogue (D75); a missing or empty file remains an error rather than being created or presented as a successful refresh. Full command output, offline deferrals and conflict backup paths remain visible. Untracked first sync requires acknowledging the backup-first policy. The desktop remembers URL and behavior settings locally in versioned `<catalogue>.sync.toml`; optional remembered token/CA paths contain no credential data. Legacy `.sync-url` preferences migrate with checking and security-path remembering disabled. These settings never travel inside catalogue snapshots and do not alter CLI `--url` requirements. See the [user guide](sync-user-guide.md) for the click-by-click workflow.
 
 After a sync replaces the file, desktop asset selection is restored by stable
 UID among visible results; unavailable assets are deselected (D87). A reused

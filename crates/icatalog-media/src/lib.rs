@@ -331,22 +331,38 @@ pub fn decode_rgba(bytes: &[u8]) -> Result<DecodedImage> {
     decode_rgba_with_orientation(bytes, None)
 }
 
-/// Decode an already oriented stored JPEG preview, bounded before pixel allocation.
-/// Catalogue previews have a maximum long edge of 1920 pixels.
-pub fn decode_preview_rgba(bytes: &[u8]) -> Result<DecodedImage> {
+fn preview_reader(bytes: &[u8]) -> ImageReader<Cursor<&[u8]>> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg);
     let mut limits = Limits::default();
     limits.max_image_width = Some(1920);
     limits.max_image_height = Some(1920);
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
-    let img = reader.decode()?;
-    let (width, height) = (img.width(), img.height());
+    reader
+}
+
+fn check_preview_dimensions(width: u32, height: u32) -> Result<()> {
     if width == 0 || height == 0 || width > 1920 || height > 1920 {
         return Err(MediaError::Decode(
             "invalid stored preview dimensions".into(),
         ));
     }
+    Ok(())
+}
+
+/// Validate a stored JPEG preview header without decoding its pixels.
+pub fn preview_dimensions(bytes: &[u8]) -> Result<(u32, u32)> {
+    let (width, height) = preview_reader(bytes).into_dimensions()?;
+    check_preview_dimensions(width, height)?;
+    Ok((width, height))
+}
+
+/// Decode an already oriented stored JPEG preview, bounded before pixel allocation.
+/// Catalogue previews have a maximum long edge of 1920 pixels.
+pub fn decode_preview_rgba(bytes: &[u8]) -> Result<DecodedImage> {
+    let img = preview_reader(bytes).decode()?;
+    let (width, height) = (img.width(), img.height());
+    check_preview_dimensions(width, height)?;
     Ok(DecodedImage {
         width,
         height,

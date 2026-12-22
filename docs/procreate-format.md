@@ -92,7 +92,11 @@ the displayed canvas; the smaller thumbnail dimensions are never substituted.
 Both extensions record `procreate_quicklook` image provenance. Transparent saved
 pixels are composed over white for catalogue JPEGs, without upscaling. No layer
 rendering, schema/protocol change or generator bump is needed; these extensions
-were previously skipped. Native NAS and wasm qualification remain open.
+were previously skipped.
+
+[D121](development.md#current-platform-qualification-d121) covered native
+x86-64 and ARM64 NAS builds and synthetic tests. Real-library testing on NAS
+and browser qualification remain open.
 
 ## Verification and extraction
 

@@ -34,8 +34,9 @@ Sync settings; `task ui:smoke` checks native Settings and Command-comma.
 - **macOS:** install Xcode Command Line Tools (`xcode-select --install`) for the native compiler and linker.
 - **Ubuntu/Debian desktop:** install `build-essential pkg-config libxkbcommon-dev libwayland-dev libgtk-3-dev libvulkan1 mesa-vulkan-drivers` for the native UI build. The [README setup](../README.md#development-setup) gives the complete first-run sequence.
 - **Windows:** install [Visual Studio C++ Build Tools](https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup) with the **Desktop development with C++** workload and a Windows SDK. Windows ARM64 also needs the **MSVC C++ ARM64/ARM64EC build tools** component; x64 tools alone do not cover the `aarch64-pc-windows-msvc` Rust host. `rustup show` reports the active host/toolchain. A `link.exe not found` error usually means these tools are missing or undiscoverable. After installation, restart VS Code and its terminals, then retry `task ui:run`; if discovery still fails, use the matching Visual Studio Developer PowerShell. VS Code itself does not supply the compiler, linker or SDK.
+- **Windows tests:** install PowerShell 7 and check `pwsh --version` in the terminal that runs Cargo. The workspace archive test invokes `pwsh` on both x64 and ARM64, including during `cargo test --workspace`, `task test` and `task ci`. The optional `task release:test` also requires Bash on PATH.
 - **Windows ARM64 TLS dependency:** [`ring` also requires Clang](https://github.com/briansmith/ring/blob/main/BUILDING.md). Install LLVM/Clang (for example, `winget install --id LLVM.LLVM --exact --source winget`) and ensure its `bin` directory is on `PATH`. Check `clang --version` in a fresh terminal before building. Installing MSVC alone fixes the linker error but can leave `ring` failing with `failed to find tool "clang"`.
-- The `wasm32-unknown-unknown` target is **NOT installed** here (`rustup target list --installed` shows only `aarch64-apple-darwin`). To add it: `rustup target add wasm32-unknown-unknown`. No wasm build has been run.
+- Check local targets with `rustup target list --installed`. For browser work, add the target with `rustup target add wasm32-unknown-unknown` if needed. The first wasm check remains [open](roadmap.md#5-open-backlog).
 - NAS CLI builds use native Linux hosts with musl-tools/binutils and the matching musl Rust target (section 8a). Later, **Proposed**: trunk + wasm-bindgen for the browser build.
 
 ## 2. Build, test, lint
@@ -78,7 +79,8 @@ on Windows, where an open executable cannot be replaced.
 - `cargo check -p ivc -p icatalog-media --target wasm32-unknown-unknown` (once the target is installed).
 - A fuzz target per public entry point in `icatalog-media` and `ivc`.
 
-Media/metadata dependencies may appear only in `icatalog-media` (see `docs/architecture.md`, section 7).
+Keep media and metadata dependencies in `icatalog-media`. The engine uses
+`image` as a dev-dependency solely for synthetic test fixtures (D8/D171).
 
 ## 2a. Task shortcuts
 
@@ -92,7 +94,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task cli:run -- <args>`: run the `icatalog` CLI, e.g. `task cli:run -- init my.sqlite` or `task cli:run -- collection my.sqlite list`.
 - `task cli:clone -- local.sqlite --url http://nas:8080`: initialise a new local replica from the server.
 - [Local image descriptions](#local-image-descriptions) use `task model:blip`, `task model:florence2` or `task model:smolvlm`, then `task cli:describe`, `task ui:descriptions` and `task benchmark:descriptions`.
-- `task cli:previews -- <catalogue> status|generate|external|embed`: generate and manage preview storage.
+- `task cli:previews -- <catalogue> status|generate|remove|external|embed`: generate, remove and manage previews. Use `generate --assets 1,2` for a selection.
 - `task media:ptg-preview -- input.ptg new-output.png [export.png]`: extract a saved PTG canvas PNG to a new file and optionally compare an export; [format evidence](ptg-format.md).
 - `task media:procreate-preview -- input.procreate new-output.png [export.png]`: extract the saved QuickLook PNG from observed Procreate/ProCraft documents (`.procraft` also accepted); [format evidence](procreate-format.md). Refuses existing output files.
 - `task media:reb-preview -- input.reb new-output.png [export.png]`: extract a saved REB PNG to a new file and optionally compare an export; [format evidence](reb-format.md).
@@ -100,9 +102,9 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task test:corpus`: verify real application samples from the optional pinned `samples/` submodule. No downloads; absent samples are an error. This is separate from `task ci`; [local setup and updates](media-corpus.md).
 - `task ui:run` opens the iCatalog Home screen. Pass an existing catalogue with `task ui:run -- photos.icatalog` to open it directly. Cargo shows build, lock-wait and launch messages in the terminal. `task ui:visual` and `task ui:smoke` run optional visual and native checks (see below).
 - `task release:build -- --target <triple>`, `task release:package -- <triple>`: build the locked release CLI + desktop app and package them under `target/release-assets` (section 8).
-- `task release:test`: archive, release-tag, Arch package metadata and NAS service command regression tests, also included in the workspace gate.
+- `task release:test` runs the Rust release packaging and NAS service tests covered by `task ci`, then uses Bash for the separate draft publication checks in `packaging/test-publish.sh`. The service tests need localhost access.
 - `task docker:build -- <musl-triple> [image]`: package a verified static CLI into a local image; requires Docker/Podman and `readelf`.
-- `task docker:test -- [image]`: disposable container permissions, preview, clone/edit/sync and restart checks; `ICATALOG_TEST_COMPOSE=1` also exercises Docker Compose. See [NAS Docker setup](nas-docker.md).
+- `task docker:test -- [image]`: disposable container permissions, preview, clone/edit/sync and restart checks. With the Docker CLI and Compose v2, `ICATALOG_TEST_COMPOSE=1` adds Compose checks. See [NAS Docker setup](nas-docker.md).
 
 To measure test execution locally, run `task test` once to build, then time a
 second run. Cargo reports elapsed time for each test binary. The Rust test
@@ -148,17 +150,29 @@ Adding a crate (**Proposed** procedure):
 
 For the server/client setup, first sync, everyday desktop workflow and conflict recovery, see [Using iCatalog sync](sync-user-guide.md). The [protocol reference](sync.md) covers wire details and limits.
 
-EXISTS: `cargo run -p icatalog-cli -- <command> <catalogue>` with `init`, `open`, `import`, `list`, `find`, `status`, `update`, `edit`, `collection`, `previews`, `clone`, `sync`, `sync-check`, `sync-resolve` and `serve`; also `--help`, `--version` and `commands` (list registered commands). Example: `cargo run -p icatalog-cli -- init photos.sqlite`; import a raster directory with `cargo run -p icatalog-cli -- import photos.sqlite --path <dir>` (add `--kind optical|removable|network` to declare the source kind; default `local`); set annotations with `cargo run -p icatalog-cli -- edit photos.sqlite --id 3 --rating 5 --keyword sunset`. Options use `--name value`; a following `--option` is treated as a missing value and rejected (D78).
+Run the [commands below](#cli-command-reference) from a checkout with
+`task cli:run -- <args>` or `cargo run -p icatalog-cli -- <args>`.
+Use `icatalog commands` to list the registered commands, `icatalog --help` for
+their parameters and `icatalog --version` for the installed version. Options
+take the form `--name value`. A following `--option` counts as a missing value (D78).
 
 Catalogue paths are opened as literal filenames (D65), including names that
 begin `file:`. Empty and `:memory:` paths are rejected for disk commands.
 `init --id` accepts 1–1024 printable ASCII bytes without leading or trailing
-spaces; omit it for a generated ID. Only CLI `init` creates a missing catalogue; `clone` publishes a verified new
-destination, and every other CLI command requires an existing file (D72).
+spaces; omit it for a generated ID. Use `init` to create a catalogue or `clone`
+to publish a verified new replica. Other commands that take a catalogue path
+require an existing file (D72).
 
 Import skips a path already catalogued and content currently present at another
 path. After Update changes an asset's bytes, its old UID remains stable but no
 longer makes the old bytes count as a duplicate (D66).
+
+Desktop **Catalogue → Update** and CLI `update` without a path scan each
+folder containing catalogued files without descending into subfolders.
+To discover new subfolders or files in an initially empty source, run
+`icatalog update photos.icatalog --path /path/to/photos` on the machine
+holding the originals. With `--path`, recursion defaults to true.
+
 Update hashes files even when size and stored modification time match, so a
 same-size replacement with the original timestamp refreshes the asset and
 thumbnail (D70). An unchanged file is read in bounded chunks without decoding.
@@ -182,31 +196,95 @@ and checks that no replacement-character catalogue is created.
 The CLI also rejects unknown long options for each command with a usage error
 before opening a catalogue or applying any requested edit (D71).
 
-Sync (D20/D44) is two processes. On the NAS run `task cli:run -- serve nas.sqlite --port 8080` (optional `--bind`, default `127.0.0.1`). `serve` requires an existing file and opens without SQLite's create flag (D60); initialize new catalogues explicitly. Use `task cli:clone -- local.sqlite --url http://nas:8080` with a new destination filename to download a verified replica and establish its baseline before editing. Parent directories must exist; existing files/sidecars are refused. Clone makes no uploads and fails if the server is unreachable. Alternatively, manually copy the canonical catalogue to a local path and run `task cli:run -- sync local.sqlite --url http://nas:8080` before editing. That first sync backs up unknown local changes before establishing the server baseline, including upgrades from D18/D19. Both peers must support protocol v2. Thereafter ratings, labels, keywords and Collection creation/name/rules/membership/deletion are uploaded by stable UID and revision (D125); media, metadata, thumbnails and previews are never uploaded. Independent edits merge; conflicting entities are reported with a backup containing the local drafts. Idle sync uploads/downloads nothing. Replica Import/Update are disabled; make media changes on the server or a standalone catalogue. Whole-snapshot uploads and `.sync-state` fingerprints are retired. HTTP and HTTPS with optional shared-token authentication are available (D98); the desktop's opt-in check-on-open and durable field conflict recovery are D99. D46 supplies explicit desktop Connect/Clone and Sync dialogs. Up to four workers read POST bodies, and up to two separate workers send incremental replies. A request that exceeds either worker limit receives retryable HTTP 503 (D88/D162). Full recovery/bounds/wire details: `docs/sync.md`.
+For a local sync test, start the service in one terminal with an existing
+catalogue. To create a new test catalogue first, run
+`task cli:run -- init nas.icatalog`. The service requires an existing file (D60).
 
-Preview generation is explicit: `task cli:previews -- photos.sqlite generate` makes oriented JPEG previews with long edge at most 1920 pixels, using original media and the shared media adapter. Imported TIFFs are raster images; RAW prefers embedded JPEGs and can perform a basic conversion. Creative-document coverage and limits are in [Media support](media-support.md) (D105). Embedded storage is the default for a portable standalone file. For a NAS run `task cli:previews -- nas.sqlite external`, then Generate; `embed` converts referenced bytes back into SQLite and `status` reports mode/count. Conversion verifies all referenced blobs and commits atomically; external files are retained for recovery. Generate rebuilds corrupt cached bytes from unchanged original media (D86). `task cli:run -- sync local.sqlite --url http://nas:8080 --preview <sha>` fetches one referenced preview using GET only, verifies SHA-256, reuses valid cached bytes and refetches corrupt local bytes. Desktop double-click or View preview opens stored pixels in Fit/100% view (D101). `task cli:preview -- photos.icatalog --id 1` verifies the same preview and prints its details. Missing external preview bytes can be fetched explicitly with `sync --preview` or, on eligible editable replicas, the desktop viewer’s Fetch preview button (D102). Opening the viewer does not read original media or start a request.
+```sh
+task cli:run -- serve nas.icatalog --port 8080
+```
 
-The table below mirrors `AGENTS.md` section 4; rows marked EXISTS are built. The `info` alias for `status` is **Open**.
+In another terminal on the same machine, clone to a new filename and test an
+idle sync. The listener defaults to loopback.
+
+```sh
+task cli:clone -- local.icatalog --url http://127.0.0.1:8080
+task cli:run -- sync local.icatalog --url http://127.0.0.1:8080
+```
+
+For separate machines, follow the [NAS listener and HTTPS instructions](sync-user-guide.md#2-start-the-service-on-the-server).
+Use compatible builds on both peers for protocol v2 and schema v11. A clone
+establishes a baseline immediately. A [manual copy](sync-user-guide.md#4-alternative-copy-an-existing-server-catalogue-then-sync)
+needs an initial sync before editing. Pre-existing local changes survive in
+the backup and require manual re-entry.
+
+Replicas upload annotation and Collection edits by UID and revision (D125).
+A `sync deferred` result can mean the server committed an upload and the reply
+was lost. Keep `<catalogue>.sync-state.sqlite` beside the replica and retry with
+the updated client. For uploads recorded by that client, retry checks any
+intervening local undo against the server and preserves differences for
+conflict review (D172).
+
+Run Import and Update on the server or a standalone catalogue. See
+[conflict recovery](sync-user-guide.md#recovering-conflicting-edits-or-pre-first-sync-work)
+for the different outcomes of local and server deletions. The
+[protocol reference](sync.md) covers transfers, worker limits and retries.
+
+Desktop generation (D167) is available on editable standalone or server catalogues.
+Use **Catalogue → Generate Previews for Entire Catalogue**, the Grid/List selection
+menu, or **Generate preview** in the unavailable viewer. Import and Update
+remain independent. Batch jobs report counts via **Catalogue → Last scan result**.
+Cancel rolls back the active transaction. External files already written may
+remain. The viewer reloads verified pixels after a successful single-image job.
+
+The `generate` action accepts `--assets 1,2` (up to 32,000 IDs) and optional
+`--asset-uids '["first","second"]'` in matching order. An optional
+`--expected-catalogue-id` binds generation to a previously opened current
+catalogue. Desktop selections always supply both identity checks. Omitting
+the selection generates previews for the whole catalogue.
+
+Use `task cli:previews -- photos.icatalog remove --assets 1,2` or
+`task cli:previews -- photos.icatalog remove --all true` (D168). These scopes
+are mutually exclusive. The CLI runs immediately. The desktop asks for
+confirmation in **Catalogue → Remove Previews from Entire Catalogue…** and the
+Grid/List selection menu, passing the identity checks above and
+`--expected-generation`. The result counts removed asset references.
+Removal retains grid thumbnails, shared preview blobs and external files.
+It hides the affected [generated descriptions](#local-image-descriptions)
+from Details and search. Generating the same previews again from unchanged
+originals makes the saved descriptions available again.
+
+Preview generation is explicit: `task cli:previews -- photos.sqlite generate` makes oriented JPEG previews with long edge at most 1920 pixels, using original media and the shared media adapter. Imported TIFFs are raster images; RAW prefers embedded JPEGs and can perform a basic conversion. Creative-document coverage and limits are in [Media support](media-support.md) (D105). Embedded storage is the default for a portable standalone file. For a NAS run `task cli:previews -- nas.sqlite external`, then Generate; `embed` converts referenced bytes back into SQLite and `status` reports mode/count. Conversion verifies all referenced blobs and commits atomically; external files are retained for recovery. Generate can rebuild previews that fail [cache checks](media-support.md#preview-cache-checks) from unchanged originals (D86). `task cli:run -- sync local.icatalog --url http://127.0.0.1:8080 --preview <sha>` fetches one referenced preview using GET only, verifies SHA-256, reuses valid cached bytes and refetches corrupt local bytes. Desktop double-click or View preview opens stored pixels in Fit/100% view (D101). `task cli:preview -- photos.icatalog --id 1` verifies the same preview and prints its details. Missing external preview bytes can be fetched explicitly with `sync --preview` or, on eligible editable replicas, the desktop viewer’s Fetch preview button (D102). Opening the viewer does not read original media or start a request.
+
+### CLI command reference
+
+Run `icatalog [--read-only-media] <command> <catalogue> [options]`.
+The global flag protects originals while allowing catalogue edits.
+`check-updates` takes no catalogue argument.
 
 | Subcommand | Example | Purpose |
 |---|---|---|
-| `init` / `new` | `icatalog init photos.sqlite` | Create an empty catalogue |
+| `init` | `icatalog init photos.icatalog` | Create an empty catalogue |
 | `open` | `icatalog open photos.sqlite` | Validate an existing catalogue and print a summary; a missing file is an error |
 | `check-updates` | `icatalog check-updates` | Check published GitHub releases on request without a catalogue (D142); report release status with a releases link, or an error. No installation. |
-| `import` | `icatalog import photos.sqlite --path ~/Pictures --kind removable` | Import a directory (EXISTS, raster only; builds a source + folder tree, D21) or a `.ivc`/`.mpcatalog` (not built). `--recursive` accepts `true`/`1`/`yes` or `false`/`0`/`no` (default true); other values fail before import (D79). |
+| `import` | `icatalog import photos.sqlite --path ~/Pictures --kind removable` | Build a source and folder tree from a directory of [supported media](media-support.md) (D21). Source kinds are `local`, `optical`, `removable` and `network`. Omit the kind to retain an existing one or default to local. `--recursive` accepts `true`/`1`/`yes` or `false`/`0`/`no` (default true). Other values fail before import (D79). Legacy catalogue import remains planned. |
 | `list` / `find` | `icatalog find photos.sqlite beach` | Browse and search. Name/path/description substring matching handles Unicode case variants such as `CAFÉ`/`café` (D83) |
-| `update` | `icatalog update photos.sqlite` | Rescan folders for added/changed/missing files (EXISTS, D14); an absent source root is reported `offline` and never marked missing (D21). A path is marked missing only after a `NotFound` probe; access errors are counted and preserve its prior state (D77). Unreadable files are counted/skipped; a catalogue write failure aborts and rolls back the rescan. A decodable replacement is required before its asset and thumbnail advance. Changed media refreshes or removes stored raw XMP without changing user edits (D80). |
+| `update` | `icatalog update photos.sqlite` | Rescan folders containing catalogued files (D14). Add `--path /path/to/photos` for a recursive scan including new folders. An absent source root is reported `offline` and never marked missing (D21). A path is marked missing only after a `NotFound` probe; access errors are counted and preserve its prior state (D77). Unreadable files are counted/skipped; a catalogue write failure aborts and rolls back the rescan. A decodable replacement is required before its asset and thumbnail advance. Changed media refreshes or removes stored raw XMP without changing user edits (D80). |
 | `refresh` | `icatalog refresh photos.icatalog --id 3` | Check one original and update its metadata and grid thumbnail if needed (D144). |
+| `original` | `icatalog original photos.icatalog --id 3` | Print the path to an accessible original (D145). |
 | `source` | `icatalog source photos.icatalog list` | List/show, rename, relink and forget imported roots (D143). |
+| `folder` | `icatalog folder photos.icatalog pending` | List, create or rename folders and move within one source. Use the pending operation ID to [recover or cancel](#organise-originals-on-disk-d146) interrupted work (D146/D148). |
 | `edit` | `icatalog edit photos.sqlite --id 3 --rating 5 --keyword sunset` | Set keywords, rating and category (D16/D139/D152). Use `--assets 3,4,5` instead of `--id 3` to apply one atomic edit to several assets. Repeating an unchanged rating/label does not write or advance generation (D82). Use `--keyword-exact` or `--remove-keyword-exact` for one name containing commas. When combined, keyword additions are applied first, removals next, and `--clear-keywords true` clears the resulting set. |
 | `collection` | `icatalog collection photos.sqlite create --name "Favourites"` | Manual and Smart Collections: create, browse, rename, delete, edit rules and manual membership (D25/D35/D125) |
-| `previews` | `icatalog previews photos.sqlite generate` | Generate or convert embedded/external previews (EXISTS, D20/D44) |
+| `previews` | `icatalog previews photos.sqlite generate` | Generate or remove all or selected previews and convert storage (EXISTS, D20/D44/D167/D168) |
+| `preview` | `icatalog preview photos.icatalog --id 3` | Verify and decode a stored preview, then print its details without reading the original (D101). |
+| `describe` | `icatalog describe photos.icatalog show --id 3` | Show a saved description or [generate descriptions](#local-image-descriptions) from stored previews with the optional native feature. |
 | `clone` | `icatalog clone photos.sqlite --url http://nas:8080` | Create a new verified local replica; no prior init/copy needed (EXISTS, D45) |
 | `sync` | `icatalog sync photos.sqlite --url http://nas:8080` | Push user edits and pull the catalogue; optional `--preview <sha>` fetch (EXISTS, D20/D44) |
 | `sync-check` | `icatalog sync-check photos.sqlite --url http://nas:8080` | Read-only report of reachability, generations, pending edits and recovery conflicts (EXISTS, D99) |
-| `sync-resolve` | `icatalog sync-resolve photos.sqlite --action list|show|choose|apply|recover …` | Report recovery phase, explicitly resume a verified staged replacement, or page conflicts and resolve by session ID (D99 under final validation) |
+| `sync-resolve` | `icatalog sync-resolve photos.sqlite --action list` | Report the recovery phase and page conflicts. Use the session ID for `show`, `choose` and `apply`. Use `recover` to resume a verified staged replacement (D99). |
 | `serve` | `icatalog serve photos.sqlite --port 8080` | Run the NAS-side HTTP sync service (EXISTS, D18) |
-| `status` / `info` | `icatalog status photos.sqlite` | Stats, generation, sync state |
+| `status` | `icatalog status photos.sqlite` | Catalogue counts, generation and schema version. Use `sync-check` for sync state. |
 
 Each subcommand is a thin wrapper over a command: the engine registry (including `collection`) or the sync registry in `icatalog-sync` (`check-updates`, `clone`, `sync`, `sync-check`, `sync-resolve`, `serve`); the shell merges both (D18/D99/D142). `check-updates` uses an in-memory context and takes no catalogue argument.
 
@@ -246,7 +324,7 @@ can be a parent or destination. Use Manage Sources to change its display name.
 icatalog folder photos.icatalog create --parent 2 --name "To review"
 icatalog folder photos.icatalog rename --id 3 --name "Reviewed"
 icatalog folder photos.icatalog move --parent 3 --assets 10,11
-icatalog --read-only-media import photos.icatalog /media
+icatalog --read-only-media import photos.icatalog --path /media
 ```
 
 Folder and file operations require an editable standalone or server catalogue.
@@ -282,17 +360,44 @@ directory aside before retrying.
 Keep the catalogue and its `.media-operation.json` companion together until
 recovery finishes. Update and catalogue replacement wait for recovery.
 
-Manual Collections (D25) use `collection <catalogue> <action>`, preserving the catalogue-first CLI convention:
+### Copy an authoritative catalogue
+
+For a new client, prefer [clone](sync-user-guide.md#3-clone-a-local-catalogue-on-each-client).
+To move the authoritative catalogue to a new server or seed a client manually,
+prepare the source on the original machine first.
+
+1. Stop the service and close all other writers. Back up the entire catalogue
+   directory, including any SQLite journals, `.media-operation.json` and external
+   `previews`. Keep the original files together.
+2. Run `icatalog open Library.icatalog` with the original catalogue path so
+   SQLite can recover any interrupted transaction in place. Use a compatible
+   version of iCatalog. A writable open can also apply pending schema migrations.
+3. Run `icatalog folder Library.icatalog pending` on the same file. If a file
+   operation is pending, [review and resolve it](#organise-originals-on-disk-d146)
+   while the originals are accessible. Check again before proceeding. Stop if
+   either check fails.
+4. With all writers closed, copy the clean catalogue to an unused destination.
+   For a server move, copy the external `previews` directory too and keep the old
+   service stopped. For a manual client copy, restart the server and
+   [sync before editing](sync-user-guide.md#4-alternative-copy-an-existing-server-catalogue-then-sync).
+
+### Manual and Smart Collections
+
+Manual Collections (D25) use `collection <catalogue> <action>`. Replace
+`COLLECTION_ID` with the ID returned by `create` or `collection … list`.
+For membership changes, replace `ASSET_ID` with an asset ID from `list`
+and `ASSET_IDS` with a comma-separated list of asset IDs.
 
 ```sh
 task cli:run -- collection photos.sqlite create --name "Favourites"
 task cli:run -- collection photos.sqlite list
-task cli:run -- collection photos.sqlite add --id 1 --asset 3
-task cli:run -- collection photos.sqlite add --id 1 --assets 3,4,5
-task cli:run -- collection photos.sqlite show --id 1
-task cli:run -- find photos.sqlite sunset --collection 1 --rating 4
-task cli:run -- list photos.sqlite --collection 1 --limit 20
-task cli:run -- collection photos.sqlite remove --id 1 --asset 3
+task cli:run -- list photos.sqlite
+task cli:run -- collection photos.sqlite add --id COLLECTION_ID --asset ASSET_ID
+task cli:run -- collection photos.sqlite add --id COLLECTION_ID --assets ASSET_IDS
+task cli:run -- collection photos.sqlite show --id COLLECTION_ID
+task cli:run -- find photos.sqlite sunset --collection COLLECTION_ID --rating 4
+task cli:run -- list photos.sqlite --collection COLLECTION_ID --limit 20
+task cli:run -- collection photos.sqlite remove --id COLLECTION_ID --asset ASSET_ID
 ```
 
 For `find`, `--rating 0` means a minimum rating of zero and includes all assets. `--label 0` finds uncategorised assets, including those with no annotation row. Use `--label 1` through `--label 10` to find an exact category.
@@ -308,41 +413,57 @@ or `--label 0` to clear its category. Category IDs map to a fixed palette.
 | 4 | Green | 9 | Brown |
 | 5 | Blue | 10 | Gray |
 
-Use the ids returned by create/list and the asset ids from `list`. Names are trimmed, limited to 1024 UTF-8 bytes and cannot contain control characters; names may repeat, so commands identify collections by id. Add/remove are idempotent. Membership does not move or delete assets, folders or media. Smart Collections are implemented (D35); see below.
+Names are trimmed, limited to 1024 UTF-8 bytes and cannot contain control characters. Names may repeat. Check the Collection ID in the target catalogue before renaming or deleting. Add/remove are idempotent. Membership does not move or delete assets, folders or media. Smart Collections are implemented (D35); see below.
 
-Delete either kind with `task cli:run -- collection my.sqlite delete --id 1`. In the desktop, choose **Delete…** from a Collection's context menu, then confirm **Delete Collection**. The desktop confirmation supplies the Collection's stable UID, so a reused row ID cannot delete a different Collection. This removes the Collection, its membership or rules, and keeps the assets and other Collections. On a replica, the deletion stays pending until explicit sync; a concurrent server edit is reported as a conflict for an explicit local or server choice (D125).
+Delete either kind with `task cli:run -- collection photos.sqlite delete --id COLLECTION_ID`. In the desktop, choose **Delete…** from a Collection's context menu, then confirm **Delete Collection**. The desktop confirmation supplies the Collection's stable UID, so a reused row ID cannot delete a different Collection. This removes the Collection, its membership or rules, and keeps the assets and other Collections. On a replica, the deletion stays pending until explicit sync; a concurrent server edit is reported as a conflict for an explicit local or server choice (D125).
 
-Rename either collection kind with `task cli:run -- collection my.sqlite rename --id 1 --name "New name"`. In the desktop sidebar, double-click a normal Collection (D41), or right-click either kind and choose **Rename…**. The current name is selected for replacement; **Rename** or Enter saves, while Cancel/Escape/backdrop dismisses without writing. Blank names disable Rename. Invalid names and failed writes preserve the entered name and show an inline error for retry. Controls and cancellation are disabled while saving. Renaming preserves collection ids, manual membership, smart rules, active selections and counts; the sidebar reorders by the new name (D36). Double-clicking selects the target without briefly deselecting it; a plain click on an already selected Collection waits for the double-click interval before returning to All. New selections and modifier gestures remain immediate, and pending commands/modals block opening another dialog.
+Rename either collection kind with `task cli:run -- collection photos.sqlite rename --id COLLECTION_ID --name "New name"`. In the desktop sidebar, double-click a normal Collection (D41), or right-click either kind and choose **Rename…**. The current name is selected for replacement; **Rename** or Enter saves, while Cancel/Escape/backdrop dismisses without writing. Blank names disable Rename. Invalid names and failed writes preserve the entered name and show an inline error for retry. Controls and cancellation are disabled while saving. Renaming preserves collection ids, manual membership, smart rules, active selections and counts; the sidebar reorders by the new name (D36). Double-clicking selects the target without briefly deselecting it; a plain click on an already selected Collection waits for the double-click interval before returning to All. New selections and modifier gestures remain immediate, and pending commands/modals block opening another dialog.
 
-Smart Collections evaluate stored rules against the current catalogue automatically:
+Smart Collections evaluate stored rules against the current catalogue automatically.
+Preview the draft, then create the Collection.
 
 ```sh
-task cli:run -- collection my.sqlite create-smart --name "Highly rated JPEGs" --format JPEG --min-rating 4
 task cli:run -- collection my.sqlite preview-smart --format JPEG --min-rating 4
-task cli:run -- collection my.sqlite rules --id 2
-task cli:run -- collection my.sqlite set-rules --id 2 --lens "50 mm" --captured-from 2024-01-01 --captured-to 2024-12-31
-task cli:run -- list my.sqlite --collection 2
+task cli:run -- collection my.sqlite create-smart --name "Highly rated JPEGs" --format JPEG --min-rating 4
+```
+
+Replace `SMART_ID` below with the ID printed by this `create-smart` command.
+Check the existing rules before editing. **`set-rules` replaces all rules**,
+so repeat any conditions you want to keep.
+
+```sh
+task cli:run -- collection my.sqlite rules --id SMART_ID
+task cli:run -- collection my.sqlite set-rules --id SMART_ID --format JPEG --min-rating 4 --lens "50 mm" --captured-from 2024-01-01 --captured-to 2024-12-31
+task cli:run -- list my.sqlite --collection SMART_ID
 ```
 
 The desktop **Format** field and CLI `--format` accept comma-, semicolon- or space-separated alternatives (D109), such as `JPEG, PNG, NEF` or `.jpg; .tif`. Matching ignores ASCII case, accepts leading dots and treats JPG/JPE as JPEG and TIF as TIFF. Duplicates and empty separators are harmless; separator-only or dot-only entries match nothing and remain editable. Matching uses the catalogue’s detected format, not the filename suffix. The preview, saved membership and counts use the same matcher. Format alternatives remain one rule inside a group; the group operator controls how that rule combines with other rules.
 
 Exact Smart keyword rules preserve surrounding spaces in CLI and desktop entry (D85). A keyword added with `--keyword-exact " travel "` matches a Smart rule entered as `--keyword " travel "`.
 
-Use the returned id. `collection list` includes a `kind` column (`manual`/`smart`); `rules` displays the active rules. `set-rules` replaces the entire rule set, clearing omitted rules. Add `--name "New name"` to rename the Smart Collection in the same atomic save; omitting it preserves its name (D38). Supported options are `--format` (any listed format or extension, e.g. `--format "jpg,png,nef"`), `--captured-from`/`--captured-to` (inclusive local dates in `YYYY-MM-DD` form), `--camera` (make/model contains), `--lens` (contains), `--min-rating`/`--max-rating` (inclusive 0–5 bounds), `--label` (category ID 0–10), `--keyword` (exact, case-sensitive), and `--text` (filename/path contains). Text matching other than keywords ignores case; `%` and `_` are literal characters. At least one rule is required. Individual CLI field options retain their original AND behavior. Missing extracted metadata does not match a corresponding rule; absent annotations count as rating/label zero. Rule text is limited to 1024 UTF-8 bytes without control characters. Format alternatives are ORed within that field. For mixed AND/OR expressions, use `--rules-json` instead of individual field options (D117):
+`collection list` includes a `kind` column (`manual`/`smart`). Include `--name "New name"` with `set-rules` to rename the Smart Collection in the same atomic save. Omitting it preserves the name (D38).
+
+Supported options are `--format` (any listed format or extension, e.g. `--format "jpg,png,nef"`), `--captured-from`/`--captured-to` (inclusive local dates in `YYYY-MM-DD` form), `--camera` (make/model contains), `--lens` (contains), `--min-rating`/`--max-rating` (inclusive 0–5 bounds), `--label` (category ID 0–10), `--keyword` (exact, case-sensitive), and `--text` (filename/path contains). Text matching other than keywords ignores case; `%` and `_` are literal characters. At least one rule is required. Individual CLI field options retain their original AND behavior. Missing extracted metadata does not match a corresponding rule; absent annotations count as rating/label zero. Rule text is limited to 1024 UTF-8 bytes without control characters. Format alternatives are ORed within that field.
+
+For mixed AND/OR expressions, use `--rules-json` instead of individual field options (D117). In this separate example, replace `PAINTINGS_ID` with the ID returned for Paintings in `paintings.icatalog`.
 
 ```sh
 task cli:run -- collection paintings.icatalog create-smart --name Paintings --rules-json '{"any":[{"field":"format","value":"PTG, REB, CLIP"},{"field":"keyword","value":"painting"}]}'
 task cli:run -- collection paintings.icatalog preview-smart --rules-json '{"all":[{"any":[{"field":"format","value":"PTG, REB, CLIP"},{"field":"keyword","value":"painting"}]},{"field":"min-rating","value":4}]}'
-task cli:run -- collection paintings.icatalog rules --id 1 --output json
+task cli:run -- collection paintings.icatalog rules --id PAINTINGS_ID --output json
 ```
 
 JSON groups use `{"all":[...]}` or `{"any":[...]}`. Leaves use `{"field":"keyword","value":"painting"}`; field names match the individual CLI options above, and rating/label values are JSON integers. Repeated fields are supported. The exported JSON can be passed to `create-smart`, `preview-smart`, or `set-rules` through `--rules-json`. Mixing JSON with individual rule options is an error. Trees are limited to 128 nodes, eight group levels, and 64 KiB of JSON; empty groups, incomplete rules, unknown fields, and invalid values are rejected. Date/rating bounds in separate alternatives are independent.
 
-In the desktop's **New Collection…** modal, select **Smart Collection**. Choose **All (AND)** or **Any (OR)** for the root group, then use **Add Rule** to choose a field and value. **Add Group** nests another All/Any group. Remove unwanted rows or groups with their removal controls. The same field can appear more than once, for example Keyword is painting OR Keyword is drawing. New groups default to All; existing collections open as equivalent All groups. The rule area scrolls while Name, preview, and actions remain outside it. A monochrome **sparkle icon** identifies Smart Collection rows and a **briefcase icon** identifies manual Collections (D116); tooltips and screen readers retain the Smart Collection type. Double-click a Smart Collection or right-click it and choose **Edit Rules…** to edit its name and rules together. **Save**, or Enter from Name, saves both atomically; Cancel/Escape dismisses without changes. Blank names disable Save, and validation or write failures preserve both inputs for retry. On macOS, double-click timing follows the system preference (D39), with a 500 ms fallback when unavailable. An already selected Smart Collection stays selected between the two clicks (D40). A single plain click deselects it after the double-click interval; new selections and modifier gestures stay immediate. Another pointer/keyboard/scroll action cancels a pending deselection. Double-click selects the targeted Smart Collection; normal Collections open Rename on double-click (D41), and dialogs cannot open during a pending command (D38). Rules use the normal background command worker with disabled pending controls and inline errors that preserve inputs for retry. Membership and counts update after import/update/annotation edits. Smart and manual collections can be selected together using the existing modifiers, and search further narrows the result. Smart rows accept no membership drops and are omitted from the asset membership-checkbox menu. Existing catalogues migrate to schema v10 automatically (Smart rules originated in v6 and grouped rules in v9); older iCatalog versions refuse v10 catalogues. Update both server and clients before using the new schema with sync.
+In the desktop's **New Collection…** modal, select **Smart Collection**. Choose **All (AND)** or **Any (OR)** for the root group, then use **Add Rule** to choose a field and value. **Add Group** nests another All/Any group. Remove unwanted rows or groups with their removal controls. The same field can appear more than once, for example Keyword is painting OR Keyword is drawing. New groups default to All. Older flat rules migrate to equivalent All groups. The editor preserves existing All/Any groups and nesting. The rule area scrolls while Name, preview, and actions remain outside it. A monochrome **sparkle icon** identifies Smart Collection rows and a **briefcase icon** identifies manual Collections (D116); tooltips and screen readers retain the Smart Collection type. Double-click a Smart Collection or right-click it and choose **Edit Rules…** to edit its name and rules together. **Save**, or Enter from Name, saves both atomically; Cancel/Escape dismisses without changes. Blank names disable Save, and validation or write failures preserve both inputs for retry. On macOS, double-click timing follows the system preference (D39), with a 500 ms fallback when unavailable. An already selected Smart Collection stays selected between the two clicks (D40). A single plain click deselects it after the double-click interval; new selections and modifier gestures stay immediate. Another pointer/keyboard/scroll action cancels a pending deselection. Double-click selects the targeted Smart Collection; normal Collections open Rename on double-click (D41), and dialogs cannot open during a pending command (D38). Rules use the normal background command worker with disabled pending controls and inline errors that preserve inputs for retry. Membership and counts update after import/update/annotation edits. Smart and manual collections can be selected together using the existing modifiers, and search further narrows the result. Smart rows accept no membership drops and are omitted from the asset membership-checkbox menu.
 
-Create/Edit Rules shows a live count across the whole catalogue and a plain-language summary showing **AND**, **OR**, and parentheses for groups (D37/D117). Previews update after a short typing pause without saving or changing the catalogue; they ignore the current sidebar/search filter. Invalid rules show a preview error rather than zero matches. Long summaries scroll within the preview area. The CLI exposes the same read-only preview through `collection preview-smart` with the rule options above; no collection name or id is needed.
+Opening an older catalogue for writing normally upgrades it to [schema v11](schema.md#v11-color-categories-d152).
+Smart rules originated in v6 and grouped rules in v9. Builds without v11 support
+refuse upgraded catalogues. Update both server and clients before syncing.
 
-**Minimum Rating** includes that rating and higher; **Maximum Rating** includes that rating and lower (D57). Either may stand alone. Within an All group, equal bounds select an exact rating. Legacy CLI field options reject a minimum above the maximum; grouped predicates are validated independently, so `Minimum Rating 4 OR Maximum Rating 2` is valid. A maximum of 0 matches unrated assets, including those without annotations. Remove the rule row to remove its restriction; a cleared rating row is incomplete until a value is chosen or the row is removed. CLI examples: `task cli:run -- collection my.sqlite preview-smart --max-rating 2` or `task cli:run -- collection my.sqlite set-rules --id 1 --min-rating 2 --max-rating 4`. Both use the same stored rating displayed in the inspector. Ratings may be seeded from embedded XMP on import or assigned in iCatalog. For example, a photo rated 4 with no camera metadata matches a rating-only minimum of 4, but does not match a minimum of 5 or a combined camera rule such as Sony. For a rating-only collection, add only the desired rating rule rows. All requires every child to match; Any requires at least one child to match.
+Create/Edit Rules shows a live count across the whole catalogue and a plain-language summary showing **AND**, **OR**, and parentheses for groups (D37/D117). Previews update after a short typing pause without saving or changing the catalogue; they ignore the current sidebar/search filter. Invalid rules show a preview error rather than zero matches. Long summaries scroll within the preview area. The CLI opens the catalogue read-only for `collection preview-smart`. It evaluates the supplied rules without saving them or migrating the file. No Collection name or ID is needed.
+
+**Minimum Rating** includes that rating and higher; **Maximum Rating** includes that rating and lower (D57). Either may stand alone. Within an All group, equal bounds select an exact rating. Legacy CLI field options reject a minimum above the maximum; grouped predicates are validated independently, so `Minimum Rating 4 OR Maximum Rating 2` is valid. A maximum of 0 matches unrated assets, including those without annotations. Remove the rule row to remove its restriction; a cleared rating row is incomplete until a value is chosen or the row is removed. CLI examples: `task cli:run -- collection my.sqlite preview-smart --max-rating 2` or `task cli:run -- collection my.sqlite set-rules --id SMART_ID --min-rating 2 --max-rating 4`. Both use the same stored rating displayed in the inspector. Ratings may be seeded from embedded XMP on import or assigned in iCatalog. For example, a photo rated 4 with no camera metadata matches a rating-only minimum of 4, but does not match a minimum of 5 or a combined camera rule such as Sony. For a rating-only collection, add only the desired rating rule rows. All requires every child to match; Any requires at least one child to match.
 
 Ratings (D56/D57) share five-star components across List, Details and the Minimum/Maximum Rating fields in Create/Edit Smart Collection. List stars remain read-only so row clicks/drags retain their existing behavior. In the editors, click a star to set 1–5; click the current star again or press Delete/Backspace while a star is focused to clear. Details clearing means unrated (0); clearing a rating rule leaves an incomplete row until it is filled or removed. Keys 0–5 set a value, arrows adjust within bounds, and Home/End select 0/5. An explicit bound of 0 remains distinct from no rule and survives save/reopen. Each star has a 24-point target and accessible name/value grouping; pending saves disable editing. Existing command/preview validation, persistence and cancellation paths are unchanged. Headless checks cover pointer/keyboard/clear/disabled behavior in both themes at 1×/1.5×/2×, all persisted asset ratings, optional/zero Smart rules, cancellation, live counts and existing write-failure guards. No Taskfile command/gate change.
 
@@ -397,7 +518,7 @@ the saved record unchanged. A failed attempt keeps the previous description.
 
 To process several images, select them and choose **Generate descriptions**
 from the context menu. The same action is
-available on a manual or Smart Collection. **File → Generate descriptions
+available on a manual or Smart Collection. **Catalogue → Generate descriptions
 for all images** works through the catalogue. Cancel stops between images.
 Rerun the action to resume. The summary counts saved, current, unavailable
 and changed items. Run Update for changed originals, then regenerate their
@@ -420,8 +541,10 @@ keeps one generated description. A successful run with another model
 replaces it. To resume a batch, select the same model again. Ordinary batches
 skip current results from that model. Pass `--regenerate` to run it again for
 the entire requested scope. Generation still requires a stored preview.
-Existing text stays visible until you generate again. The three models use
-pipeline v2, so ordinary generation refreshes their v1 results in its scope.
+Saved text stays visible while the asset and its stored preview reference
+match the description. Removing the preview hides the text but keeps the
+record. The three models use pipeline v2, so ordinary generation refreshes
+their v1 results in its scope.
 
 The CLI prints progress on stderr. Each result
 commits independently, so an interrupted command can resume. Selection
@@ -490,7 +613,22 @@ Use **Reveal in Finder** on macOS, **Reveal in Explorer** on Windows or
 selecting the original. Read-only catalogues and replicas can use the action
 when this computer can access the original.
 
-Run `task ui:run` to open the native iCatalog Home screen with New, Open and recent catalogues (D135). Use `task ui:run -- <catalogue>` or `cargo run -p icatalog-ui -- <catalogue>` to open an existing catalogue directly. A native macOS **File** menu (in-app fallback on other platforms) provides Import and Update; its **Import…** item picks a folder and dispatches the `import` command, and **Update** dispatches `update` (whole-catalogue rescan). The left panel holds a source-rooted folder tree grouped under device headers such as "This Mac" or a volume/share name (D21), with collapsible device sections; clicking a device name lists every asset on that device, plus an "Unassigned" entry; the centre has a full-width toolbar with the grid/list switch on the left and the search box (name/path/generated description, Enter or Go to apply, × to clear) on the right, above the thumbnails; selecting an asset shows its stored grid thumbnail, basic metadata (including the device and source it was imported from), EXIF and an **Annotations** section (rating 0–5, color category, keyword add/remove/clear) in the right panel. Each annotation click/save dispatches the `edit` command. The status bar shows non-scan command outcomes and the catalogue's file name at its right end (full path on hover). Import/Update completion metrics appear in a dismissible card and can be reopened through View → Last scan result. A system alert announces completion when the window is in the background. Native desktop only; the wasm build is PLANNED.
+Run `task ui:run` to open the native iCatalog Home screen with New, Open and recent catalogues (D135). Use `task ui:run -- <catalogue>` or `cargo run -p icatalog-ui -- <catalogue>` to open an existing catalogue directly.
+
+Launching without a path creates no catalogue. The recent list stays on this
+computer. **File → Close** returns to Home in the same window without writing
+catalogue data. Finish pending work and resolve drafts before closing (D136).
+
+With a catalogue open, the native macOS and in-app menus use the same groups (D169).
+
+| Menu | Actions |
+|---|---|
+| File | New…, Open…, Close. The in-app menu also includes Settings… |
+| Catalogue | Import… picks a folder. Update rescans folders containing catalogued files without recursing. Last scan result reopens the summary. Preview generation and removal apply to the entire catalogue. The optional descriptions build also offers Generate descriptions for all images. |
+| Server | Connect to Server… creates a local replica. Sync… works with the open catalogue. |
+| View | Panels, Reset Layout |
+
+The left panel holds a source-rooted folder tree grouped under device headers such as "This Mac" or a volume/share name (D21), with collapsible device sections; clicking a device name lists every asset on that device, plus an "Unassigned" entry; the centre has a full-width toolbar with the grid/list switch on the left and the search box (name/path/generated description, Enter or Search to apply, × to clear) on the right, above the thumbnails; selecting an asset shows its stored grid thumbnail, basic metadata (including the device and source it was imported from), EXIF and an **Annotations** section (rating 0–5, color category, keyword add/remove/clear) in the right panel. Each annotation click/save dispatches the `edit` command. The status bar shows non-scan command outcomes and the catalogue's file name at its right end (full path on hover). Import, Update, batch preview generation and description generation metrics appear in a dismissible card and can be reopened through Catalogue → Last scan result. A system alert announces completion when the window is in the background. Native desktop only; the wasm build is PLANNED.
 
 About (D142) shows the installed version on Home and in an open catalogue. Use **iCatalog → About iCatalog** on macOS or **Help → About** on Windows/Linux. **Check for Updates** contacts GitHub only when clicked, compares published releases for the installed stable or prerelease channel, and offers a releases link for manual download. The request runs on a worker with a timeout and response-size limit; it does not install an update.
 
@@ -513,7 +651,7 @@ over the marker shows its name. Choose
 
 The **Collections** section below the folder tree lists albums and opens a **New Collection…** modal (D26). Its name field receives focus; **Create** or Enter submits through the engine, and **Cancel**, Escape or a backdrop click dismisses it without saving. Empty names disable Create. While saving, the modal stays open with disabled controls; success closes it, and a failure preserves the name with an inline error for retry. Native Import/Update actions disable while the modal is open. Each collection is a single row filling the available sidebar width, including selection/drop highlights, with its catalogue-wide member count aligned at the right (D30); empty collections show 0. Long names truncate within the row; hover to read the full name. A plain click selects one collection; clicking it again clears the filter and returns to All, preserving the search text. Shift-click selects an inclusive range in displayed name order; Ctrl-click (or ⌘-click on macOS) toggles individual collections. Ctrl/⌘+Shift-click adds a range to the existing selection. With several collections selected, assets from any selected collection appear once and search narrows that combined view (D28). Membership is edited through drag-and-drop or the asset context menu below.
 
-In the grid or list, Ctrl/⌘-click toggles assets, Shift-click selects a range, and dragging from empty space selects a rectangle. The mouse wheel scrolls while rectangle selection is active. Selected assets can be dragged together onto a collection in the sidebar (D27). The target highlights while hovered; dropping adds membership and preserves the assets' folders and other collections. Escape or dropping elsewhere cancels. Right-click an asset for a **Collections** submenu (D29) with a checkbox for each collection. The checkbox summarizes membership across the selected assets: checked for all, unchecked for none, indeterminate for some. Clicking unchecked adds all selected assets; clicking checked removes them; clicking indeterminate adds only the missing assets. Right-clicking an already selected asset preserves the selection; right-clicking an unselected asset targets that asset alone. Both gestures use the `collection` engine command on the same background worker as annotation edits. Drag/drop and menu writes disable while a command is running or the creation modal is open; errors appear in the status bar. Reopen the context menu to retry a failed membership read.
+In the grid or list, Ctrl/⌘-click toggles assets, Shift-click selects a range, and dragging from empty space selects a rectangle. The mouse wheel scrolls while rectangle selection is active. Selected assets can be dragged together onto a manual Collection in the sidebar (D27). The target highlights while hovered; dropping adds membership and preserves the assets' folders and other collections. Escape or dropping elsewhere cancels. Right-click an asset for a **Collections** submenu (D29) with a checkbox for each manual Collection. The checkbox summarizes membership across the selected assets: checked for all, unchecked for none, indeterminate for some. Clicking unchecked adds all selected assets; clicking checked removes them; clicking indeterminate adds only the missing assets. Right-clicking an already selected asset preserves the selection; right-clicking an unselected asset targets that asset alone. Both gestures use the `collection` engine command on the same background worker as annotation edits. Drag/drop and menu writes disable while a command is running or the creation modal is open; errors appear in the status bar. Reopen the context menu to retry a failed membership read.
 
 **Keyboard access to Collections.** In Grid or List, Tab to the photo and press
 Shift+F10 or the Menu key. Use Up/Down to reach **Collections**, press Right to
@@ -531,13 +669,13 @@ Thumbnail orientation (D31): import/update apply the asset's EXIF orientation, i
 - **Debug builds and breakpoints.** `cargo build`, `cargo run` and the default test profile keep full debug information for all workspace crates, including `ivc`. These builds remain unoptimised with debug assertions enabled. Third-party dependencies use line tables for source locations in backtraces. For a session that needs local variables or parameters inside a dependency, enable full debug information for that crate, for example `cargo --config 'profile.dev.package.egui.debug="full"' run -p icatalog-ui`. Cargo rebuilds the affected artifacts. [Cargo profile overrides](https://doc.rust-lang.org/cargo/reference/profiles.html#overrides)
 - **VS Code (recommended):** install the CodeLLDB extension (`vadimcn.vscode-lldb`, recommended in `.vscode/extensions.json`). `.vscode/launch.json` (committed) provides: *Debug icatalog-ui (GUI)*, *Debug icatalog CLI (edit)*, *Debug engine tests*, *Debug edit integration tests* and *Attach to icatalog-ui*. Pick one, set a breakpoint (e.g. in `crates/icatalog-engine/src/commands/edit.rs`) and press F5. Edit the `args` in the config to point at your catalogue. `dbg!(x)` and `eprintln!` work as console-style output and appear in the Debug Console.
 - **Terminal:** `rust-lldb target/debug/icatalog-ui -- catalogue.sqlite`, then `breakpoint set --file edit.rs --line <n>` (or by symbol), `run`, `bt`, `frame variable`. `rust-gdb` is the same for gdb users.
-- **GUI workers (D23/D25):** import/update/edit/collection run on a background thread. A busy indicator is shown; further edits and window close wait for completion. Debugger breakpoints may suspend all threads. There is no per-file progress or cancellation yet. Grid/list rendering visits visible rows, and thumbnails are cached only for those rows and the selection. All matching asset rows are still queried together.
-- **Panic backtraces:** run with `RUST_BACKTRACE=1`. Because `dispatch_guarded` turns an escaped panic into an error, a panicking command shows an error rather than a backtrace; to see the backtrace, call the engine directly (e.g. `cargo test`) instead of through the guard.
+- **GUI workers (D23/D25/D122).** Import, Update, edits and Collection changes run on a background thread. Further edits and window close wait for completion. Debugger breakpoints may suspend all threads. Import and Update report progress and support cooperative cancellation. The browser loads up to 512 assets per page and draws visible rows. See [large-library browsing and scans](#large-library-browsing-and-scans-d122).
+- **Panic backtraces.** Set `RUST_BACKTRACE=1` and inspect stderr. Rust's default panic hook runs before unwinding, even when the dispatch guard catches the panic and returns an error.
 - **Logging:** nothing wires a logger yet, so there is no `RUST_LOG`; use `dbg!`/`eprintln!` or the debugger for now.
 - **Legacy files:** the `ivc` crate has `examples/dump.rs` for inspecting `.ivc` files; check `ivc-file-research/AGENTS.md` for current usage. Format spec: `ivc-file-research/docs/ivc-format.md`; sample oracles: `ivc-file-research/crates/ivc/tests/samples.rs`.
-- **Parallel agents:** use `CARGO_TARGET_DIR=target/agent-<name>` to avoid the Cargo build lock; delete finished `target/agent-*` dirs. Edit only files you own; shared files get small surgical edits.
+- **Parallel agents.** Follow the [worker isolation and cleanup rules](agents.md#coordination-rules) for Cargo and Task.
 - **Devlog:** `log/devlog.md` (local, gitignored) records a terse entry per task; read its "Still open" bullets when picking work.
-- **Panics/errors:** engine commands commit atomically; errors, panics and failed commits roll back writes from that command (D23). Outer shell guards report errors without claiming that earlier successful commands were undone. Sync keeps its backup/verify/swap policy. Never use the guard as a licence to panic.
+- **Panics and errors.** Errors, panics and failed commits roll back the engine command's uncommitted SQL writes (D23). Earlier commits stand. Originals may already have moved, and journal cleanup can fail after commit. Inspect both paths and [check pending operations](#organise-originals-on-disk-d146) before retrying. Sync has its own [replacement policy](sync.md#download-backup-and-replacement-safety).
 
 ## 6. Definition of done
 
@@ -548,7 +686,10 @@ Before finishing a task (**Decided**):
 - No claim of sync, schema or wasm behaviour that is not built and tested; EXISTS vs PLANNED stays honest.
 - Tree builds at every step; no `unwrap`/`expect`/`panic!`/`todo!`/`unsafe` in non-test code.
 - Test images are public-domain, never personal photos.
-- Devlog entry in `log/devlog.md`.
+- Update the relevant guides and reconcile roadmap status in the same change
+  (D123). Follow the [instruction maintenance rule](../AGENTS.md#6-maintaining-instructions-and-docs)
+  when deciding where a change belongs.
+- Record checks, remaining work and the roadmap reconciliation in `log/devlog.md`.
 
 ### Testing changes across operations
 
@@ -557,6 +698,8 @@ Use these cases when a change touches the behaviour in the first column. Use a d
 | When changing | Regression to exercise | Observable result |
 |---|---|---|
 | Asset deletion, import or sync identity | Leave an annotation edit on an offline replica. On the server, forget the source, reimport the same bytes and edit the new asset until its revision matches the old baseline. Sync the replica. | The new asset keeps its server annotation. The user can recover the old pending edit. |
+| Interrupted uploads (D172) | Drop the reply after the server commits a rating, reopen the replica and undo the change. Retry with another pending edit. Repeat with a newly uploaded Collection deleted locally before retry. | The backup preserves the local state. Review the undo as a conflict and apply the local choice. Other edits survive. |
+| Staged sync recovery | Substitute a different local draft with the same catalogue ID and generation before recovery. Separately, finish a staged replacement in another session and start a new upload before the old session finishes. | The different draft stays in place. Stale completion cannot clear the new upload record. |
 | Actions on a selected asset or source | Keep the selection or Rename dialog open while a second session deletes the row and creates a different one with the same numeric ID. Exercise each affected route, including Open Original, Open With and the application picker callback. | A stale action requests a new selection. The replacement source keeps its name and the launcher receives no path. Exercise the matching-identity success case too. |
 | Reviewed operations and recovery | Inspect pending operation A. From another session finish A and stage B. Submit A's Recover or Cancel, even when B names the same paths. | The engine rejects the stale confirmation while holding the operation lock. B's journal and files survive both actions. |
 | Move, rename, create or relink | Place the catalogue and its external preview store inside an imported root. Try moving the store or a containing folder, creating a folder at a missing asset's path, and relinking to an Unassigned asset through a case or Unicode alias on a filesystem that treats the names as equivalent. | The command refuses collisions before mutating files or catalogue rows. The original path stays available for restoration and the existing preview still opens. Record which filesystem semantics the test exercised. |
@@ -571,13 +714,9 @@ When reviewing, name the scenario and the assertion that would fail on the fault
 
 The repo is under git with a root `.gitignore` covering `target/`, `log/`, `*.sqlite` and `*.icatalog` (in addition to `ivc-file-research/samples/.gitignore`). `log/devlog.md` (local, gitignored) records a terse entry per task.
 
-Use `.icatalog` for new catalogue filenames (D89). The desktop shows a home
-screen when launched without a catalogue path (D135). New creates a selected
-catalogue, Open validates an existing one, and the recent list lives in local
-desktop settings. An explicit path or Finder document opens directly. File → Close
-returns to Home without quitting and blocks while work or drafts are pending (D136).
-Connect proposes
-`Library.icatalog`. The CLI accepts explicit filenames without changing their
+Use `.icatalog` for new catalogue filenames (D89). On the [desktop](#4a-driving-the-gui),
+New creates a catalogue at the selected path, Open validates an existing one
+and Connect proposes `Library.icatalog`. The CLI accepts explicit filenames without changing their
 suffix; existing `.sqlite` catalogues remain valid. Every existing file is
 checked for the initialized iCatalog schema and identity before any migration
 can write to it. Linux desktop packages and the macOS bundle associate
@@ -648,8 +787,9 @@ Archives are `target/release-assets/icatalog-<version>-<triple>.tar.gz`, contain
 `task docker:build -- <musl-triple> [image]` validates and packages an existing
 static CLI into a non-root scratch image. `task docker:test -- [image]` runs the
 ignored real-container regression with generated media and disposable data.
-`ICATALOG_CONTAINER_ENGINE=podman` selects Podman; `ICATALOG_TEST_COMPOSE=1` adds
-actual Docker Compose stop/down/up and persistence checks. The normal workspace
+`ICATALOG_CONTAINER_ENGINE=podman` selects Podman for the container test.
+For Compose stop/down/up and persistence checks, use the Docker CLI with
+Compose v2 and set `ICATALOG_TEST_COMPOSE=1`. The normal workspace
 gate includes fast build-input regressions without requiring a container engine.
 
 On PRs and main pushes, each native NAS job uses its checked static CLI for the
@@ -685,7 +825,7 @@ Desktop text (D33/D119): normal-width Inter body/buttons/grid captions and List 
 
 List displays each asset as a thumbnail row with three columns: filename, rating, captured/modified dates and file size; document type, camera, lens and focal length; dimensions, colour model and ICC profile description (D32). Modified dates display in the system's local time zone; capture dates retain their stored local time. Both use regional date/time formatting (D53). Unavailable values show an em dash, and truncated values have tooltips. List uses the browsing width; **Details** opens the existing inspector for editing. Narrow windows scroll horizontally with a visible scrollbar. Selection, rectangle selection, collection drag/drop and context actions work across the row.
 
-Import and Update capture colour/profile data for supported images. Run **File → Update** (or `task cli:run -- update my.sqlite`) to fill these fields in an older catalogue. An unchanged asset keeps its identity; Update rebuilds thumbnails from older generator versions (D105), otherwise retaining their bytes. Lost profiles clear on changed files; RAW preview colour is not used as RAW source metadata. Browsing itself reads stored metadata and works with offline originals.
+Import and Update capture colour/profile data for supported images. Run **Catalogue → Update** (or `task cli:run -- update my.sqlite`) to fill these fields in an older catalogue. An unchanged asset keeps its identity; Update rebuilds thumbnails from older generator versions (D105), otherwise retaining their bytes. Lost profiles clear on changed files; RAW preview colour is not used as RAW source metadata. Browsing itself reads stored metadata and works with offline originals.
 
 Details inspector and app dialogs (D47): `spacing.rs` applies local layout settings without changing the sidebar or grid/List browsing density. The inspector adds a 6-point inset, 8-point row gaps, extra section separation, wrapping annotation controls and vertical scrolling. App dialogs use 12-point inner margins, 8-point vertical/12-point horizontal item gaps and 8×4-point button padding; Smart rule grids use 16-point column/4-point row gaps (D57) to fit 800×600. Rename and Edit Rules show Name beside the input, aligned with the rule columns in Edit Rules; New Collection keeps its stacked Name layout. Native file/folder pickers keep OS spacing. Real-widget checks cover both themes at 1×/1.5×/2×, a short inspector with scrolled keyword editing, Smart rule columns/actions and long sync diagnostics. Screenshot baselines include metadata and a scrolled light inspector.
 
@@ -710,7 +850,7 @@ Headless date checks cover British/American/German date order and clocks, time-z
 - `task ui:test`: headless interaction tests against the real eframe App using `egui_kittest` 0.37. Included in `task ci` through the workspace test suite. Exercises folder selection, search/Enter/clear, grid selection, rating/category/keyword edits and reopened database state, disabled controls during a blocked write, failed-edit recovery, collection modal submission/cancellation/input blocking/error retry, membership/filtering/reopen and failed-write recovery, drag/drop and context-menu targeting/cancellation/busy/error behaviour, collection Shift ranges and Ctrl/⌘ toggles with combined search in grid/list, and scrolling through 10,000 assets with bounded thumbnail caching.
 - `task ui:visual`: GPU-backed screenshot comparisons for grid, selected details, list, an 800×600 narrow window and populated collections, the New Collection modal, a collection context menu, an active drop target and multiple selected collections. Baselines live in `crates/icatalog-ui/tests/snapshots/`. Theme (dark), fonts (embedded Inter/JetBrains Mono with egui fallbacks), scale (1), operating-system conventions and fixtures are fixed, with additional List baselines for light theme and 2× Retina rendering (D33). No native window is needed, but a graphics adapter or software Vulkan renderer is required. These tests are opt-in locally; the PR workflow runs them with Mesa on Linux.
 - `task ui:visual:update`: deliberately regenerates baselines. Inspect every changed PNG before committing; do not use update mode to make CI green. Missing/different baselines fail normal comparisons and produce `.new.png`/`.diff.png` evidence. Generated comparison/backup images are gitignored. Initial baselines were inspected on macOS. Earlier Linux CI evidence for `catalogue-narrow` and `catalogue-collection-counts` showed thumbnail rounding of at most 2/255, so those snapshots use weighted squared YIQ tolerance 1.0 on Linux (D24). The [2026-11-11 hosted failure](https://github.com/atwright147/iCatalog/actions/runs/43104237092) exposed six more snapshots with only isolated thumbnail/glyph differences of at most 2/255 per channel. D96 gives three of them Linux tolerance 1.0 and the other three 3.0, as measured from the uploaded `.new.png` and `.diff.png` artifacts. D121 extends Linux tolerance 3.0 to List metadata/narrow/light, sync-conflict and light preview after the same measured two-channel-level rounding in run 46077916213. D129 applies Linux-only 1.0 to twelve additional affected snapshots and 3.0 to List retina, based on the same maximum two-channel-level differences in hosted run 46971395371. Other snapshots/platforms retain 0.6 and no failing pixels are allowed. D96 did not replace baselines; D112 deliberately updates them for the reviewed dockable layout. [Hosted validation passed](https://github.com/atwright147/iCatalog/actions/runs/43106450737).
-- `task ui:smoke`: opt-in native macOS test. Copies the actual binary into a temporary app bundle with a unique executable name and bundle identifier, so System Events cannot confuse it with an already running iCatalog. It uses generated BMPs and a temporary catalogue, checks that the application menu is named **iCatalog**, invokes File → Update, verifies the new asset in SQLite, opens/cancels Import's native folder picker with Escape, and exits using Command-Q. The catalogue is reopened to verify persistence. The Rust driver guards its PID target, waits for foreground/menu readiness, opens File before choosing items, and retries Escape until the picker dismisses (including its opening animation). It polls observable state with deadlines and terminates only its own child processes on failure. Diagnostics: `target/ui-smoke/native-stderr.log` and `target/ui-smoke/native-automation.log`; automation timeouts include the last completed stage.
+- `task ui:smoke`: opt-in native macOS test. Copies the actual binary into a temporary app bundle with a unique executable name and bundle identifier, so System Events cannot confuse it with an already running iCatalog. It uses generated BMPs and a temporary catalogue, checks that the application menu is named **iCatalog**, invokes Catalogue → Update, verifies the new asset in SQLite, generates previews for both assets, cancels the removal confirmation, opens/cancels Import's native folder picker with Escape, and exits using Command-Q. The catalogue is reopened to verify persistence. The Rust driver guards its PID target, waits for foreground/menu readiness, opens each menu before choosing its actions, and retries Escape until the picker dismisses (including its opening animation). It polls observable state with deadlines and terminates only its own child processes on failure. Diagnostics: `target/ui-smoke/native-stderr.log` and `target/ui-smoke/native-automation.log`; automation timeouts include the last completed stage.
 
 Native prerequisites: a logged-in graphical macOS session; Accessibility permission for the runner/terminal app under System Settings → Privacy & Security → Accessibility, and permission to control System Events under Automation when prompted. Missing permission fails with the OS diagnostic rather than skipping. The test brings its temporary window to the front, so run it on an idle/dedicated desktop. It does not test choosing a directory through the picker, every platform's dialogs, or closing during an active import.
 
@@ -730,7 +870,19 @@ All images are generated checkerboards; no personal catalogues/photos or third-p
 
 ### Desktop sync controls and recovery (D46/D99)
 
-Run `task ui:run -- local.sqlite`, then use File → Connect to Server… to clone into a new local file, or File → Sync… → Sync now for an existing replica. Desktop operations use the L3 command registry and run off-thread; no CLI sync/restart is needed. Catalogue-ID-bound versioned `.sync.toml` settings remember the server URL and opt-in check-on-open flag. Token/CA file paths are optional under `remember_security_files`, while token contents are never persisted. Legacy `.sync-url` files migrate with check-on-open and security-path remembering disabled. At open, the app first checks the companion journal for interrupted recovery/conflicts; those states open read-only without restarting the transfer. For `snapshot_ready`, **Resume interrupted sync** verifies/reuses the staged download; `retry`/`applied` offer **Sync now**, and `applying` offers **Apply saved choices and sync**. If no local recovery is pending, check-on-open runs for tracked replicas, then offers Sync now or Browse read-only when sync is needed. A durable required marker prevents editing until a successful conflict-free sync. Read-only mode gates edits while retaining sync and recovery actions; the user's browsing choice is not a saved preference. The conflict view pages results and shows readable asset/Collection names, stable keys, differing local/server values, and shared values that match. `sync-resolve list` returns recovery status, session ID, default page 0/page size 50, total conflicts and bounded records; page size is 1–200. `show`, `choose` and `apply` require `--session-id`; later `list` pages may use it too. Choose every changed field with local/server or, for keyword/member sets, combined; `apply --url …` and optional security files applies choices transactionally then retries sync. `sync-resolve --action recover` explicitly resumes a verified `snapshot_ready` stage without network I/O. For `retry`/`applied`, run ordinary `sync`; for `applying`, repeat `apply` with the session ID. For a server-deleted asset, review the draft and recovery backup, then choose Accept server deletion (`--field existence --choice server` in the CLI) and apply. The backup retains the offline annotations. Recovery for Collections deleted on the server remains open. `task ui:test` exercises sync check, read-only and recovery behavior with localhost fixtures. `task ui:visual` includes the dialogs; `task ui:smoke` checks the native File entries and cancelled Connect dialog.
+If you have no local catalogue, follow the [CLI clone steps](sync-user-guide.md#3-clone-a-local-catalogue-on-each-client).
+With an editable catalogue open, use **Server → Connect to Server…** to clone
+to a different, unused filename. Home has no active Connect action. To sync
+an existing replica, open it with `task ui:run -- local.icatalog` and choose
+**Server → Sync… → Sync now**.
+
+Desktop operations use the L3 command registry and run off-thread; no CLI sync/restart is needed. Catalogue-ID-bound versioned `.sync.toml` settings remember the server URL and opt-in check-on-open flag. Token/CA file paths are optional under `remember_security_files`, while token contents are never persisted. Legacy `.sync-url` files migrate with check-on-open and security-path remembering disabled. At open, the app first checks the companion journal for interrupted recovery/conflicts; those states open read-only without restarting the transfer. For `snapshot_ready`, **Resume interrupted sync** verifies/reuses the staged download; `retry`/`applied` offer **Sync now**, and `applying` offers **Apply saved choices and sync**. If no local recovery is pending, check-on-open runs for tracked replicas, then offers Sync now or Browse read-only when sync is needed. A durable required marker prevents editing until a successful conflict-free sync. Read-only mode gates edits while retaining sync and recovery actions; the user's browsing choice is not a saved preference.
+
+The conflict view pages results and shows readable asset/Collection names, stable keys, differing local/server values, and shared values that match. The CLI and desktop shorten long values and preview at most five set items. `sync-resolve --action list` returns recovery status, session ID, total conflicts and bounded records. CLI requests use zero-based pages and default to 50 records per page (range 1–200). Displayed page numbers start at one. `show`, `choose` and `apply` require `--session-id`; later `list` pages may use it too. Choose Local or Server for each differing field, or Combined for keyword and member sets. If local membership includes a removed asset, choose server membership. [Compare complete records before choosing](sync-user-guide.md#if-sync-reports-conflict-keys-and-a-backup). Use `--action apply --url …` with any required security files to apply choices transactionally and retry sync.
+
+`sync-resolve --action recover` explicitly resumes a verified `snapshot_ready` stage without network I/O. For `retry`/`applied`, run ordinary `sync`; for `applying`, repeat `apply` with the session ID. For a server-deleted asset, review the draft and recovery backup, then choose Accept server deletion (`--field existence --choice server` in the CLI) and apply. The backup retains the offline annotations. For a [conflicting Collection absent from the server](sync-user-guide.md#if-a-conflicting-collection-is-absent-from-the-server), preserve the active replica. The resolver cannot handle this case.
+
+`task ui:test` exercises sync check, read-only and recovery behavior with localhost fixtures. `task ui:visual` includes the dialogs; `task ui:smoke` checks the native Server entries and cancellation of both dialogs.
 
 If clone fails with a catalogue-download HTTP 500, inspect the `serve` terminal and verify its configured catalogue path still exists. Moving/trashing a served folder does not close the process's SQLite handle: `/info` can continue to respond while snapshots fail. Stop `serve`, restore the source to a writable location and restart with that path. Sync regression tests cover a moved server folder, a descriptive error response, absent destination/staging files and a successful retry after restoration.
 
@@ -813,7 +965,7 @@ tabbing/floating, real pointer dragging, asset drops into floating Collections,
 panel restoration and busy/modal guards. Existing visual comparisons cover the
 new default layout, with workspace-specific screenshots for floating/tabbed and
 hidden panels. Native smoke checks the View menu and Reset Layout alongside the
-existing File/picker/Finder behaviour.
+existing picker and Finder behaviour.
 
 D113 gives both system appearance modes a PhotoCraft/LightCraft-inspired desktop
 style: charcoal or silver panels, recessed inputs, neutral thumbnail selection
@@ -863,8 +1015,8 @@ explicit app ID on the MSI Start menu shortcut and per-user registration for
 portable launches. Delivery is best effort; native builds and installer checks
 passed in [artifact-only run 47569668986](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47569668986), but do not prove that a toast appeared on a logged-in desktop.
 
-With multiple assets selected in Grid or List, Details shows a shared rating
-and Label value or Mixed when they differ (D139). Clicking a star or Label
-value applies it to every selected asset; Clear rating sets all to zero. Add
-keyword applies one exact name to every selected asset while retaining their
-other keywords.
+With multiple assets selected in Grid or List, Details shows the shared
+rating and category or Mixed when they differ (D139/D152). Clicking a
+star or category swatch applies it to every selected asset. Clear rating
+sets all to zero. Add keyword applies one exact name to every selected
+asset while retaining their other keywords.

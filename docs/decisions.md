@@ -4,7 +4,7 @@ Purpose: records why the repo is shaped as it is. Rules live in `AGENTS.md` and 
 
 ## D1. Hosting model
 Context: options were (a) dedicated NAS server owning the catalogue (recommended), (b) local copies + startup sync, (c) SQLite directly on an SMB/NFS share.
-Decision: owner chose **(b)**. (c) rejected: SQLite locking over network shares is unreliable and corrupts databases. (a) remains a viable future alternative. Policy details: `AGENTS.md` section 5.
+Decision: owner chose **(b)**. (c) rejected: SQLite locking over network shares is unreliable and corrupts databases. (a) remains a viable future alternative. See [the sync model](sync.md#model-and-identity) for policy details.
 Status: Accepted.
 
 ## D2. Sync transport
@@ -41,7 +41,7 @@ Later scope update: D104 permits reviewed craft-libs adapters and basic RAW rend
 
 Context: iCatalog must extract thumbnails and EXIF/metadata from imported media (legacy `.ivc`, modern photos, RAW, video). Options weighed: hand-roll everything, reuse the ArtCraft sibling projects, or use published crates. Constraints: Rust only, no C/C++ in product code, wasm is a goal, clean-room, permissive licences only (`ATTRIBUTION.md`), never crash, layering.
 Decision (owner approved the direction; nothing is built, library choices are planned):
-1. **Isolation.** New crate **`icatalog-media`** at **L1** (beside `icatalog-catalog`, no dependency between them) is the **only** crate allowed media/metadata dependencies (`image`, `exif`, `filmcraft-*`, `lightcraft-*`, the optional ffmpeg escape hatch). Bytes or a seekable reader in, plain data out; never a file path (the browser File API yields bytes). Default features must build for `wasm32-unknown-unknown`.
+1. **Isolation.** New crate **`icatalog-media`** at **L1** (beside `icatalog-catalog`, no dependency between them) is the **only** crate allowed media/metadata dependencies (`image`, `exif`, `filmcraft-*`, `lightcraft-*`, the optional ffmpeg escape hatch). Bytes or a seekable reader in, plain data out; never a file path (the browser File API yields bytes). See D171 for the engine test fixture exception. Default features must build for `wasm32-unknown-unknown`.
 2. **Legacy knowledge is hand-rolled in `ivc`** from public specs and the sample oracles: QuickDraw PICT pixel decode (the classic iView 1.5.7 raw-pixmap case), `ex??` tail blocks, Mac Roman, IPTC-IIM. `ivc` returns plain pixels/bytes and gains no encoder dependency. Embedded JFIF in PICT is already extracted by `ivc`. Flow: `ivc -> icatalog-media -> icatalog-catalog`, wired by the engine (L2).
 3. **One pixel stack:** the `image` crate (default features off, explicit codec list, `Limits` required). Never two decoders in the wasm bundle. EXIF read (M2) uses **`kamadak-exif`**. No hand-rolled codecs.
 4. **ArtCraft sibling reuse** is approved as a source: study, vendor or git-dep only (nothing is on crates.io), pinned to a **commit** (not a tag) behind feature flags until published.
@@ -2214,3 +2214,85 @@ default in D164 and D165. New desktop sessions, CLI generation and the
 benchmark use SmolVLM when no model is selected. BLIP Base and Florence-2
 Base FT remain available. Existing descriptions change only when generation
 successfully replaces them.
+
+## D167 — Generate stored previews from the desktop (2026-12-19)
+
+File offers whole-catalogue generation regardless of the current filter.
+Grid/List context menus use the captured selection. An unavailable viewer can
+generate its own preview and reload it. All three require an explicit action
+and an editable standalone or server catalogue. Viewing alone stays read-only.
+Replicas keep the existing Fetch preview action.
+
+Extend `previews generate` with selected IDs and optional expected identities.
+The desktop binds jobs to the open catalogue and selected asset UIDs.
+Generation reuses valid previews, respects the existing storage mode and
+reports progress and counts. Cancel rolls back the command transaction.
+External cache files may remain. No change to Import, Update, schema or sync
+protocol.
+
+## D168 — Remove stored previews (2026-12-19)
+
+Use the existing `previews` command with `remove --assets 1,2` or
+`remove --all true`. File and Grid/List require confirmation. The worker
+checks the open file identity for both generation and removal. Removal
+revalidates the reviewed catalogue generation, catalogue ID and selected
+asset UIDs inside the command transaction.
+
+Remove the targeted preview references and generation markers and prune
+unreferenced blobs. External files may be shared across catalogues and
+stay on disk. Generation will rebuild missing references from originals.
+Replicas receive the change on their next pull. No migration or protocol change.
+
+## D169 — Group desktop menus by task (2026-12-21)
+
+Keep New, Open and Close in File. Group Import, Update and Last scan result
+in Catalogue, followed by a separator and the two whole-catalogue preview
+actions. The labels retain the scope because Grid and List offer similar
+actions for a selection. Server holds Connect to Server and Sync. View
+holds Panels and Reset Layout.
+
+Use the same groups in native macOS and in-app menus with a catalogue open.
+Keep application commands in their platform locations and preserve the
+existing shortcuts, availability checks and confirmation dialogs.
+
+## D170 — Keep project instructions within the shared budget (2026-12-21)
+
+The 60,406-byte root guide exceeded the default 32 KiB budget. Codex stopped
+before the completion and review rules. The legacy subtree also needs room
+for its own guide.
+
+Keep durable rules and links in the root guide. Maintain feature descriptions,
+command examples, release evidence and current status in the relevant docs.
+Feature work alone no longer calls for a root guide edit. Keep D123's roadmap
+review and same-change documentation requirement. Check the combined size of
+affected instruction files as described in [the agent guide](agents.md#maintaining-project-instructions).
+
+## D171 — Clarify test fixtures and isolated worker builds (2026-12-21)
+
+Keep production media dependencies in `icatalog-media` (D8). The engine may
+use its existing `image` dev-dependency to build synthetic fixtures for tests.
+Production decoding and metadata extraction still go through the media crate.
+
+Workers need separate Cargo target directories to avoid sharing the build
+lock. Set `CARGO_TARGET_DIR` in the worker environment where possible. If an
+inline assignment is needed, a bare task approval does not cover the modified
+command. Follow the [worker approval guidance](agents.md#coordination-rules).
+
+## D172 — Preserve local undos after an interrupted upload (2026-12-21)
+
+A server can commit an upload before its reply is lost. If a user then
+restores the old rating, a comparison with the last successful baseline
+alone misses the undo. A newly created Collection deleted locally after
+upload has the same problem.
+
+Before posting edits, record their stable keys in the existing recovery
+companion, bound to the replica baseline. Keep offline editing available.
+On retry, compare reverted entries with the verified download and offer
+conflict review where the two sides differ. A local tombstone for an
+uploaded creation cannot authorise deletion on the server.
+
+Before resuming a staged replacement, compare the active file with the
+pre-replacement backup. Different drafts can share an ID and generation.
+Retire the keys only when finalising the matching installed snapshot.
+Keep the catalogue schema and protocol v2 unchanged. Older clients lack
+this check, so finish interrupted uploads with an updated client.

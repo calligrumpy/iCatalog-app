@@ -280,6 +280,33 @@ fn missing_and_corrupt_previews_are_skipped_without_model_loading() {
 }
 
 #[test]
+fn description_batch_continues_after_missing_bytes_or_inconsistent_dimensions() {
+    for sql in [
+        "UPDATE preview_blob SET bytes=NULL WHERE hash=(SELECT hash FROM preview WHERE asset_id=1)",
+        "UPDATE preview SET width=width+1 WHERE asset_id=1",
+    ] {
+        let (_root, mut ctx) = fixture();
+        ctx.catalog().connection().execute(sql, []).unwrap();
+        let report = generate(
+            &mut ctx,
+            Params::new().set("all", "true"),
+            "fixture",
+            |image| {
+                assert_eq!(image.asset_id, 2);
+                Ok("Second".into())
+            },
+        )
+        .unwrap();
+        assert!(report.render().contains("unavailable previews 1"));
+        assert!(ctx.catalog().description(1).unwrap().is_none());
+        assert_eq!(
+            ctx.catalog().description(2).unwrap().unwrap().text,
+            "Second"
+        );
+    }
+}
+
+#[test]
 fn selection_checks_stable_identities_and_collection_membership() {
     let (_root, mut ctx) = fixture();
     let id = ctx.catalog().insert_collection("Test").unwrap();

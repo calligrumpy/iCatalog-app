@@ -1,17 +1,20 @@
 # iCatalog architecture
 
-Purpose: crate map, layering, and the engine/UI seam. Status vocabulary: **Decided** (owner decision D1-D18 in `docs/decisions.md` or a golden rule in `AGENTS.md`), **Proposed** (designed here, not accepted or built), **Open** (unresolved). Built today: `ivc`, `icatalog-catalog`, `icatalog-media`, `icatalog-engine`, `icatalog-sync`, `icatalog-cli` and `icatalog-ui` (under `crates/`); everything else app-side is planned.
+This guide describes the workspace crates, their layers and the boundary
+between the engine and the UI. **Decided** refers to [project decisions](decisions.md)
+or [project rules](../AGENTS.md). **Proposed** describes a design under
+consideration. **Open** marks an unresolved question.
 
 ## 1. Purpose and stack
 
-**Decided.** iCatalog is a Rust-only rebuild of the iView Media Pro media catalogue/organiser: CLI first, egui desktop, wasm browser build as a goal. No JavaScript/TypeScript, no Tauri, Electron or webviews, ever. The own catalogue format is **SQLite**; legacy `.ivc`/`.mpcatalog` is **import-only** through `ivc`. Development is **clean-room**. Machine names are lowercase (`icatalog`, `icatalog-*`, `ivc`); the repo root is `iCatalog/` (D4).
+**Decided.** iCatalog is a Rust-only rebuild of the iView Media Pro media catalogue/organiser: CLI first, egui desktop, wasm browser build as a goal. No JavaScript/TypeScript, no Tauri, Electron or webviews, ever. The own catalogue format is **SQLite**; planned legacy `.ivc`/`.mpcatalog` support is **import-only** through `ivc`. Development is **clean-room**. Machine names are lowercase (`icatalog`, `icatalog-*`, `ivc`); the repo root is `iCatalog/` (D4).
 
 New catalogue filenames prefer `.icatalog` (D89). Existing `.sqlite` files and
 other explicit names remain supported. The catalogue layer verifies an existing
 file's initialized schema and identity before migrating it; the extension is
 only a desktop association hint.
 
-Development tooling (D59/D149): eight on-demand Codex role definitions EXIST in
+Development tooling (D59) includes on-demand Codex role definitions in
 `.codex/agents/`, with scope and coordination in [Development agents](agents.md).
 They do not participate in the application runtime, crate graph or sync protocol.
 
@@ -37,25 +40,34 @@ replacement. The engine enforces the process media policy for both shells.
 | Crate | Layer | Depends on | Role | Status |
 |---|---|---|---|---|
 | `ivc` (`ivc-file-research/crates/ivc`) | L0 | nothing in the workspace | Legacy `.ivc` parser | EXISTS |
-| `icatalog-catalog` | L1 | `ivc` (for import mapping, Proposed), `rusqlite` (`bundled`, `functions`) | SQLite schema (migrations v1-v10) + model + CRUD + `AssetQuery`/`CatalogStats` (`query_assets`, `stats`) | EXISTS |
-| `icatalog-media` | L1 | `image` 0.25, `kamadak-exif`, `sha2` (no workspace dependency) | Raster probe, EXIF read, grid JPEG thumbnails, content hash, RGBA decode (D8, D13); optional EXIF orientation for thumbnails/display (D31); `raw` (embedded JPEG preview of DNG/CR2/NEF/ARW/PEF/RAF/CR3) and `xmp` (packet locate + tolerant parse) modules (D17) | EXISTS |
-| `icatalog-engine` | L2 | L0-L1 | Session `Context` + command registry; commands `init`, `open`, `import`, `list`, `find`, `status`, `update`, `refresh`, `source`, `folder`, `edit`, `collection`, `previews`, `preview`; `dispatch_guarded` panic guard (D12, D14, D16) | EXISTS |
-| `icatalog-sync` | L3 | L0-L2, `tiny_http`, `ureq`, Rustls and security configuration helpers | Protocol v2 (D20/D44): NAS-side `serve`, verified replica `clone` (D45), revision-checked annotation/Collection uploads, catalogue/preview pulls, embedded replica baseline, per-entity conflict backups, verified atomic replacement; exposes its own command registry | EXISTS |
-| `icatalog-cli` | L4 | `icatalog-engine`, `icatalog-sync` | Binary `icatalog`: thin wrapper dispatching engine + sync commands by id (`init/open/import/list/find/status/update/refresh/source/folder/edit/collection/previews/preview/clone/sync/sync-check/sync-resolve/serve`, `--help`, `--version`, `commands`); only `init` creates a missing catalogue (D72) | EXISTS |
-| `icatalog-ui` | L4 | `icatalog-catalog`, `icatalog-engine`, `icatalog-media`, `icatalog-sync`, `eframe`/`egui`, `rfd`, `muda` (native macOS menu), `fmv-macos-events` (Finder document/quit events), `chrono` (date validation/locales), Foundation/Windows native regional date APIs | Binary `icatalog-ui`: thin native egui desktop shell (browse, thumbnail, metadata, `init`/`import`/`update`/`edit`/`collection`); desktop Connect/Clone and explicit Sync dialogs (D46); wasm PLANNED | EXISTS (native) |
+| `icatalog-catalog` | L1 | `rusqlite` (`bundled`, `functions`) | [SQLite schema and migrations](schema.md) + model + CRUD + `AssetQuery`/`CatalogStats` (`query_assets`, `stats`) | EXISTS |
+| `icatalog-media` | L1 | `image` 0.25, `kamadak-exif`, `sha2`, [Craft libraries](media-support.md) (no workspace dependency) | Raster probe, EXIF read, grid JPEG thumbnails, content hash, RGBA decode (D8, D13); optional EXIF orientation for thumbnails/display (D31); `raw` (embedded JPEG preview of DNG/CR2/NEF/ARW/PEF/RAF/CR3) and `xmp` (packet locate + tolerant parse) modules (D17) | EXISTS |
+| `icatalog-engine` | L2 | `icatalog-catalog`, `icatalog-media` | Session `Context`, application command registry and `dispatch_guarded` panic guard (D12/D23) | EXISTS |
+| `icatalog-sync` | L3 | `icatalog-catalog`, `icatalog-engine`, `tiny_http`, `ureq`, Rustls and security configuration helpers | Protocol v2 (D20/D44): NAS-side `serve`, verified replica `clone` (D45), revision-checked annotation/Collection uploads, catalogue/preview pulls, embedded replica baseline, per-entity conflict backups, verified atomic replacement; exposes its own command registry | EXISTS |
+| `icatalog-cli` | L4 | `icatalog-engine`, `icatalog-sync` | Binary `icatalog` dispatches [engine and sync commands](development.md#cli-command-reference) by ID. Catalogue creation is explicit (D72). | EXISTS |
+| `icatalog-ui` | L4 | `icatalog-catalog`, `icatalog-engine`, `icatalog-media`, `icatalog-sync`, `eframe`/`egui`, `craft-ui`, `craft-dialogs`, `muda` (native macOS menu), `fmv-macos-events` (Finder document/quit events), `chrono` (date validation/locales), Foundation/Windows native regional date APIs | Binary `icatalog-ui`: thin native egui desktop shell for [desktop workflows](development.md#4a-driving-the-gui). The browser build is planned. | EXISTS (native) |
 | `testkit` | test-only | as needed | Test helpers | PLANNED |
 | `xtask/` (repo root) | tooling | none | `cargo xtask layers`, `ci` | PLANNED |
 | `packaging/` | tooling | OS archivers, FPM for desktop Linux, musl-tools/binutils for NAS, Docker/Podman for containers | Desktop archives/packages and Linux launcher (D34); native static x86-64/ARM64 musl CLI builds/archives and ELF checks (D58); static CLI scratch image and Compose example (D60) | EXISTS |
 
-**Decided** layout: one Cargo workspace rooted at the repo top. The workspace members include `ivc` and the `crates/*` glob (check root `Cargo.toml`). The exact dependency edges above (e.g. whether `icatalog-catalog` depends on `ivc` or the engine does the mapping) are **Open**; the layer ordering is Decided.
+One Cargo workspace includes the standalone parser and the `crates/*` glob.
+The layer order is fixed. Which app crate will depend on `ivc` for legacy
+import mapping remains open.
 
-Release automation (D34/D58/D133/D137) packages the existing L4 binaries without adding an app crate or changing the engine seam. `.github/workflows/release.yml` builds Windows x64/ARM64 ZIPs and MSIs, macOS ARM64 and desktop Linux x86-64, and calls `nas.yml` for CLI-only static x86-64/ARM64 musl archives. Manual dispatch keeps artifacts only unless a draft `release_tag` is supplied; desktop installation and native NAS checks must pass before ten assets and SHA-256 checksums are attached. Publishing follows asset verification. Explicit recovery allows published-release uploads and replacement; tagged builds load `packaging/` and `Taskfile.yml` from the dispatched workflow revision. The MSI workflow awaits hosted validation. Every runner explicitly installs Go before compiling Task. Hosted v0.1.0 recovery verified the original six desktop assets; native x86-64/ARM64 NAS hosted checks passed in run 43113311921; both NAS archives were published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). NAS builds explicitly select musl-gcc and static linkage for the CLI graph and bundled SQLite, with ELF architecture/interpreter/dependency checks. Wasm remains planned.
+Release automation packages the L4 binaries without adding an app crate.
+The [release workflow](development.md#8-release-builds-and-packages-d34-d133)
+builds desktop packages and calls the native NAS workflow for static musl CLI
+archives. Tagged builds use the tag's application code and the dispatched
+revision's packaging and Taskfile. Hosted jobs verify pinned Task binaries
+(D158). The [NAS checks](development.md#8a-static-nas-cli-builds-d58) verify
+architecture and static linkage, including bundled SQLite. See the release
+guide for the platform matrix, MSI validation and publication history.
 
 Container packaging (D60) reuses those static binaries and validates their ELF before copying only the CLI and empty mount directories into an allowlisted temporary build context. The scratch image runs the CLI as a numeric non-root user. Compose injects init for signal forwarding, persists the whole catalogue directory (including external previews), mounts media and the root filesystem read-only, and defaults host publication to loopback. `serve` selects `Context::open_existing` and `Catalog::open_existing`, retaining migration behavior while disabling SQLite file creation; a wrong mount cannot initialize a catalogue. No new app dependency, schema, protocol or command id. A separate native x86-64/ARM64 workflow exercises container/Compose lifecycle and does not publish images. See [NAS Docker setup](nas-docker.md).
 
 Smart Collection Format alternatives (D109) retain the bounded text column and existing command/sync representation. A catalogue-owned SQLite scalar function matches tokens and extension aliases; preview, membership, counts and filtered queries share that predicate. The engine formats the list summary; the desktop only transports the input. No schema migration or dependency is needed.
 
-Smart Collection previews (D37) dispatch the read-only `collection preview-smart` action from a separate desktop worker after a 200 ms typing pause. The engine validates the draft and produces its count and readable grouped AND/OR summary; the catalogue counts against the shared saved-membership SQL predicate. The shell holds draft/worker state and discards stale responses. No temporary collection is created; D117 extends the shared model and schema for grouped rules.
+Smart Collection previews (D37) dispatch the read-only `collection preview-smart` action from a separate desktop worker after a 200 ms typing pause. The CLI opens the file read-only for this action, so previewing a compatible older catalogue leaves pending migrations untouched. The engine validates the draft and produces its count and readable grouped AND/OR summary. The catalogue counts against the shared saved-membership SQL predicate. The shell holds draft/worker state and discards stale responses. No temporary collection is created. D117 extends the shared model and schema for grouped rules.
 
 Preview generation and storage conversion prune blobs no longer referenced by
 assets within the command transaction (D67); shared preview hashes remain.
@@ -69,15 +81,11 @@ Collection double-click routing and deselection arbitration (D40/D41) live only 
 ## 3. Layers
 
 ```text
-L4  icatalog-cli        icatalog-ui (egui; desktop EXISTS, wasm PLANNED)
-        |                   |
-L3  icatalog-sync  (client + `serve`)
-        |
-L2  icatalog-engine (session + command registry)
-        |
-L1  icatalog-catalog (SQLite schema + model)    icatalog-media (decode, thumbnails, metadata)
-        |
-L0  ivc (legacy parser, no workspace deps)
+L4  icatalog-cli        icatalog-ui (native egui desktop, browser planned)
+L3  icatalog-sync       (client and server)
+L2  icatalog-engine     (session and command registry)
+L1  icatalog-catalog    (SQLite and model)    icatalog-media (decoding and metadata)
+L0  ivc                (standalone legacy parser, no application dependants)
 ```
 
 **Decided rules:**
@@ -91,7 +99,20 @@ L0  ivc (legacy parser, no workspace deps)
 
 **Decided** (golden rule: everything is a command). A command has: an **id**, a **label**, a params doc, an `enabled` check and a `run` function, plus tests. The CLI and the GUI both dispatch commands by id. CLI subcommands are thin wrappers over commands. Sync is a command too, so CLI and GUI behave identically.
 
-**EXISTS** (D12): the engine holds a session `Context` and a static registry (slice of `&dyn Command`) mapping string id to command; `run` takes string-keyed `Params` validated into typed values (bad input is `EngineError::BadParam`) and returns `Outcome::{Text,Table}` or an error, never panics. `dispatch` normally runs each engine command in a SQLite transaction and rolls back on an error, panic or failed commit (D23). Resumable description generation applies this guarantee to each result (D163). Scoped Update maps alternate source-root paths to the recorded source, preserving asset identity. Where overlapping source roots use different aliases, it refreshes an existing nested-source row when the selected path has no row of its own. Update checks paths beneath imported source roots without following nested links and rolls back if a scanned mount changes during the command. During `update`, catalogue errors propagate to that transaction; media that passes header probing but fails full decode is skipped before asset fields change. The rescan checks thumbnail derivation and streams a bounded content hash before treating matching size and mtime as unchanged (D70). Import and Update also bound the later full-file read to the observed size plus one byte; a source that changes size during scanning is not ingested and does not change its existing asset (D73). Image bytes are decoded when content changes or a thumbnail needs repair. `dispatch_guarded` also catches panics outside command execution. Sync retains its separate file-replacement protocol.
+The engine owns the session `Context` and a static registry of commands
+keyed by ID (D12). Commands validate string-keyed `Params` and return a
+[typed outcome](../crates/icatalog-engine/src/command.rs) or an error. The
+`Outcome` variants are `Text`, `Table`, `Sync`, `Preview` and `PreviewGeneration`.
+The desktop consumes structured results directly and the CLI renders text.
+`dispatch` normally runs each engine command in a [SQLite transaction](schema.md#2-migrations-philosophy)
+and rolls back uncommitted SQL writes on error, panic or failed commit (D23).
+Resumable description generation snapshots the selection and commits each
+verified result in its own transaction (D163).
+Originals may already have moved. Journal cleanup runs after commit and can
+report an error even when the catalogue and files are already in place.
+[Inspect pending operations](development.md#organise-originals-on-disk-d146) before retrying.
+
+Scoped Update maps alternate source-root paths to the recorded source, preserving asset identity. Where overlapping source roots use different aliases, it refreshes an existing nested-source row when the selected path has no row of its own. Update checks paths beneath imported source roots without following nested links and rolls back if a scanned mount changes during the command. During `update`, catalogue errors propagate to that transaction; media that passes header probing but fails full decode is skipped before asset fields change. The rescan checks thumbnail derivation and streams a bounded content hash before treating matching size and mtime as unchanged (D70). Import and Update also bound the later full-file read to the observed size plus one byte; a source that changes size during scanning is not ingested and does not change its existing asset (D73). Image bytes are decoded when content changes or a thumbnail needs repair. `dispatch_guarded` also catches panics outside command execution. Sync retains its separate file-replacement protocol.
 
 Import uses exact path and current content-hash checks for duplicates (D66).
 Historical UIDs remain stable after Update and do not suppress reimport of
@@ -105,14 +126,18 @@ RAW preview extraction ranks valid embedded JPEGs by pixel area, using encoded
 size only to break ties (D92). Candidate and byte-size caps remain in the media
 layer; only the selected JPEG is copied into catalogue ingest.
 
-**EXISTS** (D18): the sync commands `clone`, `sync` and `serve` live in `icatalog-sync` (L3), not the engine (L2 must not depend on L3). `icatalog-sync` exposes the same shape (`commands()`, `find_command`, `dispatch_guarded`); the L4 shells merge the two registries and dispatch engine-first. The sync registry is not part of `icatalog-engine`, so the engine's fuzz test covers only its own commands; `crates/icatalog-sync/tests/sync.rs` covers hostile sync params.
+The L3 registry owns `check-updates`, `clone`, `sync`, `sync-check`,
+`sync-resolve` and `serve` (D18/D99/D142). It exposes `commands()`,
+`find_command` and `dispatch_guarded` like the engine. The L4 shells merge
+both registries and dispatch engine-first. See the [CLI reference](development.md#cli-command-reference)
+for parameters and examples. `crates/icatalog-sync/tests/sync.rs` covers
+hostile sync parameters separately from the engine suite.
 
 The L4 CLI and desktop entry points use `args_os` (D61). CLI parsing preserves catalogue path bytes, validates text arguments and rejects long options absent from that command's registry `ParamSpec` before opening the catalogue (D71). Filesystems that refuse a byte-exact catalogue path produce an ordinary open error; no lossy substitute is used. The engine's `Params` and catalogue asset paths remain UTF-8 strings; accepting arbitrary filesystem bytes for imported media would require a separate model design.
 
-CLI `init` uses the create-capable session; `clone` prepares a destination
-without opening it. Every other CLI command opens an existing file without
-SQLite's create flag, so a mistyped path cannot leave an empty catalogue
-(D72). The desktop's separate startup behavior remains as documented below.
+CLI `check-updates` uses an in-memory context without a catalogue argument.
+`init` can create a catalogue. `clone` prepares a destination without opening
+it. Other commands taking a catalogue path require an existing file (D72).
 
 The desktop validates a selected import directory before placing it in the
 string-keyed command parameter, reporting a normal error for a non-UTF-8 path
@@ -131,19 +156,28 @@ because replacing one pathname would split the replica from its other name.
 Windows link counts come from a safe handle-information wrapper in a
 Windows-only engine dependency.
 
-Desktop sync workers and recovery reopening use an existing, initialised
-catalogue (D75). Only the explicit desktop startup/Init path creates one;
-a missing or empty file during sync keeps the recovery error visible.
+Explicit desktop startup paths, Finder events, Open, sync workers and
+recovery reopens require an existing, initialised catalogue (D75/D135).
+New stages and publishes a fresh catalogue. A missing or empty file during
+sync keeps the recovery error visible.
 
 May never leak into the engine: egui/eframe/winit/rfd types, window or widget state, terminal formatting. Only pure view/window state belongs to the shell.
 
-Commands return `Err` for any input (hostile params included). A fuzz-style test over every command **EXISTS** at `crates/icatalog-engine/tests/adversarial.rs` and must stay green.
+Invalid command parameters must return an error. The [adversarial engine suite](../crates/icatalog-engine/tests/adversarial.rs) exercises each engine command.
 
 ## 5. UI shell
 
+With a catalogue open, the native macOS menu and egui fallback group actions
+under File, Catalogue, Server and View (D169). The [desktop menu guide](development.md#4a-driving-the-gui)
+lists the actions. The shell routes both menus to the existing handlers.
+
 - **EXISTS (D135):** A no-argument native desktop launch shows a catalogue-free, two-column home screen: a narrow action rail with primary Open and secondary New, and a wide pane for recent catalogues. Recent rows show a full-width contrasting hover background and remain unframed at rest. New uses the existing `init` command and safe publication path; Open and recent entries validate an existing, initialized catalogue before switching. Explicit command-line paths and Finder document events open directly. A bounded recent list is stored atomically in local desktop settings, outside catalogue and sync data. Missing or invalid recent entries leave the home screen usable and show an error.
 - **EXISTS (D136):** File → Close releases the current desktop catalogue and returns to Home in the same window. The native macOS menu and in-app menu route to shell navigation, guarded against pending commands and drafts. Home retains the menu receiver, Finder event inbox and local appearance, workspace and recent-list controllers. A catalogue reopen failure also offers Close on its recovery screen; no engine command or catalogue write is involved.
-- **EXISTS (D15):** `icatalog-ui` is a thin, data-driven native egui desktop shell. Browsing reads the local catalogue (`query_assets`, `thumbnail`, `annotation`, `asset_keywords`); every action (`init`, `import`, `update`, per-asset `edit` of rating/label/keywords, and manual/Smart `collection` actions) is dispatched as an engine command, so CLI and GUI behave identically. Desktop single-keyword Add/Remove uses the exact-name edit options (D64), preserving names containing commas. The shell runs import/update/edit/collection on a single background worker using the same engine dispatcher, reports failures, and draws only visible grid/list rows with visible/selected thumbnail caching (D23). Manual Collections (D25) use the existing v1 tables and `AssetQuery::collection_id`/`collection_ids`; the sidebar creates collections through an egui modal (D26) and selects collections and edits the selected asset's membership through the engine. Grid/list drag-and-drop and right-click collection actions use the same command/worker (D27). D130/D131 gives touch gestures click-only asset sensing and suppresses touch rectangle selection. A shell input plugin delays a new touch pointer press by one frame so egui can register touch scroll targets before hit-testing; the reverse transition restores mouse asset dragging. Native event batching is covered by headless tests. Modifier selection (D28) stays in shell state: Shift selects a display-order range, Ctrl/⌘ toggles collections, and the catalogue query returns their combined assets without duplicates. Smart Collections (D35/D117) store typed All/Any rule trees in v9; catalogue SQL evaluates membership, counts and mixed unions. The creation modal offers a Smart Collection option and fields; right-clicking a smart row opens Edit Rules… through the same worker. Smart rows cannot receive membership drops or checkboxes. Asset queries still fetch all matching rows. egui/eframe native desktop; no webview. Display decoding uses `icatalog-media::decode_rgba_with_orientation` (D8, D31).
+- **Browsing (D15/D23/D122).** The native egui desktop reads local catalogue data through `query_assets_page`, `thumbnail`, `annotation` and `asset_keywords`. It loads up to 512 assets per page, draws visible rows and caches visible and selected thumbnails. Display decoding uses `icatalog-media::decode_rgba_with_orientation` (D8/D31).
+- **Commands.** The shell dispatches `init`, `import`, `update`, `edit` and `collection` through the shared engine. A background worker serialises scans and edits and reports failures. Import and Update provide per-file progress and cooperative cancellation. Desktop keyword actions use exact names to preserve commas (D64).
+- **Collections (D25–D29).** The sidebar creates Collections through a modal. Manual membership changes use the same worker for drag-and-drop and context menus. Shift selects a range and Ctrl/⌘ toggles Collections. The shell passes the selection through `AssetQuery::collection_id` or `collection_ids` and receives the combined assets without duplicates.
+- **Smart Collections (D35/D117).** Schema v9 introduced typed All/Any trees. Catalogue SQL evaluates membership, counts and mixed unions. Create and Edit Rules share the rule editor. Smart rows accept neither membership drops nor checkboxes.
+- **Touch (D130/D131).** Touch gestures suppress rectangle selection. The shell delays a new touch press by one frame so egui can register scroll targets before hit-testing. Switching back to mouse restores dragging. Headless tests exercise batched events.
 - **Decided (goal):** wasm browser build via trunk + wasm-bindgen, Rust only, using the same engine and model as desktop (D3).
 - **Open:** the exact data-driven mechanism (e.g. menus generated from the command registry) is not designed.
 
@@ -211,20 +245,37 @@ The same UI-only formatting module exposes `exposure_time` for Details (D55). It
 
 The UI-only `dates::DateFormatter` (D53/D54) is shared by List and Details. It presents numeric regional dates with padded day/month and four-digit years, joined to the system-format time with at. Foundation uses a localized ddMMyyyy template; Windows normalizes native short-date pattern fields; Linux normalizes regional date tokens without changing order/separators. It validates epoch timestamps and ISO local capture values with Chrono, then formats through Foundation on macOS, Windows.Globalization on Windows, or Chrono's regional locale data on Linux (LC_ALL, LC_TIME, LANG precedence; system local zone). Modified is an instant rendered in local time; Captured remains a wall-clock value even in a daylight-saving gap. A 512-entry cache expires after 30 seconds of use so native preferences are re-read. Native failures use an explicit ISO fallback (UTC marked for Modified); invalid input shows —. Test fixtures inject fixed locale/offset settings without process-global changes. No engine, storage or command change.
 
-D20/D44 adds v7 catalogue revision/replica/preview tables without a new crate or dependency. Catalogue triggers track generations and entity revisions; the sync layer owns the bounded binary wire codec and baseline comparisons. Collection UIDs and asset UIDs identify wire state; local row IDs remain local. Preview byte decoding/hashing stays in `icatalog-media`; the engine's shared `previews` module manages embedded/external files and verification, and the `previews` command generates/converts them. Generation uses the imported asset format to select the shared adapter, distinguishing raster TIFF decoding from RAW preview extraction/basic conversion because TIFF signatures alone do not distinguish them. Sync calls that same storage seam to serve/cache referenced previews using GET only. D57 keeps the v2 envelope and legacy records intact, adding Collection kind 3 only for rules with a maximum; new readers still decode kind 2 baselines with no maximum. Older readers reject kind 3 before applying a batch, preserving the client draft. D117 adds grouped Collection kind 4 and schema v9; D125 adds deletion kind 5 and schema v10. Server and clients must support v10 to exchange current catalogues. D101 adds a native stored-preview viewer; automatic background sync remains unbuilt. Desktop media commands disable on established replicas; Collection and annotation commands remain editable.
+Schema v7 introduced revision, replica and preview tables (D20/D44). Catalogue triggers track generations and entity revisions; the sync layer owns the bounded binary wire codec and baseline comparisons. Collection UIDs and asset UIDs identify wire state; local row IDs remain local.
+
+Preview byte decoding/hashing stays in `icatalog-media`; the engine's shared `previews` module manages embedded/external files and verification, and the `previews` command generates, removes and converts stored previews. Generation uses the imported asset format to select the shared adapter, distinguishing raster TIFF decoding from RAW preview extraction/basic conversion because TIFF signatures alone do not distinguish them. Sync calls that same storage seam to serve/cache referenced previews using GET only.
+
+D57 keeps the v2 envelope and legacy records intact, adding Collection kind 3 only for rules with a maximum; new readers still decode kind 2 baselines with no maximum. Older readers reject kind 3 before applying a batch, preserving the client draft. D117 adds grouped Collection kind 4 and schema v9; D125 adds deletion kind 5 and schema v10. D152 adds ten colour categories in schema v11. Server and clients need v11 support to exchange current catalogues, even though the protocol remains v2.
+
+The native viewer reads stored previews (D101). Established replicas support
+annotation and Collection edits. Media generation and removal run on the
+server or a standalone catalogue. Background sync remains open.
 
 D162 adds an optional block transfer inside L3. The NAS hashes a consistent
 SQLite snapshot and serves requested 4 KiB blocks. The client uses matching
 blocks from its reserved replica to rebuild and verify that snapshot. Both
 transfer methods enter the same staged baseline, backup and replacement path.
-The catalogue schema and edit-upload protocol remain compatible with earlier
-v2 peers.
+The optional transfer preserves the catalogue schema and v2 edit format.
+Full transfer fallback still requires compatible catalogue versions.
 
 ## 6. `ivc` seam and clean-room boundary
 
-`ivc` lives in `ivc-file-research/` by design (D6) and is consumed through a **path dependency**; it stays standalone. Existing API (EXISTS): `parse(&[u8]) -> Result<Catalog>`; `Catalog { header, items, chunks, trailer }`; `Item` with `path`, `name`, `format` (4cc), `file_size`, `width`, `height`, `color_space`, `pict`, `jpeg: Option<&[u8]>`, `tail_blocks`, `iptc: Vec<IptcRecord>`; `Chunk { kind, offset, payload }` including the `FSM!` folder tree. Format spec: `ivc-file-research/docs/ivc-format.md`. Strings are likely Mac Roman (an open RE item); currently decoded lossy.
+The standalone `ivc` parser (D6) lives in `ivc-file-research/`. No application
+crate depends on it yet. Its [parser API](../ivc-file-research/crates/ivc/src/lib.rs)
+returns a catalogue with a header, items, chunks and trailer. Items expose
+paths, names, dimensions, PICT bytes, optional embedded JPEGs, tail blocks
+and IPTC records. Strings use lossy UTF-8 decoding while the original
+encoding remains under investigation. See the [format specification](../ivc-file-research/docs/ivc-format.md).
 
-Boundary: app code reads `ivc` output only; it never copies iView/Expression/Phase One code or assets. Import is one-way into SQLite; the app never writes `.ivc`.
+**Planned.** Application import will map parser output into SQLite in one
+direction. PICT pixmap decoding and Mac Roman identification remain open.
+Study the legacy behaviour and file format only. Never copy code or assets
+from iView, Microsoft Expression Media or Phase One Media Pro. The application
+will never write legacy catalogues.
 
 ## 7. Media decoding seam
 
@@ -232,9 +283,8 @@ EXIF orientation transforms stay in `icatalog-media` (D31): `thumbnail_jpeg_with
 
 **Implemented** (D8/D13/D17/D105):
 
-- Only `icatalog-media` (L1) may hold media/metadata dependencies. Bytes or a seekable reader in, plain data out; never a file path.
-- Flow: `ivc -> icatalog-media -> icatalog-catalog`, wired by the engine (L2). `icatalog-media` and `icatalog-catalog` do not depend on each other.
-- Legacy-format knowledge (PICT pixel decode, `ex??` tail blocks, Mac Roman, IPTC-IIM) is hand-rolled in `ivc`, which returns plain pixels/bytes and takes no encoder dependency.
+- Production media and metadata dependencies stay in `icatalog-media` (L1). The engine's test-only `image` dev-dependency generates synthetic fixtures (D171).
+- The engine supplies bytes or a seekable reader to `icatalog-media` and stores the returned data through `icatalog-catalog`. Media APIs take no filesystem paths. Neither L1 crate depends on the other. Section 6 describes the proposed legacy input path.
 - Current pixel decoding uses `image` (default features off, explicit codecs, `Limits`), with EXIF via `kamadak-exif`. D104 permits reviewed additional format/rendering adapters; avoid redundant codecs and qualify wasm size/compatibility before adoption.
 - ArtCraft siblings are sources (study, vendor or git-dep; commit-pinned; feature-flagged). D17 replaced the original planned LightCraft route with the existing hand-written RAW-preview and XMP readers. D105 adds exact-revision craft-libs dependencies for extraction and bounded fallback conversion.
 - wasm: `icatalog-media` default features must build for `wasm32-unknown-unknown`; the ffmpeg escape hatch is native-only, user-installed, deferred.
@@ -272,11 +322,11 @@ have display orientation. No layer renderer or new engine command is needed.
 [Procreate evidence](procreate-format.md) separates the private real-file
 validation from the owner-authorized ProCraft corpus fixtures.
 
-Thumbnail generator 3 participates in Update's unchanged-file checks. Stored
-preview caching also requires `metadata_raw`'s `preview_generator/jpeg` value to
-match `<generator-version>:<preview-hash>`. Missing/older/mismatched markers or
-corrupt pixels trigger explicit regeneration. Failed decoding leaves the old
-asset and stored pixels intact. No schema or sync-protocol change.
+Thumbnail generator 3 participates in Update's unchanged-file checks. For
+stored previews, Generate checks the generator marker, recorded source hash,
+preview checksum and JPEG header dimensions. It can reuse a preview without
+decoding its pixels. See [preview cache checks](media-support.md#preview-cache-checks)
+for the limits and the distinction between generation and viewing.
 
 The desktop alone uses craft-ui docking, icon buttons/sections, toolbar fitting
 and widget palettes, plus craft-dialogs queued native pickers (D105/D112).
@@ -321,7 +371,9 @@ inside a single chat turn. Greedy decoding stops at a likely sentence break,
 the end of the assistant turn or 64 new tokens, whichever comes first.
 Generation uses the local cache and verified, already oriented
 JPEG previews. No original file is opened. The desktop worker and CLI
-dispatch the same `describe` command.
+dispatch the same `describe` command. Before generation the desktop worker
+checks the open file identity, since a replacement copy can have the same
+catalogue ID.
 
 The engine snapshots asset IDs, UIDs and source hashes under a short read
 transaction. It resolves manual or Smart membership at job start. Model
@@ -347,7 +399,11 @@ outside the synced SQLite file.
 
 ## 8. wasm constraints
 
-**Decided:** crates from L0 up, except the CLI/server-only parts of `icatalog-sync` and `icatalog-cli`, must stay compilable for `wasm32-unknown-unknown`. **Status:** the target is NOT installed here, so no wasm check has been run and no wasm status is claimed. **EXISTS** (D18): the sync client is written against a small `Transport` trait so a wasm `fetch` implementation can slot in; `ureq` and `tiny_http` are native-only and the server half (`server.rs`) is the part excluded from a future wasm build.
+Shared code targets `wasm32-unknown-unknown`, excluding CLI and server-only
+parts. Browser compatibility remains unverified. The sync client's
+`Transport` trait (D18) provides a boundary for a future browser transport.
+The native HTTP dependencies and server module still need to be isolated
+for a browser build. See [the browser backlog](roadmap.md#5-open-backlog).
 
 ## 9. Browser storage
 
@@ -355,7 +411,7 @@ outside the synced SQLite file.
 
 ## 10. Open questions
 
-- Exact crate dependency edges (section 2), including `icatalog-media`.
+- Which application crate should own the future `ivc` import mapping?
 - Command-registry API and param typing: RESOLVED (D12).
 - Data-driven UI mechanism.
 - Browser storage and SQLite-on-wasm approach.
@@ -363,7 +419,7 @@ outside the synced SQLite file.
 
 ## 11. Desktop client sync (D46)
 
-File → Connect to Server… selects a new local destination and dispatches the L3 `clone` command with `Context::for_destination`; a successful clone becomes the active catalogue. File → Sync… dispatches the L3 `sync` command on the background worker. The UI depends downward on `icatalog-sync` and routes engine-first through both registries. It implements no transfer or conflict policy. Before sync the shell drops its old SQLite connection, replacing it with a temporary in-memory destination context; it blocks catalogue reads and editing while the worker runs. It reopens the on-disk catalogue afterward on success or error, invalidates caches and refreshes browsing/inspector state. A reopen failure offers a retry instead of continuing against the placeholder. Transfers prevent window closing until completion.
+Server → Connect to Server… selects a new local destination and dispatches the L3 `clone` command with `Context::for_destination`; a successful clone becomes the active catalogue. Server → Sync… dispatches the L3 `sync` command on the background worker. The UI depends downward on `icatalog-sync` and routes engine-first through both registries. It implements no transfer or conflict policy. Before sync the shell drops its old SQLite connection, replacing it with a temporary in-memory destination context; it blocks catalogue reads and editing while the worker runs. It reopens the on-disk catalogue afterward on success or error, invalidates caches and refreshes browsing/inspector state. A reopen failure offers a retry instead of continuing against the placeholder. Transfers prevent window closing until completion.
 
 The modal retains inputs on errors and shows the complete command output, including deferred/offline results, backups and conflict keys. First sync of an untracked copy requires acknowledging the backup-first behaviour. Local sync preferences are an optional bounded UTF-8 `<catalogue>.sync.toml` file: read failures are visible, writes stage/flush/rename atomically, and failed preference writes are separate from transfer results. Successful clones and ordinary sync attempts remember their address; failed clones leave the current catalogue and its preferences untouched. CLI `--url` semantics are unchanged. No schema, protocol or new third-party dependency.
 
@@ -382,6 +438,10 @@ can remember token/CA file paths only when the user enables that option; token
 contents are never persisted. Schema migrations and server protocol do not
 change.
 
+D172 keeps the keys of attempted uploads in the same companion. L3 compares
+local undos with the verified server snapshot before replacement, including
+when an upload reply was lost. See [retry handling](sync.md#conflict-policy-and-retries).
+
 D151 records a server-deleted asset in the companion journal with its stable
 key, local draft and bounded display name. The verified server snapshot
 replaces the replica after backup. L3 validates the backup and UID when the
@@ -391,7 +451,8 @@ user accepts deletion, and L4 renders the saved draft and the single choice.
 
 L3 owns token-file loading, URL validation, TLS configuration and HTTP
 authentication. L4 passes optional token/CA filenames through the existing
-clone/sync commands; the UI stores those selections only for the current dialog.
+clone/sync commands. The desktop can reuse these paths during the catalogue
+session and saves them across sessions only by explicit opt-in (D99/D124).
 The server loads a token and optional PEM certificate/key at startup. Client
 operations load their configuration before making requests. No credentials enter
 SQLite, sync records, URL preferences or command output. The schema and protocol
@@ -411,7 +472,30 @@ catalogue update path are unchanged. Patch details and attribution live beside
 the source and in `ATTRIBUTION.md`. Native HTTPS, authentication, malformed
 configuration and interrupted/rejected upload regressions run with sync tests.
 
-## Stored-preview viewing (D101)
+## Stored-preview generation, removal and viewing (D101/D102/D167/D168)
+
+The desktop sends `previews generate` to the background command worker. It
+reopens the current schema without applying migrations. The engine verifies
+the expected catalogue ID and any selected asset UIDs inside the transaction
+before reading originals or writing previews. Whole-catalogue jobs visit
+512 assets at a time. The existing scan channel carries progress and
+cooperative cancellation. `Outcome::PreviewGeneration` supplies generated,
+cached and unavailable counts while preserving the CLI summary.
+
+Whole-catalogue and selection jobs use the scan result card. The viewer offers an
+explicit single-asset job for missing previews, checksum failures and invalid
+headers or dimensions. On success it reloads the same asset UID through
+`preview`. The generator checks JPEG header dimensions before reusing
+hash-verified cache entries. External writes check for a catalogued original
+at the destination. Cancellation rolls back SQLite changes and may leave
+external cache files for reuse.
+
+For both generation and removal, the worker compares the file identity captured
+by the open session with the file it reopened. A copy can share a catalogue
+ID and generation. The removal dialog captures the scope and generation
+before confirmation. The command rechecks the catalogue ID, generation and
+any selected UIDs in the transaction before deleting preview references,
+generator markers and unreferenced blobs. The command never deletes files.
 
 The read-only `preview --id` engine command returns typed `PreviewImage` pixels, identity and dimensions. It reads only referenced SHA-256-verified embedded/external bytes through the shared preview store. `icatalog-media::decode_preview_rgba` accepts JPEG only with a 1920-pixel edge limit and a bounded decoder allocation; the engine checks dimensions against the reference. Stored orientation is already applied. No original media, migration, generation or network operation is attempted. The CLI opens a read-only Context and prints metadata. The desktop uses a read-only worker and keeps one texture, with Fit/100% viewing, scrolling, and Close/Escape. D102 adds an explicit Fetch preview control on editable replicas with an external reference. It dispatches the existing GET-only `sync --preview` command on a worker, then retries the read-only preview command. The initial request and retry both carry the selected asset UID, so reusing a row ID cannot display the replacement’s preview. Ephemeral security-file selections remain in the viewer; read-only and recovery states can view cache but cannot fetch because the current cache operation may write SQLite. CLI fetching remains available.
 
@@ -456,7 +540,7 @@ field choices remain supported only for representable flat rules.
 
 Read-only legacy v6–v8 connections project their old flat rules through a TEMP
 node view, preserving recovery-backup browsing without modifying the file.
-Current v9 catalogues never use that fallback. Conflict previews keep compact
+Catalogues at v9 or later never use that fallback. Conflict previews keep compact
 values; expandable full Rules details expose conditions beyond the preview.
 
 

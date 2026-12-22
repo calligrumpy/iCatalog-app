@@ -145,6 +145,16 @@ fn file_open_is_available_and_guards_unsaved_keyword_drafts() {
     settle(&mut h);
     assert!(!h.get_by_label("Open…").accesskit_node().is_disabled());
     assert!(!h.get_by_label("New…").accesskit_node().is_disabled());
+    for moved in [
+        "Import…",
+        "Update",
+        "Connect to Server…",
+        "Sync…",
+        preview_generation::ALL,
+        preview_removal::ALL,
+    ] {
+        assert!(h.query_by_label(moved).is_none(), "{moved} still in File");
+    }
     h.key_press(egui::Key::Escape);
     settle(&mut h);
     h.state_mut().keyword_input = "draft".into();
@@ -467,7 +477,7 @@ fn replica_browsing_keeps_user_edits_available_and_disables_media_import_update(
     drop(ctx);
     let mut h = fixture.harness([1100.0, 720.0]);
     assert!(h.state().replica);
-    h.get_by_label("File").click();
+    h.get_by_label("Catalogue").click();
     settle(&mut h);
     assert!(h.get_by_label("Import…").accesskit_node().is_disabled());
     assert!(h.get_by_label("Update").accesskit_node().is_disabled());

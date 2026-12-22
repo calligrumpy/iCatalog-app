@@ -1,6 +1,8 @@
 # iCatalog
 
-**A native, open-source media catalogue built in Rust.** iCatalog is a clean-room rebuild of the discontinued iView Media Pro organiser and its Expression Media / Phase One Media Pro lineage. It keeps your catalogue in SQLite, with a command-line interface, a desktop app and optional sync between local copies.
+**Browse and organise your photos and artwork even when your drives are offline.**
+
+Leave the originals on your external drives or NAS. iCatalog stores thumbnails and metadata locally, so you can search your library, rate images, add keywords and build Collections on your laptop. When you reconnect, you can [sync your edits across computers](#sync-between-computers).
 
 ![iCatalog Grid view showing photos and artwork with the selected photo’s metadata and rating in the Details panel](docs/images/icatalog-gridview.png)
 
@@ -71,7 +73,9 @@ The desktop app opens its Home screen without creating a catalogue. Run `task te
 
 ## Under the hood
 
-iCatalog has one Rust workspace. The [`ivc` research crate](ivc-file-research/) studies the legacy format; the app crates separate SQLite storage, media decoding, command execution, sync, CLI and native UI. Every catalogue action is a command, so the desktop and CLI share behaviour. SQLite transactions, bounded media decoding and verified sync snapshots protect catalogue data. See the [architecture](docs/architecture.md), [schema](docs/schema.md) and [sync protocol](docs/sync.md) for details.
+iCatalog is a native, open-source media catalogue. It’s a clean-room rebuild of the discontinued iView Media Pro organiser and its Expression Media / Phase One Media Pro lineage.
+
+The Rust workspace includes the [`ivc` research crate](ivc-file-research/) for studying the legacy format and separate app crates for SQLite storage, media decoding, command execution, sync, CLI and native UI. Every catalogue action is a command, so the desktop and CLI share behaviour. SQLite transactions, bounded media decoding and verified sync snapshots protect catalogue data. See the [architecture](docs/architecture.md), [schema](docs/schema.md) and [sync protocol](docs/sync.md) for details.
 
 ## Project status
 

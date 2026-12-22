@@ -492,7 +492,29 @@ Clients receive the catalogue changes on their next sync. Generate reports unava
 
 Use `icatalog previews <catalogue> status` on the server to see its storage mode and count. `external` stores JPEG files beside the catalogue; `embed` copies referenced preview bytes back inside SQLite for a portable file. Conversion verifies the bytes before committing and retains external files afterward.
 
-Double-click an asset in Grid or List, or choose **View preview** in its context menu. **Fit** shows the whole stored preview; **100%** shows one image pixel per display pixel with scrolling. Close it with **Close** or Escape. The viewer works offline with embedded or cached previews, including read-only catalogues. Opening it never reads original media. Stored previews are at most 1920 pixels on the long edge, rather than full-resolution originals.
+In Grid or List, select one image and press **Space** to open its stored preview.
+If the image has only a thumbnail, Space leaves the viewer closed. You can
+always double-click the image or choose **View preview** in its context menu
+to check preview availability.
+
+With several images selected, press **Space** to browse them in the order
+shown in Grid or List. The carousel starts on the focused image if it belongs
+to the selection, otherwise on the primary image. Use the **Left** and **Right**
+arrow keys or click the triangles on either side of the preview. Going
+past the last image returns to the first. A missing preview still has a place
+in the carousel. You can move on or use the available actions for that image.
+Closing the viewer preserves your selection.
+
+The filename appears directly below the image. Hover over a shortened name
+to see it in full. The count at the bottom of the dialog shows your position
+in the carousel.
+
+**Fit** centres the whole stored preview in the viewing area. **100%** shows
+one image pixel per display pixel. The image stays centred wherever it fits,
+and you can scroll to see the rest. Choose **Close** or press **Escape** to return
+to browsing. The viewer works offline with embedded or cached previews,
+including in read-only catalogues. Opening it never reads original media.
+Stored previews are at most 1920 pixels on the long edge.
 
 On a standalone catalogue or on the server with the originals available, choose one of these desktop actions.
 

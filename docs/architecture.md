@@ -489,6 +489,14 @@ generator markers and unreferenced blobs. The command never deletes files.
 
 The read-only `preview --id` engine command returns typed `PreviewImage` pixels, identity and dimensions. It reads only referenced SHA-256-verified embedded/external bytes through the shared preview store. `icatalog-media::decode_preview_rgba` accepts JPEG only with a 1920-pixel edge limit and a bounded decoder allocation; the engine checks dimensions against the reference. Stored orientation is already applied. No original media, migration, generation or network operation is attempted. The CLI opens a read-only Context and prints metadata. The desktop uses a read-only worker and keeps one texture, with Fit/100% viewing, scrolling, and Close/Escape. D102 adds an explicit Fetch preview control on editable replicas with an external reference. It dispatches the existing GET-only `sync --preview` command on a worker, then retries the read-only preview command. The initial request and retry both carry the selected asset UID, so reusing a row ID cannot display the replacement’s preview. Ephemeral security-file selections remain in the viewer; read-only and recovery states can view cache but cannot fetch because the current cache operation may write SQLite. CLI fetching remains available.
 
+The desktop carousel (D178) snapshots the selected IDs, UIDs and display names
+in browser order. Navigation changes the viewer index independently of browser
+selection. Each slide uses the same UID-checked command and its own fetch
+source. While a read is running, further navigation updates the target and
+queues at most one read. The viewer discards the superseded result before
+texture upload. Dismissal clears the queue and retains the running worker
+until it finishes.
+
 The UI-only `search_control` helper (D115) groups the browser TextEdit and the
 magnifying-glass button, which exposes the accessible name Search. The helper
 reserves field padding for the Clear search button and reports submit/clear

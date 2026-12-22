@@ -1452,20 +1452,81 @@ impl App {
             && !self.preview.is_loading()
     }
 
-    fn open_preview(&mut self, id: i64) {
-        if self.can_open_preview() {
-            let Some(uid) = self
+    fn preview_shortcut(&mut self, ctx: &egui::Context) {
+        let pressed = ctx.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::Key {
+                    key: egui::Key::Space,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if modifiers.is_none())
+            })
+        });
+        if !pressed
+            || !self.can_open_preview()
+            || ctx.text_edit_focused()
+            || egui::Popup::is_any_open(ctx)
+        {
+            return;
+        }
+        // A focused control owns Space. Pointer selection can leave focus empty.
+        let target = match ctx.memory(|memory| memory.focused()) {
+            Some(widget) => self
                 .assets
                 .iter()
-                .find(|asset| asset.id == id)
-                .map(|asset| asset.uid.clone())
-            else {
+                .find(|asset| asset_widget_id(&asset.uid) == widget)
+                .map(|asset| asset.id),
+            None => self.selection.primary,
+        };
+        let Some(id) = target else { return };
+        if self.selection.ids.len() > 1 {
+            // Keep the browser selection intact, including its primary and range anchor.
+            let start = if self.selection.ids.contains(&id) {
+                id
+            } else if let Some(primary) = self.selection.primary {
+                primary
+            } else {
                 return;
             };
-            self.pending_collection_toggle = None;
-            let source = self.preview_fetch_source(id);
-            self.preview.start(&self.path, id, &uid, source);
+            let targets = self
+                .assets
+                .iter()
+                .filter(|asset| self.selection.ids.contains(&asset.id))
+                .map(preview::Target::from)
+                .collect();
+            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space));
+            self.open_preview_targets(start, targets);
+            return;
         }
+        match self.ctx.catalog().preview(id) {
+            Ok(Some(_)) => {
+                ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space));
+                self.selection.focus(id);
+                self.open_preview(id);
+            }
+            Ok(None) => {}
+            Err(error) => self.status = format!("Cannot inspect preview storage: {error}"),
+        }
+    }
+
+    fn open_preview(&mut self, id: i64) {
+        if let Some(asset) = self.assets.iter().find(|asset| asset.id == id) {
+            self.open_preview_targets(id, vec![preview::Target::from(asset)]);
+        }
+    }
+
+    fn open_preview_targets(&mut self, id: i64, targets: Vec<preview::Target>) {
+        if !self.can_open_preview() {
+            return;
+        }
+        let Some((index, target)) = targets.iter().enumerate().find(|(_, t)| t.id == id) else {
+            return;
+        };
+        self.pending_collection_toggle = None;
+        let source = self.preview_fetch_source(id, &target.uid);
+        self.preview.start(&self.path, targets, index, source);
     }
 
     fn open_original(
@@ -1532,11 +1593,10 @@ impl App {
         }
     }
 
-    fn preview_fetch_source(&mut self, id: i64) -> Option<preview::FetchSource> {
+    fn preview_fetch_source(&mut self, id: i64, uid: &str) -> Option<preview::FetchSource> {
         if !self.replica {
             return None;
         }
-        let selected = self.assets.iter().find(|asset| asset.id == id)?;
         let reference = match (
             self.ctx.catalog().preview_mode(),
             self.ctx.catalog().preview(id),
@@ -1549,7 +1609,7 @@ impl App {
             _ => return None,
         };
         let current = self.ctx.catalog().asset(id).ok().flatten()?;
-        if current.uid != selected.uid {
+        if current.uid != uid {
             return None;
         }
         let url = self.sync_url.trim().to_owned();
@@ -4145,6 +4205,7 @@ impl eframe::App for App {
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::W)) {
             self.request_close_catalogue();
         }
+        self.preview_shortcut(&ctx);
         // Fallback toolbar menu when no native menu bar could be installed
         // (non-macOS today).
         if self.menu.is_none() {

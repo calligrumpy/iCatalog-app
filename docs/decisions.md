@@ -2275,3 +2275,46 @@ ratings and editing Smart Collection rules.
 Respect the workspace and catalogue edit guards. Leave text input and
 popups alone. If reloading Details would discard an unfinished keyword,
 keep the draft and tell the user how to finish it first.
+
+## D176 — Open a stored preview with Space (2026-12-22)
+
+In Grid and List, plain Space opens the D101 viewer for the focused asset,
+or the primary selection when no widget has focus. Leave Space available to
+other controls and ignore key repeats. Check for a preview reference before
+opening so a thumbnail alone does not bring up a dialog. Reuse the same
+UID-checked preview command as double-click. Generation and fetching remain
+explicit actions.
+
+## D177 — Centre images in the preview dialog (2026-12-22)
+
+Centre the image in the space between the zoom controls and the footer.
+Keep the existing Fit and 100% scales. At 100%, centre each dimension that
+fits and let the user scroll from edge to edge in any larger dimension.
+
+## D178 — Browse a selection with Space and the arrow keys (2026-12-22)
+
+With multiple assets selected, Space opens a carousel in Grid or List order.
+Start on the focused member or the primary selection. Left and Right wrap
+at the ends, as do the Previous and Next buttons. Keep the browser selection intact.
+Show the filename and position even if the preview is missing. Keep generation
+and fetching explicit and specific to the current item.
+
+Capture asset IDs and UIDs when the viewer opens. Reuse D101's single
+background reader and texture. If navigation overtakes a read, discard the
+result and load the latest requested item. A picker, fetch or generation
+keeps its current target until it finishes.
+
+## D179 — Place carousel controls beside the image (2026-12-22)
+
+Use filled triangles in rounded square buttons at the left and right edges
+of the viewing area. Centre both buttons vertically and reserve equal space
+so they leave the image and scrollbars visible. Keep Previous and Next as
+accessible names and show the arrow key shortcuts on hover.
+
+## D180 — Centre preview captions below the image (2026-12-22)
+
+Centre the filename directly below the viewing area. Centre the carousel
+position in the footer alongside Close, moving it below the buttons if
+space is tight. A single preview shows only the centred filename.
+Shorten long names in the middle, retaining the full filename on hover and
+for assistive technology.

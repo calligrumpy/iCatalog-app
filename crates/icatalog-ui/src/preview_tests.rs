@@ -1,9 +1,13 @@
 use super::*;
 
 fn seed(fixture: &Fixture, external: bool) -> String {
+    seed_preview(fixture, 1, 1280, external)
+}
+
+fn seed_preview(fixture: &Fixture, asset_id: i64, width: u32, external: bool) -> String {
     let ctx = open_catalogue(&fixture.path()).unwrap();
     let jpeg =
-        icatalog_media::thumbnail_jpeg(&support::bmp_with_size([80, 150, 220], 1280, 720), 1920)
+        icatalog_media::thumbnail_jpeg(&support::bmp_with_size([80, 150, 220], width, 720), 1920)
             .unwrap();
     let hash = icatalog_engine::previews::hash(&jpeg.bytes);
     ctx.catalog()
@@ -11,7 +15,7 @@ fn seed(fixture: &Fixture, external: bool) -> String {
         .unwrap();
     ctx.catalog()
         .store_preview(&icatalog_catalog::Preview {
-            asset_id: 1,
+            asset_id,
             hash: hash.clone(),
             width: jpeg.width,
             height: jpeg.height,
@@ -289,21 +293,32 @@ fn preview_actions_respect_replicas_read_only_catalogues_and_keyword_drafts() {
 }
 
 #[test]
-fn preview_refuses_a_reused_asset_id_on_open_and_after_fetch() {
-    for after_fetch in [false, true] {
+fn preview_refuses_a_reused_asset_id_on_open_navigation_and_after_fetch() {
+    for action in ["menu", "space", "carousel", "fetch"] {
         let fixture = Fixture::new();
-        if after_fetch {
+        if action == "fetch" {
             make_uncached_replica(&fixture);
         } else {
             seed(&fixture, false);
         }
         let mut h = fixture.harness([800.0, 600.0]);
-        let release = if after_fetch {
+        let release = if action == "fetch" {
             open_from_menu(&mut h);
             let (release, receiver) = std::sync::mpsc::channel();
             h.state_mut().preview.block_fetch_for_test(receiver);
             Some(release)
         } else {
+            if action == "space" || action == "carousel" {
+                select_asset(&mut h, "Red.bmp", egui::Modifiers::NONE);
+            }
+            if action == "carousel" {
+                seed_preview(&fixture, 3, 480, false);
+                select_asset(&mut h, "Green.bmp", egui::Modifiers::CTRL);
+                h.key_press(egui::Key::Space);
+                settle(&mut h);
+                assert!(h.query_by_label("2 of 2").is_some());
+                assert!(h.query_by_label("480 × 720 pixels").is_some());
+            }
             None
         };
         let context = open_catalogue(&fixture.path()).unwrap();
@@ -326,6 +341,13 @@ fn preview_refuses_a_reused_asset_id_on_open_and_after_fetch() {
         if let Some(release) = release {
             release.send(()).unwrap();
             settle(&mut h);
+        } else if action == "space" {
+            h.key_press(egui::Key::Space);
+            settle(&mut h);
+        } else if action == "carousel" {
+            h.key_press(egui::Key::ArrowRight);
+            settle(&mut h);
+            assert!(h.query_by_label("1 of 2").is_some());
         } else {
             open_from_menu(&mut h);
         }
@@ -333,6 +355,15 @@ fn preview_refuses_a_reused_asset_id_on_open_and_after_fetch() {
         assert!(h.query_by_label("Stored preview").is_none());
         assert!(h.query_by_label("Replacement.bmp").is_none());
     }
+}
+
+fn caption_filename(h: &Harness<'_, App>, filename: &str) -> egui::Rect {
+    // The browser behind the modal can also show this filename.
+    let bottom = h.get_by_label("Stored preview").rect().bottom();
+    h.query_all(By::new().label(filename).role(egui::Role::Label))
+        .find(|node| !node.accesskit_node().is_disabled() && node.rect().top() > bottom)
+        .expect("filename under the preview")
+        .rect()
 }
 
 #[test]
@@ -353,14 +384,44 @@ fn stored_preview_opens_offline_in_both_views_and_themes_at_native_scales() {
                     let close = h.get_by_label("Close").rect();
                     assert!(close.bottom() <= 600.0, "close: {close:?}");
                     let image = h.get_by_label("Stored preview").rect();
+                    let caption = caption_filename(&h, "Red.bmp");
+                    assert!(caption.top() > image.bottom() && caption.bottom() < close.top());
+                    assert!((caption.center().x - image.center().x).abs() < 1.0);
                     assert!(image.width() <= 736.0);
                     assert!(image.height() <= 410.0);
+                    let viewport = egui::Rect::from_min_size(
+                        h.get_by_label("Fit").rect().left_bottom() + egui::vec2(0.0, 8.0),
+                        egui::vec2(736.0, 410.0),
+                    );
+                    assert!(
+                        image.center().distance(viewport.center()) < 1.0,
+                        "{image:?}"
+                    );
                     h.get_by_label("100%").click();
                     settle(&mut h);
                     let actual = h.get_by_label("Stored preview").rect();
                     assert!((actual.width() - 1280.0 / scale).abs() < 1.0);
+                    let expected = viewport.center() - actual.size() * 0.5;
+                    assert!(
+                        actual.min.distance(expected.max(viewport.min)) < 1.0,
+                        "{actual:?}"
+                    );
+                    if actual.height() > viewport.height() {
+                        h.event(egui::Event::PointerMoved(viewport.center()));
+                        h.event(egui::Event::MouseWheel {
+                            source: egui::MouseWheelSource::Unknown,
+                            unit: egui::MouseWheelUnit::Point,
+                            phase: egui::TouchPhase::Move,
+                            delta: egui::vec2(0.0, -1200.0),
+                            modifiers: egui::Modifiers::NONE,
+                        });
+                        settle(&mut h);
+                        let scrolled = h.get_by_label("Stored preview").rect();
+                        assert!((scrolled.bottom() - viewport.bottom()).abs() < 1.0);
+                    }
                     h.get_by_label("Fit").click();
                     settle(&mut h);
+                    assert_eq!(h.get_by_label("Stored preview").rect(), image);
                     h.key_press(egui::Key::Escape);
                     settle(&mut h);
                     assert!(!h.state().preview.is_open());
@@ -370,6 +431,226 @@ fn stored_preview_opens_offline_in_both_views_and_themes_at_native_scales() {
         }
         assert_eq!(std::fs::read(fixture.path()).unwrap(), before);
     }
+}
+
+#[test]
+fn space_opens_the_selected_or_keyboard_focused_preview_in_grid_and_list() {
+    use egui::{Key, Role};
+    for mode in [ViewMode::Grid, ViewMode::List] {
+        let fixture = Fixture::new();
+        seed(&fixture, mode == ViewMode::List);
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.state_mut().view_mode = mode;
+        h.state_mut().sync_read_only = true;
+        settle(&mut h);
+        h.get(By::new().label("Red.bmp").role(Role::Button)).click();
+        settle(&mut h);
+        h.key_press(Key::Space);
+        settle(&mut h);
+        assert!(h.query_by_label("1280 × 720 pixels").is_some());
+        h.key_press(Key::Escape);
+        settle(&mut h);
+        assert!(!h.state().preview.is_open());
+        assert_eq!(h.state().selection.primary, Some(1));
+
+        h.get(By::new().label("Blue.bmp").role(Role::Button))
+            .click();
+        settle(&mut h);
+        h.key_press(Key::Space);
+        settle(&mut h);
+        assert!(!h.state().preview.is_open());
+        navigate_to(&mut h, Key::Tab, "Red.bmp", Role::Button);
+        h.key_press(Key::Space);
+        settle(&mut h);
+        assert!(h.query_by_label("Stored preview").is_some());
+        assert_eq!(h.state().selection.primary, Some(1));
+    }
+}
+
+fn select_asset(h: &mut Harness<'_, App>, name: &str, modifiers: egui::Modifiers) {
+    h.get(By::new().label(name).role(egui::Role::Button))
+        .click_modifiers(modifiers);
+    settle(h);
+}
+
+#[test]
+fn space_carousel_wraps_in_browser_order_and_keeps_the_selection() {
+    use egui::{Key, Modifiers};
+    let fixture = Fixture::new();
+    seed(&fixture, false);
+    seed_preview(&fixture, 2, 960, false);
+    seed_preview(&fixture, 3, 480, false);
+    for (mode, toggle) in [
+        (ViewMode::Grid, Modifiers::CTRL),
+        (ViewMode::List, Modifiers::MAC_CMD | Modifiers::COMMAND),
+    ] {
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.state_mut().view_mode = mode;
+        settle(&mut h);
+        select_asset(&mut h, "Red.bmp", Modifiers::NONE);
+        select_asset(&mut h, "Green.bmp", toggle);
+        select_asset(&mut h, "Blue.bmp", toggle);
+        for (key, count, filename, pixels) in [
+            (Key::Space, "2 of 3", "Blue.bmp", "960 × 720 pixels"),
+            (Key::ArrowRight, "3 of 3", "Green.bmp", "480 × 720 pixels"),
+            (Key::ArrowRight, "1 of 3", "Red.bmp", "1280 × 720 pixels"),
+            (Key::ArrowLeft, "3 of 3", "Green.bmp", "480 × 720 pixels"),
+        ] {
+            h.key_press(key);
+            settle(&mut h);
+            let position = h.get_by_label(count).rect();
+            let name = caption_filename(&h, filename);
+            let image = h.get_by_label("Stored preview").rect();
+            let close = h.get_by_label("Close").rect();
+            assert!(image.bottom() < name.top() && name.bottom() < position.top());
+            assert!((position.center().y - close.center().y).abs() < 1.0);
+            for line in [position, name] {
+                assert!((line.center().x - image.center().x).abs() < 1.0);
+            }
+            assert!(h.query_by_label(pixels).is_some(), "{pixels}");
+        }
+        h.key_press_modifiers(Modifiers::SHIFT, Key::ArrowRight);
+        settle(&mut h);
+        assert!(h.query_by_label("3 of 3").is_some());
+        h.key_press(Key::ArrowLeft);
+        h.key_press(Key::ArrowLeft);
+        settle(&mut h);
+        assert!(h.query_by_label("1 of 3").is_some());
+        h.key_press(Key::Escape);
+        settle(&mut h);
+        assert!(!h.state().preview.is_open());
+        assert_eq!(h.state().selection.primary, Some(2));
+        assert_eq!(
+            h.state().selection.ordered(&h.state().assets),
+            vec![1, 2, 3]
+        );
+    }
+}
+
+#[test]
+fn space_carousel_queues_only_the_last_slide_and_discards_it_on_close() {
+    use egui::{Key, Modifiers};
+    let fixture = Fixture::new();
+    seed(&fixture, false);
+    seed_preview(&fixture, 2, 960, false);
+    let mut h = fixture.harness([800.0, 600.0]);
+    select_asset(&mut h, "Red.bmp", Modifiers::NONE);
+    select_asset(&mut h, "Green.bmp", Modifiers::SHIFT);
+    h.key_press(Key::Space);
+    settle(&mut h);
+    assert!(h.query_by_label("Preview unavailable").is_some());
+    let (release, receiver) = std::sync::mpsc::channel();
+    h.state_mut().preview.block_load_for_test(receiver);
+    for count in ["1 of 3", "2 of 3"] {
+        h.key_press(Key::ArrowRight);
+        h.run_steps(4);
+        assert!(h.query_by_label(count).is_some());
+        assert!(h.query_by_label("Stored preview").is_none());
+        assert!(h.state().preview.is_loading());
+    }
+    release.send(()).unwrap();
+    settle(&mut h);
+    assert!(h.query_by_label("960 × 720 pixels").is_some());
+    let (release, receiver) = std::sync::mpsc::channel();
+    h.state_mut().preview.block_load_for_test(receiver);
+    h.key_press(Key::ArrowLeft);
+    h.run_steps(4);
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    assert!(!h.state().preview.is_open());
+    release.send(()).unwrap();
+    settle(&mut h);
+    assert!(!h.state().preview.is_open());
+    assert!(h.query_by_label("Stored preview").is_none());
+}
+
+#[test]
+fn space_carousel_buttons_navigate_past_a_missing_preview() {
+    let fixture = fixture_with_originals();
+    seed(&fixture, false);
+    seed_preview(&fixture, 3, 480, false);
+    let mut h = fixture.harness([800.0, 600.0]);
+    select_asset(&mut h, "Red.bmp", egui::Modifiers::NONE);
+    select_asset(&mut h, "Green.bmp", egui::Modifiers::SHIFT);
+    h.key_press(egui::Key::Space);
+    settle(&mut h);
+    assert!(h.query_by_label("3 of 3").is_some());
+    let image = h.get_by_label("Stored preview").rect();
+    let previous = h.get_by_label("Previous").rect();
+    let next = h.get_by_label("Next").rect();
+    for button in [previous, next] {
+        assert_eq!(button.width(), button.height());
+        assert!((button.center().y - image.center().y).abs() < 1.0);
+        assert!(!button.intersects(image));
+    }
+    assert_eq!(previous.left(), h.get_by_label("Fit").rect().left());
+    assert_eq!(next.right(), h.get_by_label("Close dialog").rect().right());
+    h.get_by_label("Next").focus();
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    let wide = h.get_by_label("Stored preview").rect();
+    assert!(wide.width() > image.width());
+    assert!(wide.left() > previous.right() && wide.right() < next.left());
+    assert!((next.center().y - wide.center().y).abs() < 1.0);
+    h.key_press(egui::Key::ArrowLeft);
+    settle(&mut h);
+    h.get(By::new().label("Previous").role(egui::Role::Button))
+        .click();
+    settle(&mut h);
+    let count = h.get_by_label("2 of 3").rect();
+    assert!((count.center().x - image.center().x).abs() < 1.0);
+    assert!(count.left() > h.get_by_label("Close").rect().right());
+    assert!(h.query_by_label("Preview unavailable").is_some());
+    assert!(h.query_by_label("Stored preview").is_none());
+    assert_eq!(h.get_by_label("Next").rect(), next);
+    h.get(By::new().label("Next").role(egui::Role::Button))
+        .click();
+    settle(&mut h);
+    assert!(h.query_by_label("480 × 720 pixels").is_some());
+    assert!(h.get_by_label("Close").rect().bottom() <= 600.0);
+    h.key_press(egui::Key::ArrowLeft);
+    settle(&mut h);
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    assert!(ctx.catalog().preview(2).unwrap().is_none());
+    h.get_by_label("Generate preview").click();
+    settle(&mut h);
+    assert!(ctx.catalog().preview(2).unwrap().is_some());
+    assert!(h.query_by_label("Stored preview").is_some());
+    assert!(h.query_by_label("2 of 3").is_some());
+}
+
+#[test]
+fn space_leaves_other_controls_and_modified_keys_alone() {
+    use egui::{Key, Modifiers, Role};
+    let fixture = Fixture::new();
+    seed(&fixture, false);
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.get(By::new().label("Red.bmp").role(Role::Button)).click();
+    settle(&mut h);
+    h.key_press_modifiers(Modifiers::SHIFT, Key::Space);
+    settle(&mut h);
+    assert!(!h.state().preview.is_open());
+    open_asset_menu(&mut h, "Red.bmp");
+    h.key_press(Key::Space);
+    settle(&mut h);
+    assert!(!h.state().preview.is_open());
+    h.key_press(Key::Escape);
+    settle(&mut h);
+    for field in ["Search name or path", "Add keyword"] {
+        h.get_by_label(field).click();
+        settle(&mut h);
+        h.key_press(Key::Space);
+        settle(&mut h);
+        assert!(!h.state().preview.is_open());
+        assert!(h.get_by_label(field).is_focused());
+    }
+    h.get_by_label("List").focus();
+    settle(&mut h);
+    h.key_press(Key::Space);
+    settle(&mut h);
+    assert_eq!(h.state().view_mode, ViewMode::List);
+    assert!(!h.state().preview.is_open());
 }
 
 #[test]
@@ -495,6 +776,17 @@ pub(super) fn visual_snapshots(results: &mut egui_kittest::SnapshotResults) {
         }
         results.extend(h.take_snapshot_results());
     }
+    seed_preview(&fixture, 2, 960, false);
+    let mut carousel = fixture.harness([800.0, 600.0]);
+    select_asset(&mut carousel, "Red.bmp", egui::Modifiers::NONE);
+    select_asset(&mut carousel, "Blue.bmp", egui::Modifiers::CTRL);
+    carousel.key_press(egui::Key::Space);
+    settle(&mut carousel);
+    carousel.event(egui::Event::PointerGone);
+    carousel.run();
+    carousel.snapshot("catalogue-preview-carousel");
+    results.extend(carousel.take_snapshot_results());
+
     let absent = Fixture::new();
     let mut h = absent.harness([800.0, 600.0]);
     let linux_pixel_rounding_options = h
@@ -725,10 +1017,21 @@ fn pending_preview_fetch_blocks_dismissal_quit_and_other_commands() {
     make_uncached_replica(&fixture);
     let mut h = fixture.harness([800.0, 600.0]);
     h.state_mut().sync_url = "http://127.0.0.1:1".into();
-    open_from_menu(&mut h);
+    select_asset(&mut h, "Red.bmp", egui::Modifiers::NONE);
+    select_asset(&mut h, "Blue.bmp", egui::Modifiers::CTRL);
+    h.key_press(egui::Key::Space);
+    settle(&mut h);
+    assert!(h.query_by_label("Fetch preview").is_none());
+    h.key_press(egui::Key::ArrowLeft);
+    settle(&mut h);
+    assert!(h.query_by_label("Fetch preview").is_some());
     let (release, receiver) = std::sync::mpsc::channel();
     h.state_mut().preview.block_fetch_for_test(receiver);
     h.run_steps(3);
+    h.key_press(egui::Key::ArrowRight);
+    h.run_steps(3);
+    assert!(h.query_by_label("1 of 2").is_some());
+    assert!(h.get_by_label("Next").accesskit_node().is_disabled());
     assert!(h.get_by_label("Close").accesskit_node().is_disabled());
     assert!(h
         .get_by_label("Close dialog")
@@ -763,11 +1066,11 @@ fn preview_uses_session_only_security_for_the_matching_server() {
     h.state_mut().sync_preferences.token_file = Some(token.to_str().unwrap().into());
     h.state_mut().sync_preferences.ca_file = Some(ca.to_str().unwrap().into());
     assert!(!h.state().sync_preferences.remember_security_files);
-    let source = h.state_mut().preview_fetch_source(1).unwrap();
+    let source = h.state_mut().preview_fetch_source(1, "red").unwrap();
     assert_eq!(source.token_file, Some(token));
     assert_eq!(source.ca_file, Some(ca));
     h.state_mut().sync_url = "https://other.example".into();
-    let source = h.state_mut().preview_fetch_source(1).unwrap();
+    let source = h.state_mut().preview_fetch_source(1, "red").unwrap();
     assert!(source.token_file.is_none() && source.ca_file.is_none());
 }
 

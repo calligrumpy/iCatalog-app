@@ -435,7 +435,7 @@ struct App {
     keywords: Vec<String>,
     keyword_input: String,
     pending_keyword: Option<String>,
-    preserve_keyword_on_reload: bool,
+    keyword_for: HashSet<String>,
     meta: Option<AssetMeta>,
     detail_for: Option<i64>,
     multi_detail_for: Option<HashSet<i64>>,
@@ -930,7 +930,7 @@ impl App {
             keywords: Vec::new(),
             keyword_input: String::new(),
             pending_keyword: None,
-            preserve_keyword_on_reload: false,
+            keyword_for: HashSet::new(),
             meta: None,
             detail_for: None,
             multi_detail_for: None,
@@ -2031,8 +2031,6 @@ impl App {
         if let Some(draft) = self.pending_keyword.take() {
             if result.is_ok() && self.keyword_input == draft {
                 self.keyword_input.clear();
-            } else {
-                self.preserve_keyword_on_reload = true;
             }
         }
         self.scan_progress = None;
@@ -2375,6 +2373,21 @@ impl App {
         }
     }
 
+    /// A Details reload may refresh the same selection or replace it entirely.
+    /// Keep the draft only for the exact set of assets it was written for.
+    fn bind_keyword_input(&mut self) {
+        let selected = self
+            .assets
+            .iter()
+            .filter(|asset| self.selection.ids.contains(&asset.id))
+            .map(|asset| asset.uid.clone())
+            .collect::<HashSet<_>>();
+        if self.keyword_for != selected {
+            self.keyword_input.clear();
+            self.keyword_for = selected;
+        }
+    }
+
     /// Load the selected asset's annotation, keywords and metadata once per selection.
     fn ensure_detail(&mut self) {
         if self.selection.ids.len() > 1 {
@@ -2386,9 +2399,7 @@ impl App {
                     Ok(summary) => {
                         self.multi_annotation = Some(summary);
                         self.multi_detail_for = Some(self.selection.ids.clone());
-                        if !std::mem::take(&mut self.preserve_keyword_on_reload) {
-                            self.keyword_input.clear();
-                        }
+                        self.bind_keyword_input();
                     }
                     Err(error) => {
                         self.multi_annotation = None;
@@ -2399,6 +2410,7 @@ impl App {
             }
             return;
         }
+        self.multi_detail_for = None;
         let Some(id) = self.selection.primary else {
             self.detail_for = None;
             self.annotation = None;
@@ -2437,9 +2449,7 @@ impl App {
                 self.status = format!("Cannot load asset details: {error}");
             }
         }
-        if !std::mem::take(&mut self.preserve_keyword_on_reload) {
-            self.keyword_input.clear();
-        }
+        self.bind_keyword_input();
     }
 
     fn ensure_selection_collection_membership(&mut self, retry_failed: bool) {
@@ -3556,7 +3566,7 @@ impl App {
         {
             return None;
         }
-        // Reloading Details after an edit would discard the draft.
+        // A shortcut may change membership of the active Smart Collection.
         if !self.keyword_input.is_empty() {
             self.status = "Add or clear the unfinished keyword in Details before rating.".into();
             return None;

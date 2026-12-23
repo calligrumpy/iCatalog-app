@@ -466,6 +466,10 @@ Ratings (D56/D57) share five-star components across List, Details and the Minimu
 
 ## 4a. Driving the GUI
 
+Clicking a star or category in Details keeps an unfinished keyword while the
+same assets remain selected (D185). Add the keyword before changing selection
+or making edits that could remove assets from a Smart Collection.
+
 Right-click a folder in **Folders** to create or rename a subfolder. Select
 files and choose **Move to Folder…** in Grid or List, or drag the selection
 onto a source folder. Review the destination and item count before moving.

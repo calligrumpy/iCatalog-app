@@ -322,3 +322,44 @@ fn smart_rating_stars_preserve_zero_and_clear_a_rule_without_writes_on_cancel() 
         Some(0)
     );
 }
+
+#[test]
+fn details_edits_keep_a_keyword_draft_only_for_its_original_selection() {
+    for multiple in [false, true] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        select_asset(&mut h, "Red.bmp", Modifiers::NONE);
+        if multiple {
+            select_asset(&mut h, "Green.bmp", Modifiers::CTRL);
+        }
+        h.get_by_label("Add keyword").click();
+        h.get_by_label("Add keyword").type_text("draft");
+        settle(&mut h);
+        for action in ["Rating 2", "Category Red"] {
+            h.get_by_label(action).click();
+            settle(&mut h);
+            assert_eq!(h.state().keyword_input, "draft", "{action}");
+        }
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        for id in h.state().selection.ids.iter().copied() {
+            let annotation = ctx.catalog().annotation(id).unwrap().unwrap();
+            assert_eq!(annotation.rating, 2);
+            assert_ne!(annotation.label, 0);
+            assert!(ctx.catalog().asset_keywords(id).unwrap().is_empty());
+        }
+        // A stale edit must never carry the draft to a replacement or subset.
+        ctx.catalog()
+            .connection()
+            .execute("UPDATE asset SET uid='replacement' WHERE id=1", [])
+            .unwrap();
+        h.get_by_label("Rating 4").click();
+        settle(&mut h);
+        assert!(h.state().status.contains("selected asset changed"));
+        if multiple {
+            assert!(h.state().keyword_input.is_empty());
+        }
+        select_asset(&mut h, "Red.bmp", Modifiers::NONE);
+        assert!(h.state().keyword_input.is_empty());
+        assert!(ctx.catalog().asset_keywords(1).unwrap().is_empty());
+    }
+}

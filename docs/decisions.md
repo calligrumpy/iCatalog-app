@@ -2347,3 +2347,10 @@ choices. Read the ID and displayed values together. Verify the ID under the
 writer lock before changing choices or preparing Apply. Return the resulting
 ID from Choose and retain it in the desktop dialog. Existing journals need
 no migration and the HTTP protocol is unchanged.
+
+## D185 — Keep a keyword draft with its selected assets (2026-12-23)
+
+Details associates unfinished keyword text with the set of selected asset
+UIDs. A rating or category edit that reloads the same selection preserves
+the text. A successful Add clears the submitted draft. A different selection
+cannot inherit it.

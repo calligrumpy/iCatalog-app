@@ -4026,3 +4026,42 @@ fn open_with_and_picker_result_keep_the_original_asset_uid() {
         h.state().status
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn delete_collection_refuses_a_replacement_copy() {
+    let fixture = Fixture::new();
+    let original = open_catalogue(&fixture.path()).unwrap();
+    let album = original.catalog().insert_collection("Album").unwrap();
+    original.catalog().add_to_collection(album, 1).unwrap();
+    let mut h = double_click_harness(&fixture);
+    h.get_by_label("Album").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Delete…").click();
+    settle(&mut h);
+    let copy = fixture.dir.path().join("new.icatalog");
+    std::fs::copy(fixture.path(), &copy).unwrap();
+    std::fs::rename(&copy, fixture.path()).unwrap();
+    h.get(
+        By::new()
+            .label("Delete Collection")
+            .role(egui::accesskit::Role::Button),
+    )
+    .click();
+    settle(&mut h);
+    let after = open_catalogue(&fixture.path()).unwrap();
+    assert_eq!(after.catalog().collection_assets(album).unwrap(), vec![1]);
+    assert_eq!(
+        original.catalog().collection_assets(album).unwrap(),
+        vec![1]
+    );
+    assert!(h
+        .state()
+        .delete_collection
+        .as_ref()
+        .unwrap()
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("catalogue changed"));
+}

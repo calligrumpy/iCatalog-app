@@ -133,23 +133,27 @@ impl Worker {
             .spawn(move || {
                 let read_only = matches!(id.as_str(), "sync-check" | "preview")
                     || source_inspection
+                    || (id == "collection" && params.get("action") == Some("preview-smart"))
                     || (id == "folder" && matches!(params.get("action"), Some("list" | "pending")))
                     || (id == "sync-resolve"
                         && matches!(params.get("action"), Some("list" | "show")));
                 let mut context = match id.as_str() {
                     "clone" => Context::for_destination(path)?,
                     "init" => Context::open(path)?,
-                    "previews" if removing_previews || params.get("action") == Some("generate") => {
+                    _ if read_only => Context::open_read_only(&path)?,
+                    _ if icatalog_engine::find_command(&id).is_some() => {
                         let current = Context::open_current(&path)?;
                         // A copy can have the same catalogue ID, generation and asset UIDs.
-                        if expected_file.is_none() || current.opened_catalogue_identity() != expected_file {
+                        if expected_file.is_none()
+                            || current.opened_catalogue_identity() != expected_file
+                        {
                             return Err(EngineError::BadParam(
-                                "catalogue changed at this path. Reopen it before managing previews.".into(),
+                                "catalogue changed at this path. Reopen it before making changes."
+                                    .into(),
                             ));
                         }
                         current
                     }
-                    _ if read_only => Context::open_read_only(&path)?,
                     _ => open_initialized_existing(&path)?,
                 };
                 context.set_media_read_only(media_read_only);

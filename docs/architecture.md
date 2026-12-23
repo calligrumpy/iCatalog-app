@@ -165,6 +165,11 @@ Invalid command parameters must return an error. The [adversarial engine suite](
 
 ## 5. UI shell
 
+Before dispatching an edit, desktop engine workers reopen the current
+schema without migrating it and check that the open file still matches
+the desktop connection (D181). This includes Collection deletion, scans,
+source changes, preview management and operations on originals.
+
 With a catalogue open, the native macOS menu and egui fallback group actions
 under File, Catalogue, Server and View (D169). The [desktop menu guide](development.md#4a-driving-the-gui)
 lists the actions. The shell routes both menus to the existing handlers.

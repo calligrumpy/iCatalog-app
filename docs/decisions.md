@@ -2318,3 +2318,10 @@ position in the footer alongside Close, moving it below the buttons if
 space is tight. A single preview shows only the centred filename.
 Shorten long names in the middle, retaining the full filename on hover and
 for assistive technology.
+
+## D181 — Bind desktop writes to the open file (2026-12-23)
+
+Desktop engine workers reopening an existing catalogue for edits use the
+current schema and compare the file identity captured at open. Replacing a
+catalogue with a copy can preserve all row UIDs. Reopen the intended file
+before retrying. Smart rule previews use a read-only connection.

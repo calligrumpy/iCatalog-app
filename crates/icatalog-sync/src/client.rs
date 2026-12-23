@@ -396,6 +396,7 @@ fn sync_locked(
     if !recovery.is_empty() {
         match phase.as_deref() {
             Some("applied") => {
+                journal::verify_resolution_base(ctx, &recovery)?;
                 journal::verify_deleted_asset_backup(ctx, &recovery)?;
             }
             Some("retry") => journal::verify_deleted_asset_drafts(ctx.catalog(), &recovery)?,
@@ -589,6 +590,16 @@ fn sync_locked(
             choices: Vec::new(),
         });
     }
+    let baseline_digest = if durable_conflicts.is_empty() {
+        String::new()
+    } else {
+        use sha2::{Digest, Sha256};
+        let staged = icatalog_catalog::Catalog::open_read_only(download.temp.path())?;
+        let (_, data) = staged
+            .replica_base()?
+            .ok_or_else(|| SyncError::Integrity("staged replica is missing its baseline".into()))?;
+        format!("{:x}", Sha256::digest(data))
+    };
     // No writes were made to the locked local catalogue. Its committed main
     // file is a consistent backup in DELETE journal mode.
     ctx.report_progress(icatalog_engine::SyncProgress {
@@ -631,6 +642,7 @@ fn sync_locked(
             backup_path: backup.as_deref(),
             local_generation: row.generation,
             server_generation: download.generation,
+            baseline_digest: &baseline_digest,
             expected_digest: &expected_digest,
         },
     )?;
@@ -830,6 +842,7 @@ mod replacement_tests {
                     backup_path: Some(&backup),
                     local_generation: 0,
                     server_generation: 1,
+                    baseline_digest: "",
                     expected_digest: &super::util::sha256_file(&staged).unwrap(),
                 },
             )

@@ -3769,3 +3769,144 @@ fn failed_download_reports_status_including_empty_legacy_server_errors() {
     }
     assert!(temp_files(&dir).is_empty());
 }
+
+fn chosen_collection_conflict(label: &str, delete: bool) -> (PathBuf, String, Context, String) {
+    let dir = temp_dir(label);
+    let (server, url) = seed(&dir);
+    let mut c = replica(&server, "review.sqlite", &url);
+    let mut s = Context::open_existing(&server).unwrap();
+    command(
+        &mut s,
+        "collection",
+        &[("action", "rename"), ("id", "1"), ("name", "Server")],
+    );
+    if delete {
+        command(&mut c, "collection", &[("action", "delete"), ("id", "1")]);
+    } else {
+        command(
+            &mut c,
+            "collection",
+            &[("action", "rename"), ("id", "1"), ("name", "Local")],
+        );
+    }
+    let key = sync(&mut c, &url).conflicts[0].clone();
+    let session = resolve(&mut c, &[("action", "list")])
+        .unwrap()
+        .session_id
+        .unwrap();
+    let choice = resolve(
+        &mut c,
+        &[
+            ("action", "choose"),
+            ("key", &key),
+            ("field", if delete { "existence" } else { "name" }),
+            ("choice", "local"),
+            ("session-id", &session),
+        ],
+    )
+    .unwrap();
+    (server, url, c, choice.session_id.unwrap())
+}
+
+#[test]
+fn apply_preserves_an_untracked_replacement() {
+    let (server, url, c, session) = chosen_collection_conflict("review-untracked", true);
+    let path = c.path().to_owned();
+    drop(c);
+    std::fs::rename(&path, path.with_extension("saved")).unwrap();
+    copy_live_server(&server, &path);
+    let mut replacement = Context::open_existing(&path).unwrap();
+    assert!(!replacement.catalog().is_replica().unwrap());
+    let result = resolve(
+        &mut replacement,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)],
+    );
+    assert!(
+        replacement.catalog().collection(1).unwrap().is_some(),
+        "{result:?}"
+    );
+    assert!(result.is_err());
+}
+
+#[test]
+fn apply_preserves_a_newer_replica_and_server_revision() {
+    let (server, url, c, session) = chosen_collection_conflict("review-newer", true);
+    let path = c.path().to_owned();
+    drop(c);
+    let s = Context::open_existing(&server).unwrap();
+    s.catalog().rename_collection(1, "Changed").unwrap();
+    s.catalog().rename_collection(1, "Server").unwrap();
+    let newer = replica(&server, "newer.sqlite", &url);
+    let new_path = newer.path().to_owned();
+    drop(newer);
+    std::fs::rename(&path, path.with_extension("saved")).unwrap();
+    std::fs::rename(new_path, &path).unwrap();
+    let mut replacement = Context::open_existing(&path).unwrap();
+    let result = resolve(
+        &mut replacement,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)],
+    );
+    assert!(s.catalog().collection(1).unwrap().is_some(), "{result:?}");
+    assert!(replacement.catalog().collection(1).unwrap().is_some());
+    assert!(result.is_err());
+}
+
+#[test]
+fn apply_checks_the_baseline_even_at_the_same_generation() {
+    let (server, url, mut c, session) = chosen_collection_conflict("changed-base", true);
+    let (generation, bytes) = c.catalog().replica_base().unwrap().unwrap();
+    let mut altered = bytes.clone();
+    *altered.last_mut().unwrap() ^= 1;
+    c.catalog().set_replica_base(generation, &altered).unwrap();
+    let apply = [
+        ("action", "apply"),
+        ("session-id", session.as_str()),
+        ("url", url.as_str()),
+    ];
+    assert!(resolve(&mut c, &apply)
+        .unwrap_err()
+        .to_string()
+        .contains("baseline changed"));
+    assert!(c.catalog().collection(1).unwrap().is_some());
+    assert!(Context::open_existing(&server)
+        .unwrap()
+        .catalog()
+        .collection(1)
+        .unwrap()
+        .is_some());
+    c.catalog().set_replica_base(generation, &bytes).unwrap();
+    assert!(resolve(&mut c, &apply).unwrap().applied);
+}
+
+#[test]
+fn legacy_conflict_session_checks_the_reviewed_revision() {
+    let (_server, url, mut c, _session) = chosen_collection_conflict("legacy-apply", true);
+    let state = rusqlite::Connection::open(c.sync_state_path().unwrap()).unwrap();
+    state
+        .execute("UPDATE sync_session SET session_id='old-session'", [])
+        .unwrap();
+    let session = resolve(&mut c, &[("action", "list")])
+        .unwrap()
+        .session_id
+        .unwrap();
+    let apply = [
+        ("action", "apply"),
+        ("session-id", session.as_str()),
+        ("url", url.as_str()),
+    ];
+    let (generation, bytes) = c.catalog().replica_base().unwrap().unwrap();
+    let (id, mut records) = icatalog_sync::delta::decode(&bytes).unwrap();
+    for record in &mut records {
+        if let icatalog_sync::delta::Value::Collection(row) = &mut record.value {
+            row.revision += 1;
+        }
+    }
+    let altered = icatalog_sync::delta::encode(&id, &records).unwrap();
+    c.catalog().set_replica_base(generation, &altered).unwrap();
+    assert!(resolve(&mut c, &apply)
+        .unwrap_err()
+        .to_string()
+        .contains("baseline changed"));
+    c.catalog().set_replica_base(generation, &bytes).unwrap();
+    assert!(resolve(&mut c, &apply).unwrap().applied);
+}

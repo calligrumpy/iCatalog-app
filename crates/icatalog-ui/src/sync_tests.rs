@@ -1768,3 +1768,56 @@ fn sync_uses_the_displayed_collection_after_local_id_reuse() {
         .any(|c| c.name == "Replacement"));
     assert_eq!(h.state().folder_sel, FolderSelection::All);
 }
+
+#[test]
+fn conflict_apply_does_not_edit_an_untracked_catalogue() {
+    let fixture = Fixture::new();
+    let mut canonical = Context::open_existing(fixture.path()).unwrap();
+    let url = server(fixture.path());
+    let mut h = fixture.harness([1100.0, 720.0]);
+    connect(&mut h, &url, fixture.dir.path().join("client.sqlite"));
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    h.state_mut()
+        .run_command("edit", &edit_params(1, "rating", "4"));
+    settle(&mut h);
+    dispatch_guarded(&mut canonical, "edit", &edit_params(1, "rating", "5")).unwrap();
+    sync_now(&mut h);
+    h.get_by_label("Keep your saved edits for rating").focus();
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+
+    let other = Context::open_existing(&h.state().path).unwrap();
+    other
+        .catalog()
+        .connection()
+        .execute("DELETE FROM replica_base", [])
+        .unwrap();
+    drop(other);
+    h.get_by_label("Apply choices and sync").click();
+    settle(&mut h);
+    assert!(h
+        .state()
+        .conflict_dialog
+        .as_ref()
+        .unwrap()
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("baseline changed"));
+    assert_eq!(
+        h.state()
+            .ctx
+            .catalog()
+            .annotation(1)
+            .unwrap()
+            .unwrap()
+            .rating,
+        5
+    );
+    assert_eq!(
+        canonical.catalog().annotation(1).unwrap().unwrap().rating,
+        5
+    );
+}

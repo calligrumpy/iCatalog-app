@@ -1021,6 +1021,29 @@ fn cli_reviews_and_accepts_server_asset_deletion() {
         .find_map(|line| line.strip_prefix("Session: ")?.split_whitespace().next())
         .unwrap();
     assert_ne!(session, updated);
+    // Leave the journal in place but substitute an untracked catalogue
+    // with the same identity. The reviewed replica must remain recoverable.
+    let saved = dir.path().join("saved.icatalog");
+    std::fs::rename(&path, &saved).unwrap();
+    std::fs::copy(&server_path, &path).unwrap();
+    let refused = icatalog(&[
+        "sync-resolve",
+        name,
+        "--action",
+        "apply",
+        "--session-id",
+        updated,
+        "--url",
+        &url,
+    ]);
+    assert!(!refused.status.success());
+    assert!(
+        s(&refused.stderr).contains("baseline changed"),
+        "{}",
+        s(&refused.stderr)
+    );
+    std::fs::rename(&path, dir.path().join("untracked.icatalog")).unwrap();
+    std::fs::rename(&saved, &path).unwrap();
     let applied = run(&[
         "sync-resolve",
         name,

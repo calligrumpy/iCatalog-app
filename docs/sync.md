@@ -198,6 +198,12 @@ later pages. A changed choice anywhere in the journal changes the ID (D184).
 If the ID is stale, reload and review the saved choices. Use an updated
 client for Apply. Older clients cannot detect a stale review.
 
+Before Apply changes local data, the catalogue writer checks that the
+replica still has the reviewed server generation and baseline (D190).
+New session IDs include the baseline digest. For older journals, compare
+each conflicted server value and revision with the baseline, including
+absent assets. Keep the replica and its companion together through retry.
+
 For an interrupted staged replacement, inspect status and explicitly resume
 the verified local recovery:
 

@@ -2386,6 +2386,14 @@ batch, falling back to paged matching if it fills up. New entries use
 exclusive publication. Reuse identical bytes and limit replacement of
 different bytes to repairs of referenced external previews.
 
+## D190 — Bind conflict recovery to the reviewed replica baseline (2026-12-23)
+
+Require the tracked server generation and a digest of the reviewed
+baseline under the catalogue writer reservation before applying a merge
+or retrying its transfer. Store the digest in the opaque session identity.
+For older companions check the recorded server values and revisions
+against the baseline. Reject untracked replacements before local writes.
+
 ## D192 — Guard Clear all against concurrent annotation edits (2026-12-23)
 
 Clear all supplies the reviewed catalogue generation alongside the selected

@@ -231,6 +231,7 @@ pub(crate) struct SnapshotRecovery<'a> {
     pub backup_path: Option<&'a Path>,
     pub local_generation: i64,
     pub server_generation: i64,
+    pub baseline_digest: &'a str,
     pub expected_digest: &'a str,
 }
 
@@ -296,10 +297,62 @@ pub(crate) fn replace_conflicts(ctx: &Context, snapshot: SnapshotRecovery<'_>) -
     } else {
         tx.execute(
             "INSERT INTO sync_session(singleton,session_id) VALUES(1,?1) ON CONFLICT(singleton) DO UPDATE SET session_id=excluded.session_id",
-            [new_session_id()],
+            [format!("{}.{}", new_session_id(), snapshot.baseline_digest)],
         )?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// Check the server state the user reviewed, under the catalogue writer
+/// reservation. Local generation can legitimately advance during recovery.
+pub(crate) fn verify_resolution_base(ctx: &Context, conflicts: &[StoredConflict]) -> Result<()> {
+    let mismatch = || {
+        SyncError::Integrity(
+            "replica baseline changed since the conflict was reviewed. \
+             Reopen the original replica with its sync companion."
+                .into(),
+        )
+    };
+    let (generation, data) = ctx.catalog().replica_base()?.ok_or_else(mismatch)?;
+    let conn = open_read(ctx)?;
+    let tx = conn.unchecked_transaction()?;
+    let expected: i64 = tx.query_row(
+        "SELECT server_generation FROM sync_recovery WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )?;
+    if generation != expected {
+        return Err(mismatch());
+    }
+    let id = catalogue_id(ctx)?;
+    let session = stored_session_id(&tx, &id, conflicts)?.ok_or_else(mismatch)?;
+    if let Some((_, digest)) = session.split_once('.') {
+        if digest != format!("{:x}", Sha256::digest(&data)) {
+            return Err(mismatch());
+        }
+        return Ok(());
+    }
+    // Older journals only recorded the generation and the individual
+    // server states. Compare each value and its revision, including absences.
+    let (base_id, records) = delta::decode(&data)?;
+    let base: std::collections::BTreeMap<_, _> = records
+        .into_iter()
+        .map(|record| (record.key(), record))
+        .collect();
+    if base_id != id
+        || !conflicts
+            .iter()
+            .all(|item| match (&item.server, base.get(&item.key)) {
+                (RecoveryValue::DeletedAsset { .. }, None) => true,
+                (RecoveryValue::Change(server), Some(record)) => {
+                    server.revision() == record.revision() && server.same_value(record)
+                }
+                _ => false,
+            })
+    {
+        return Err(mismatch());
+    }
     Ok(())
 }
 
@@ -1167,6 +1220,7 @@ mod tests {
                     backup_path: None,
                     local_generation: 2,
                     server_generation: 3,
+                    baseline_digest: &digest,
                     expected_digest: &digest,
                 },
             )
@@ -1220,6 +1274,7 @@ mod tests {
                 backup_path: None,
                 local_generation: 2,
                 server_generation: 3,
+                baseline_digest: &"0".repeat(64),
                 expected_digest: &"0".repeat(64),
             },
         )

@@ -471,6 +471,7 @@ fn apply_reviewed_conflicts(
             "there are no unresolved sync conflicts".into(),
         ));
     }
+    journal::verify_resolution_base(ctx, &stored)?;
     let backup = journal::verify_deleted_asset_backup(ctx, &stored)?;
     let resuming = matches!(phase.as_deref(), Some("applying" | "applied"));
     let merged = if resuming {
@@ -540,7 +541,8 @@ fn apply_reviewed_conflicts(
                     && choice_for(&item.choices, "existence") == Some(SyncChoice::Server)
             }
             (RecoveryValue::Change(server), RecoveryValue::Change(prepared), Some(expected)) => {
-                expected.same_value(server) || expected.same_value(prepared)
+                (expected.same_value(server) && expected.revision() == server.revision())
+                    || (resuming && expected.same_value(prepared))
             }
             (RecoveryValue::Change(_), RecoveryValue::Change(prepared), None) => {
                 resuming

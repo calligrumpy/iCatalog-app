@@ -232,6 +232,10 @@ limit receives retryable HTTP 503.
 
 `GET /info` is capped at 8 KiB, snapshots at 4 GiB, edit messages/baselines at 64 MiB and previews at 16 MiB. User-state reads are bounded to 100,000 assets/Collections and 100,000 keywords or members per entity, subject also to the total byte bound. Oversized catalogues return an actionable error rather than allocating from untrusted counts. Redirects are disabled; connection and total request timeouts are bounded.
 
+After applying changes and before commit, the server checks that the resulting
+user state fits the row limits and the encoded baseline size (D183). A batch
+that exceeds either limit rolls back in full.
+
 ### Incremental catalogue transfer (D162)
 
 With both peers supporting `blocks-v1`, ordinary sync of a tracked replica

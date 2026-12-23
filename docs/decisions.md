@@ -2332,3 +2332,10 @@ Capture the desktop file identity before releasing the reader for Sync or
 recovery. Check it on the worker connection. When the dialog opened on a
 replica, require its baseline under the sync writer reservation, including
 for manual Sync. A standalone copy still requires acknowledgement.
+
+## D183 — Check the resulting sync baseline before committing uploads (2026-12-23)
+
+The server encodes the complete post-edit baseline under the transaction
+that applies an upload. If independent edits together exceed a sync limit,
+roll back the batch and its generation changes. Clones and downloads use
+the same encoder.

@@ -521,6 +521,7 @@ pub fn apply_edits(ctx: &Context, id: &str, changes: &[Change]) -> Result<(i64, 
             .map(|r| (r.key(), r))
             .collect();
         let mut conflicts = Vec::new();
+        let mut applied = false;
         for change in changes {
             let key = change.key();
             let previous = current.get(&key);
@@ -585,6 +586,14 @@ pub fn apply_edits(ctx: &Context, id: &str, changes: &[Change]) -> Result<(i64, 
                     c.delete_collection(collection_id)?;
                 }
             }
+            applied = true;
+        }
+        drop(current);
+        if applied {
+            // Independently valid offline edits can jointly exceed the row
+            // or encoded byte limits. Require the same baseline as a clone
+            // before committing any of this batch.
+            delta::encode(id, &delta::current(c)?)?;
         }
         let generation = c
             .generation()?

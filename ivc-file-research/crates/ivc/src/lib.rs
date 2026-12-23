@@ -68,7 +68,7 @@ pub struct Header {
     pub magic: [u8; 4],
 }
 
-/// File trailer (last 8 bytes).
+/// File trailer (last 8 or 12 bytes, depending on the version).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Trailer {
     pub magic: [u8; 4],
@@ -365,12 +365,23 @@ pub fn parse(data: &[u8]) -> Result<Catalog<'_>> {
         });
     }
 
+    let bad_offset = || Error::Invalid {
+        what: "trailer chunk offset",
+        offset: limit + 4,
+    };
+    let item_end = usize::try_from(chunk_start)
+        .ok()
+        .filter(|end| (8..=limit).contains(end))
+        .ok_or_else(bad_offset)?;
     let mut items = Vec::new();
     let mut pos = 8usize;
     for index in 0..count {
-        let item = parse_item(data, pos, limit, index < count.saturating_sub(1))?;
-        pos += item.len;
+        let item = parse_item(data, pos, item_end, index < count.saturating_sub(1))?;
+        pos = pos.checked_add(item.len).ok_or_else(bad_offset)?;
         items.push(item);
+    }
+    if pos != item_end {
+        return Err(bad_offset());
     }
 
     let mut chunks = Vec::new();

@@ -28,6 +28,11 @@ Empty catalogs (N = 0): the chunk sequence starts at 0x08 (e.g. `iView157-01`, `
   The value is therefore *not* always 8 (earlier hypothesis refuted by `Expression1-s02`).
 * `030i` files: last **12** bytes = magic `030i` + `u64` chunk-start offset (`PhaseOneMediaPro1`: `00 00 00 00 00 00 42 3c`, `FSM!` at 0x423c; `PhaseOneMediaPro2`: 0x3aac).
 
+The parser bounds item records by this offset and requires the item walk
+to finish exactly there (D205). Both trailer widths reject offsets before
+the end of the header, beyond the start of the trailer or inconsistent with
+the item count and lengths.
+
 ## 2. Chunks — CONFIRMED framing
 `4-char type` + `u32 length` (length **excludes** the 8-byte header) + payload. Chunks run back-to-back from the trailer offset up to the trailer; every sample walks exactly to the trailer start.
 Proof: `iView157-01`: `TOTL` at 0x08 len 0x14, `PREF` at 0x24 len 0x400, trailer at 0x42c.

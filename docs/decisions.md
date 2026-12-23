@@ -2409,3 +2409,8 @@ from parse errors, continue with later paths and return failure if any failed.
 With items remaining, inspect the next fixed head and bounded PICT v2
 header before consuming 0x1c or 0x1d as metadata. Synthetic path lengths
 27–30 with and without preceding IPTC cover both cases.
+
+## D205 — Validate legacy trailer offsets (2026-12-23)
+
+Reject chunk offsets outside the item area, bound reads to the declared
+boundary and require the item walk to end there for both 025i and 030i.

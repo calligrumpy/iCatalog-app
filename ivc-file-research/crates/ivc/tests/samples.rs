@@ -141,6 +141,23 @@ fn pascal_path_lengths_do_not_consume_iptc_or_the_next_item() {
 }
 
 #[test]
+fn trailer_offset_must_equal_the_item_boundary() {
+    for (file, width, expected) in [
+        ("iView157-01", 4, 8u64),
+        ("Expression2-s01.ivc", 4, 0x9266),
+        ("PhaseOneMediaPro1.mpcatalog", 8, 0x423c),
+    ] {
+        let mut data = load(file);
+        let offset = data.len() - width;
+        assert_eq!(ivc::parse(&data).unwrap().trailer.chunk_start, expected);
+        for bad in [0, expected - 1, expected + 1, u64::MAX] {
+            data[offset..].copy_from_slice(&bad.to_be_bytes()[8 - width..]);
+            assert!(ivc::parse(&data).is_err(), "{file} offset {bad:#x}");
+        }
+    }
+}
+
+#[test]
 fn truncation_never_panics() {
     for name in FILES {
         let data = load(name);

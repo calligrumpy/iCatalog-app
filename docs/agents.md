@@ -47,8 +47,9 @@ if the current session has not discovered them. Ask for an agent by its name, fo
 
 > Have reviewer review the current diff for crashes, data loss and missing tests.
 
-> Have codebase_reviewer review the codebase, including sibling actions and
-> changes between selection and execution. Report coverage and unexamined areas.
+> Use codebase_reviewer for a [subsystem-by-subsystem review](#reviewing-by-subsystem)
+> of iCatalog. Start with the catalogue and combine the findings and coverage
+> from all passes into one report.
 
 > Have accessibility_reviewer start in Grid with a disposable catalogue and an
 > existing manual Collection. Using only the keyboard, select a photo, change its
@@ -66,6 +67,64 @@ If a runtime cannot select custom roles, the coordinator can read the correspond
 TOML and include its `developer_instructions` in a normal subagent's assignment.
 Report that fallback accurately rather than claiming native role loading succeeded.
 Do not add an API service or a second orchestration framework to use these briefs.
+
+## Reviewing by subsystem
+
+For a broad review (D149), the coordinator gives the existing read-only
+[`codebase_reviewer`](../.codex/agents/codebase_reviewer.toml) one focused
+assignment at a time. Use `reviewer` for a specified change and for the
+[required independent passes](../AGENTS.md#8-parallel-agents).
+
+**1. Map the request.** Record the revision and working-tree state. List the
+workflows, entry points and guarantees shared across subsystems. Use the
+following passes for the application, selecting only relevant ones for a
+narrower request. For a repository-wide review, also account for the legacy
+parser, build and release tooling, deployment and any other areas in scope.
+
+| Pass | What to follow |
+|---|---|
+| Catalogue | Open, migration and writes through commit or rollback. Check identity, revisions and preservation of existing data. |
+| Engine | Command enablement, validation and dispatch through database and filesystem effects. Check interrupted operations and recovery. |
+| Desktop | Selection, drafts and confirmations through worker completion and refresh. Check what survives a failed or stale action. |
+| Media | Metadata, thumbnails and previews from input to output. Check format compatibility, resource bounds and preservation of originals. |
+| Sync | Local edits through upload, conflict resolution, backup and replacement. Check retries and recovery of pending work. |
+| CLI | OS arguments and paths through command dispatch, output and exit status. Check invalid input and partial failures. |
+
+**2. Assign a workflow.** Name the expected outcome, relevant callers, files
+to inspect and checks to run. Split large passes by user action, as in this
+desktop assignment.
+
+> Review desktop keyword editing in `icatalog-ui`. Follow **Add** through the
+> engine's `edit` command to the catalogue. If another session replaces the
+> selected asset before the click, the replacement must remain unchanged and
+> the draft must remain recoverable. Check `rejected_keyword_edit_preserves_the_draft`
+> for both outcomes and reproduce with a disposable catalogue if practical.
+> Report findings, evidence and gaps without changing the code.
+
+**3. Trace and verify.** Prioritise data loss, crashes and incorrect writes.
+Follow normal and failure paths across crate boundaries. Apply the
+[state-change cases](development.md#testing-changes-across-operations) where
+relevant. For each defect, inspect sibling actions and other callers that rely
+on the same guarantee, then continue through the assigned scope. Use synthetic,
+disposable data for reproduction. Distinguish observed failures from code
+traces and unverified platform behaviour.
+
+**4. Record coverage after each pass.** The coordinator keeps a running table
+in the review report, including passes with no findings. Carry unresolved
+questions into the next relevant assignment. If the revision or working tree
+changes, identify which conclusions need rechecking.
+
+| Pass and status | Workflows and callers examined | Checks and results | Findings, gaps and follow-up |
+|---|---|---|---|
+| Desktop (example, partial) | Add keyword → `edit` | Read test assertions only | Test changes the UID in place. Check deletion and recreation with a reused row ID. |
+
+**5. Reconcile across subsystems.** Compare the coverage table with the
+original scope. Check that each shared guarantee was traced from the caller
+to the point of effect. Follow up on gaps where possible and name any blocked
+or unexamined paths. Group duplicate findings by cause, retaining every
+affected entry point. Report findings in severity order with file and line,
+trigger, user impact, evidence and missing regression coverage. State remaining
+uncertainty even when no defects were found. The coordinator owns any fixes.
 
 ## Maintaining project instructions
 

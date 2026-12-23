@@ -2446,6 +2446,12 @@ With items remaining, inspect the next fixed head and bounded PICT v2
 header before consuming 0x1c or 0x1d as metadata. Synthetic path lengths
 27–30 with and without preceding IPTC cover both cases.
 
+## D203 — Keep draft and submitted search text separate (2026-12-23)
+
+Only Enter, Search and Clear update the filter. Refreshes after editing,
+navigation, preview work and retries reuse the submitted query while
+preserving draft text. Opening a backup or cloning resets both.
+
 ## D204 — Bound RAW fallback JPEG retries (2026-12-23)
 
 Advance the start marker search monotonically and share a budget of

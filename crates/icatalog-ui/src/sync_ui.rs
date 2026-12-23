@@ -1186,6 +1186,7 @@ impl App {
             self.selection = Default::default();
             self.collection_anchor = None;
             self.search.clear();
+            self.submit_search();
             self.expanded.clear();
             self.collapsed_devices.clear();
         }

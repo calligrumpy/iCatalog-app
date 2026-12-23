@@ -546,7 +546,9 @@ impl App {
     }
 
     fn search_controls(&mut self, ui: &mut egui::Ui) {
-        self.dirty |= search_control::show(ui, &mut self.search);
+        if search_control::show(ui, &mut self.search) {
+            self.submit_search();
+        }
     }
 }
 

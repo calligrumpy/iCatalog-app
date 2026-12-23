@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn rating_refresh_keeps_the_submitted_query_and_the_search_draft() {
+    for (prefix, count) in [("", 3), ("Photos/", 2)] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        if !prefix.is_empty() {
+            h.get_by_label("Search name or path").click();
+            h.get_by_label("Search name or path").type_text(prefix);
+            h.key_press(egui::Key::Enter);
+            settle(&mut h);
+        }
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        h.get_by_label("Search name or path").click();
+        h.get_by_label("Search name or path").type_text("Blue");
+        settle(&mut h);
+        assert_eq!(h.state().assets.len(), count);
+        h.get_by_label("Rating 2").click();
+        settle(&mut h);
+        assert_eq!(h.state().selection.primary, Some(1));
+        assert_eq!(h.state().assets.len(), count);
+        assert_eq!(h.state().search, format!("{prefix}Blue"));
+        assert_eq!(
+            h.state()
+                .ctx
+                .catalog()
+                .annotation(1)
+                .unwrap()
+                .unwrap()
+                .rating,
+            2
+        );
+        h.get(By::new().label("Search").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        assert_eq!(h.state().assets.len(), 1);
+        assert_eq!(h.state().assets[0].name, "Blue.bmp");
+        h.get_by_label("Clear search").click();
+        settle(&mut h);
+        assert_eq!(h.state().assets.len(), 3);
+    }
+}
+
+#[test]
 fn joined_search_controls_fit_and_submit_clear_with_pointer_and_keyboard() {
     let fixture = Fixture::new();
     for size in [[800.0, 600.0], [1100.0, 720.0]] {

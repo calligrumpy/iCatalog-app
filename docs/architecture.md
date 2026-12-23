@@ -527,7 +527,9 @@ The UI-only `search_control` helper (D115) groups the browser TextEdit and the
 magnifying-glass button, which exposes the accessible name Search. The helper
 reserves field padding for the Clear search button and reports submit/clear
 intent to the shell refresh path. Long text scrolls within the edit area, and
-clearing restores edit focus.
+clearing restores edit focus. The shell snapshots the trimmed query only
+on Enter, Search or Clear (D203). Catalogue refreshes, including worker
+completion and navigation, reuse that query and preserve the editable draft.
 
 Smart Collection rows use the already-bundled monochrome sparkle glyph as a
 decorative marker (D116); manual Collections use a bundled briefcase glyph.

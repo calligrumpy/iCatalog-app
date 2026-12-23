@@ -451,6 +451,7 @@ struct App {
     dirty: bool,
     replica: bool,
     search: String,
+    submitted_search: Option<String>,
     /// Native (macOS) menu bar; kept alive for the app's lifetime. `None` when
     /// it could not be installed, in which case the in-app menu bar is shown.
     menu: Option<NativeMenu>,
@@ -947,6 +948,7 @@ impl App {
             dirty: true,
             replica: false,
             search: String::new(),
+            submitted_search: None,
             menu,
             menu_events,
             update_check: update_check::Controller::default(),
@@ -1106,12 +1108,13 @@ impl App {
         }
     }
 
-    fn try_refresh(&mut self) -> icatalog_engine::Result<()> {
+    fn submit_search(&mut self) {
         let search = self.search.trim();
-        self.refresh_with_query((!search.is_empty()).then(|| search.to_owned()))
+        self.submitted_search = (!search.is_empty()).then(|| search.to_owned());
+        self.dirty = true;
     }
 
-    fn refresh_with_query(&mut self, text_like: Option<String>) -> icatalog_engine::Result<()> {
+    fn try_refresh(&mut self) -> icatalog_engine::Result<()> {
         self.apply_media_protection();
         let replica = self.ctx.catalog().is_replica()?;
         match self.ctx.media_operation_pending() {
@@ -1171,7 +1174,7 @@ impl App {
                 _ => None,
             },
             source_ids,
-            text_like,
+            text_like: self.submitted_search.clone(),
             ..Default::default()
         };
         const PAGE_SIZE: i64 = 512;
@@ -1853,7 +1856,7 @@ impl App {
                 self.selection = Default::default();
                 self.collection_anchor = None;
                 self.search.clear();
-                self.dirty = true;
+                self.submit_search();
                 self.status = "Opened recovery backup in read-only mode.".into();
                 self.set_menu_enabled(true);
             }
@@ -2230,13 +2233,9 @@ impl App {
         self.set_menu_enabled(self.create_collection.is_none() && self.delete_collection.is_none());
         let finished_scan = self.scan_command.take();
         if finished_scan == Some("previews") || removing_previews {
-            // Refresh the catalogue generation and selected identities without
-            // submitting a search draft or cancelling a queued navigation.
-            if !self.dirty {
-                let applied = self.asset_filter.as_ref().and_then(|q| q.text_like.clone());
-                if self.refresh_with_query(applied).is_err() {
-                    self.dirty = true;
-                }
+            // Preserve queued navigation and retry failed refreshes.
+            if !self.dirty && self.try_refresh().is_err() {
+                self.dirty = true;
             }
             if removing_previews {
                 self.status = match result {
@@ -4763,6 +4762,7 @@ mod tests {
     #[test]
     fn refresh_error_preserves_previous_results_and_reports_failure() {
         let mut app = app();
+        app.search = "10000.png".into();
         app.ctx
             .catalog()
             .connection()
@@ -4772,6 +4772,15 @@ mod tests {
         assert_eq!(app.assets.len(), 512);
         assert_eq!(app.asset_total, 10_000);
         assert!(app.status.contains("Cannot refresh catalogue"));
+        assert_eq!(app.search, "10000.png");
+        app.ctx
+            .catalog()
+            .connection()
+            .execute_batch("ALTER TABLE unavailable_source RENAME TO source")
+            .unwrap();
+        app.try_refresh().unwrap();
+        assert_eq!(app.search, "10000.png");
+        assert_eq!(app.asset_total, 10_000);
     }
 
     #[test]
@@ -4791,6 +4800,7 @@ mod tests {
         output.textures_delta.clear();
         assert!(!app.reset_asset_scroll);
         app.search = "10000.png".into();
+        app.submit_search();
         app.refresh();
         assert_eq!(app.asset_page, 0);
         assert_eq!(app.asset_total, 1);

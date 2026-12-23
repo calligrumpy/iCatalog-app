@@ -219,6 +219,8 @@ pub(super) enum SkipReason {
     DocumentNoPreview,
     /// The current catalogue path model cannot represent this filename.
     NonUtf8Path,
+    /// A discovered path matches the display spelling of a legacy row only.
+    AmbiguousPath,
 }
 
 impl SkipReason {
@@ -232,6 +234,7 @@ impl SkipReason {
                 "document preview unavailable (unsupported, damaged or exceeds limits)"
             }
             SkipReason::NonUtf8Path => "path is not UTF-8",
+            SkipReason::AmbiguousPath => "ambiguous catalogue path",
         }
     }
 }
@@ -440,6 +443,13 @@ pub(super) fn ingest(
     let Some(path_str) = path.to_str() else {
         return Ok(Ingested::Skipped(SkipReason::NonUtf8Path));
     };
+    let mut existing = ctx.catalog().asset_by_path(path_str)?;
+    if existing
+        .as_ref()
+        .is_some_and(|asset| super::media_root::original_path(asset).is_err())
+    {
+        return Ok(Ingested::Skipped(SkipReason::AmbiguousPath));
+    }
     let Ok(file) = root.open_file(relative) else {
         return Ok(Ingested::Failed);
     };
@@ -449,7 +459,6 @@ pub(super) fn ingest(
     if md.len() > MAX_FILE {
         return Ok(Ingested::Skipped(SkipReason::TooLarge));
     }
-    let mut existing = ctx.catalog().asset_by_path(path_str)?;
     if !refresh {
         if let Some(asset) = existing.as_mut() {
             // Explicit reimport can reattach a previously detached original.

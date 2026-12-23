@@ -46,7 +46,10 @@ impl Command for Update {
     fn run(&self, ctx: &mut Context, params: &Params) -> Result<Outcome> {
         require_catalogue(ctx)?;
         let recursive = parse_recursive(params.get("recursive"))?;
-        let all = ctx.catalog().query_assets(&AssetQuery::default())?;
+        let mut all = ctx.catalog().query_assets(&AssetQuery::default())?;
+        // A legacy display spelling cannot choose a scan root, resolve a
+        // source alias or establish that an original is missing.
+        all.retain(|asset| super::media_root::original_path(asset).is_ok());
         let known_paths: HashSet<&Path> = all.iter().map(|asset| Path::new(&asset.path)).collect();
         let sources = ctx.catalog().all_sources()?;
         let folders = ctx.catalog().all_folders()?;

@@ -2399,6 +2399,13 @@ processing. Open each candidate beneath that root, including cache checks
 and reattachment. Check both selected and recorded roots before accepting
 the scan. Update uses its walk root for unassigned files.
 
+## D199 — Reject ambiguous original paths (2026-12-23)
+
+Original, Refresh and new preview generation require an absolute local path
+without unresolved raw path bytes. Generation checks a recorded content
+hash before storing new pixels. Refresh can establish the hash for an
+unambiguous file. Cached viewing remains independent.
+
 ## D201 — Preserve native paths in the legacy dump example (2026-12-23)
 
 Read OS arguments without text conversion. Report file reads separately

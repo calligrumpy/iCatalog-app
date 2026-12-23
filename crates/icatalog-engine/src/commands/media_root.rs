@@ -3,6 +3,18 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+/// A legacy display string may be a lossy decoding of the original path.
+/// Never use that spelling to select a file on this computer.
+pub(super) fn original_path(asset: &icatalog_catalog::Asset) -> crate::Result<&Path> {
+    let path = Path::new(&asset.path);
+    if asset.path_raw.is_some() || !path.is_absolute() {
+        return Err(crate::EngineError::Unsupported(
+            "The original needs an unambiguous absolute path on this computer".into(),
+        ));
+    }
+    Ok(path)
+}
+
 pub(super) struct MediaRoot {
     pub(super) path: PathBuf,
     #[cfg(unix)]

@@ -897,6 +897,40 @@ fn update_files_new_assets_into_source_folders() {
 }
 
 #[test]
+fn ambiguous_legacy_path_cannot_select_a_scan_root_or_match_a_discovery() {
+    let (mut ctx, dir) = setup("ambiguous-legacy-path");
+    let mut asset = all(&ctx).into_iter().find(|a| a.name == "b.png").unwrap();
+    let thumbnail = ctx.catalog().thumbnail(asset.id, 256).unwrap();
+    asset.path_raw = Some(vec![0xff]);
+    asset.folder_id = None;
+    ctx.catalog().update_asset(&asset).unwrap();
+
+    // Even a matching hash cannot reattach a detached row by its display text.
+    let mut params = Params::new();
+    params.set("path", dir.to_str().unwrap());
+    let import = dispatch(&mut ctx, "import", &params).unwrap();
+    assert_eq!(
+        ctx.catalog().asset(asset.id).unwrap().as_ref(),
+        Some(&asset)
+    );
+    assert_eq!(metric(&import, "skipped: ambiguous catalogue path"), 1);
+
+    png(&dir.join("sub/b.png"), 20, 10, 9);
+    png(&dir.join("sub/new.png"), 11, 12, 77);
+    assert_eq!(metric(&update(&mut ctx, None), "added"), 0);
+    let scoped = update(&mut ctx, Some(&dir));
+    assert_eq!(metric(&scoped, "added"), 1);
+    assert_eq!(metric(&scoped, "skipped: ambiguous catalogue path"), 1);
+    std::fs::remove_file(dir.join("sub/b.png")).unwrap();
+    assert_eq!(metric(&update(&mut ctx, Some(&dir)), "missing"), 0);
+    assert_eq!(
+        ctx.catalog().asset(asset.id).unwrap().as_ref(),
+        Some(&asset)
+    );
+    assert_eq!(ctx.catalog().thumbnail(asset.id, 256).unwrap(), thumbnail);
+}
+
+#[test]
 fn skip_reasons_reported() {
     let (mut ctx, dir) = setup("skip");
     std::fs::write(dir.join("notes.txt"), b"hi").unwrap();

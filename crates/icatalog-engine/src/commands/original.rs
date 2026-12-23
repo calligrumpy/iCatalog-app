@@ -1,6 +1,5 @@
 use super::is_initialised;
 use crate::{Command, Context, EngineError, Outcome, ParamSpec, Params, Result};
-use std::path::Path;
 
 pub(crate) struct Original;
 
@@ -44,12 +43,7 @@ impl Command for Original {
                 "this row now belongs to a different asset; select the asset again".into(),
             ));
         }
-        let path = Path::new(&asset.path);
-        if !path.is_absolute() {
-            return Err(EngineError::Unsupported(
-                "Original file path is not absolute on this computer".into(),
-            ));
-        }
+        let path = super::media_root::original_path(&asset)?;
         let metadata = std::fs::metadata(path).map_err(|e| {
             EngineError::Unsupported(format!(
                 "Cannot access original file {}: {e}",

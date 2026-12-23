@@ -269,15 +269,17 @@ fn generate_asset(
         }
     }
     // Media paths are catalogued data, explicitly used only by Generate.
-    let Some(bytes) = read_original(&asset.path) else {
+    let (Ok(path), Some(expected)) = (
+        super::media_root::original_path(asset),
+        asset.content_hash.as_deref(),
+    ) else {
+        return Ok(Generated::Unavailable);
+    };
+    let Some(bytes) = read_original(path) else {
         return Ok(Generated::Unavailable);
     };
     let source_hash = icatalog_media::content_hash(&bytes);
-    if asset
-        .content_hash
-        .as_ref()
-        .is_some_and(|h| h != &source_hash)
-    {
+    if source_hash != expected {
         return Ok(Generated::Unavailable);
     }
     let orientation = ctx
@@ -314,7 +316,7 @@ fn generate_asset(
     Ok(Generated::Created)
 }
 
-fn read_original(path: &str) -> Option<Vec<u8>> {
+fn read_original(path: &std::path::Path) -> Option<Vec<u8>> {
     if !std::fs::metadata(path).ok()?.is_file() {
         return None;
     }

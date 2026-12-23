@@ -57,6 +57,16 @@ metadata and thumbnail.
 
 ### Preview cache checks
 
+Opening an original, refreshing an asset and generating a new preview require
+an absolute local path without unresolved legacy path bytes (D199). Generate
+also needs a stored content hash. For an unambiguous path without a hash,
+run **Refresh** first. Existing verified previews remain available offline.
+
+**Update** excludes ambiguous rows when choosing folders and checking for
+missing originals. If **Import** or **Update** encounters a file matching
+such a row by its display path, it reports `skipped: ambiguous catalogue path`
+and leaves the row untouched.
+
 Run **Generate Previews** separately to refresh stored previews. Generate
 compares the recorded source hash with the asset's catalogue hash and checks
 the `preview_generator/jpeg` marker in `metadata_raw` against

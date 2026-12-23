@@ -1003,3 +1003,56 @@ fn external_conversion_preserves_an_original_imported_through_an_alias() {
         std::fs::rename(moved, &original).unwrap();
     }
 }
+
+#[test]
+fn ambiguous_paths_never_select_originals_or_generate_previews() {
+    let (root, mut ctx) = fixture("ambiguous-path");
+    command(&mut ctx, "external").unwrap();
+    let mut params = Params::new();
+    params.set("id", "1");
+    let original = ctx.catalog().asset(1).unwrap().unwrap();
+    for change in [
+        "UPDATE asset SET path_raw=X'FF' WHERE id=1",
+        "UPDATE asset SET content_hash=NULL WHERE id=1",
+        "UPDATE asset SET path_raw=NULL,path='relative.png' WHERE id=1",
+    ] {
+        ctx.catalog().connection().execute(change, []).unwrap();
+        let before = ctx.catalog().asset(1).unwrap();
+        for action in ["original", "refresh"] {
+            assert!(icatalog_engine::dispatch(&mut ctx, action, &params).is_err());
+        }
+        assert_eq!(
+            command(&mut ctx, "generate").unwrap(),
+            Outcome::PreviewGeneration(PreviewGeneration {
+                failed: 1,
+                ..Default::default()
+            })
+        );
+        assert_eq!(ctx.catalog().asset(1).unwrap(), before);
+        assert!(ctx.catalog().preview(1).unwrap().is_none());
+        assert!(!root.join("previews").exists());
+    }
+    ctx.catalog()
+        .connection()
+        .execute("UPDATE asset SET path=?1 WHERE id=1", [&original.path])
+        .unwrap();
+    assert_eq!(
+        command(&mut ctx, "generate").unwrap(),
+        Outcome::PreviewGeneration(PreviewGeneration {
+            failed: 1,
+            ..Default::default()
+        })
+    );
+    icatalog_engine::dispatch(&mut ctx, "refresh", &params).unwrap();
+    assert_eq!(
+        ctx.catalog().asset(1).unwrap().unwrap().content_hash,
+        original.content_hash
+    );
+    assert_eq!(
+        command(&mut ctx, "generate").unwrap(),
+        Outcome::PreviewGeneration(PreviewGeneration {
+            generated: 1,
+            ..Default::default()
+        })
+    );
+}

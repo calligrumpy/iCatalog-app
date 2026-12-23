@@ -165,13 +165,18 @@ impl SyncStateDb {
     /// checks the durable digest and finalizes the journal. Catalogue openers
     /// use this read-only probe before applying schema migrations.
     pub fn snapshot_recovery_pending(&self) -> Result<bool> {
+        Ok(self.recovery_phase()?.as_deref() == Some("snapshot_ready"))
+    }
+
+    /// Check the current phase before editing an entity on a local replica.
+    pub fn recovery_phase(&self) -> Result<Option<String>> {
         let exists: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_recovery')",
             [],
             |row| row.get(0),
         )?;
         if !exists {
-            return Ok(false);
+            return Ok(None);
         }
         let phase: Option<Option<String>> = self.conn.query_row(
             "SELECT CASE WHEN typeof(phase)='text' AND length(CAST(phase AS BLOB))<=32 THEN phase END FROM sync_recovery WHERE singleton=1",
@@ -179,20 +184,27 @@ impl SyncStateDb {
             |row| row.get(0),
         ).optional()?;
         match phase {
-            None => Ok(false),
-            Some(Some(phase)) if phase == "snapshot_ready" => Ok(true),
+            None => Ok(None),
             Some(Some(phase))
                 if matches!(
                     phase.as_str(),
-                    "conflicts" | "retry" | "applying" | "applied"
+                    "snapshot_ready" | "conflicts" | "retry" | "applying" | "applied"
                 ) =>
             {
-                Ok(false)
+                Ok(Some(phase))
             }
             _ => Err(CatalogError::InvalidQuery(
                 "invalid sync recovery phase; inspect sync recovery before editing",
             )),
         }
+    }
+
+    /// Look up one stable entity key without loading the stored drafts.
+    pub fn has_conflict(&self, key: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM sync_conflict WHERE key=?1)")?
+            .query_row([key], |row| row.get(0))?)
     }
 
     pub fn set_required(&self, required: bool) -> Result<()> {

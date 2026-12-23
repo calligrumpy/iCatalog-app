@@ -152,7 +152,11 @@ before choosing between apparently identical previews.
 Choices and the underlying local/server drafts are kept in a bounded companion
 `<catalogue>.sync-state.sqlite` journal, outside the catalogue schema and
 protocol. Apply requires a choice for every differing field across all pages.
-It commits the choices in one transaction and retries sync. An interrupted catalogue
+During `retry`, `conflicts` and `applying`, engine edits check the affected stable
+keys against the companion inside the command transaction (D194). This
+protects the reviewed values, including Collections pending deletion.
+A batch containing a blocked asset rolls back in full. Apply commits the
+choices in one transaction and retries sync. An interrupted catalogue
 replacement records its staged file, expected digest, generations and backup
 path. New recovery records store an absolute backup path. For older records with a relative path, recovery locates the backup by filename beside the catalogue. Opening the catalogue and listing recovery only report this pending
 state; they never retry the transfer automatically. For a `snapshot_ready`

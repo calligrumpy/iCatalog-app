@@ -138,6 +138,7 @@ impl Command for Edit {
             ));
         }
 
+        let conflicts = ctx.pending_conflicts(&catalogue.id)?;
         let mut changed = 0;
         let mut single_result = None;
         for id in &ids {
@@ -145,6 +146,13 @@ impl Command for Edit {
                 .catalog()
                 .asset(*id)?
                 .ok_or_else(|| EngineError::BadParam(format!("no such asset: {id}")))?;
+            if let Some(state) = &conflicts {
+                if state.has_conflict(&format!("asset:{}", asset.uid))? {
+                    return Err(EngineError::Unsupported(
+                        "finish sync recovery before editing this asset".into(),
+                    ));
+                }
+            }
             let changes = apply_edit(ctx, *id, rating, label, &add_names, &remove_names, clear)?;
             if !changes.is_empty() {
                 changed += 1;

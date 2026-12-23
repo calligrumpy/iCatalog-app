@@ -399,6 +399,11 @@ accepted other changes. The conflict resolver cannot handle these cases.
 
 ### If sync reports conflict keys and a backup
 
+Finish reviewing and applying the saved choices before editing an affected
+asset or changing or deleting an affected Collection. The CLI still allows
+edits to other records during review. Once the choices have been applied
+locally, retrying the transfer preserves later edits.
+
 The active local catalogue now shows the server state. Your draft survives in the backup identified by the output, and a recovery journal stores both sides and any choices beside the catalogue. Other non-conflicting edits from the same sync can still be accepted. The desktop shows each asset by filename and each Collection by name, alongside its stable key. It shows changed fields with both values and the values that match on both sides as read-only shared context. Conflicts are paged, with previous/next controls; the desktop shows the current position. Keyword sets and manual Collection membership also allow a combined choice.
 
 Both the desktop and CLI (including `show`) display at most five entries

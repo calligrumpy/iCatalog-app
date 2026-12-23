@@ -2413,6 +2413,13 @@ Resume prepared writes only in the applying phase. Once the journal
 records applied, validate the session, replica baseline and any required
 backup, then retry transfer using the current local state.
 
+## D194 — Protect conflicted entities during review and recovery (2026-12-23)
+
+Check stable asset and Collection keys against the replica companion
+inside engine transactions. Refuse changes to affected records while
+review, prepared writes or a failed replacement retry still depend on
+them. Allow unrelated work and edits after a committed local merge.
+
 ## D195 — Confine discovered originals to the scanned root (2026-12-23)
 
 Import retains the selected directory identity through discovery and

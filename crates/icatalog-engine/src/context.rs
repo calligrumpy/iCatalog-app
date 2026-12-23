@@ -189,6 +189,32 @@ impl Context {
         Ok(())
     }
 
+    /// Called inside the command transaction after reading the catalogue.
+    /// Keep one companion connection for a whole batch of annotation edits.
+    pub(crate) fn pending_conflicts(
+        &self,
+        catalogue_id: &str,
+    ) -> Result<Option<icatalog_catalog::sync_state::SyncStateDb>> {
+        use icatalog_catalog::sync_state::{companion_path, SyncStateDb};
+        if self.path == Path::new(":memory:") || !self.catalog.is_replica()? {
+            return Ok(None);
+        }
+        self.verify_open_catalogue_path()?;
+        match std::fs::symlink_metadata(companion_path(&self.path)?) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+            Ok(_) => {}
+        }
+        let state = SyncStateDb::open(&self.path, catalogue_id, false)?;
+        match state.recovery_phase()?.as_deref() {
+            Some("snapshot_ready") => Err(EngineError::Unsupported(
+                "recover the interrupted sync snapshot before editing".into(),
+            )),
+            Some("conflicts" | "applying" | "retry") => Ok(Some(state)),
+            _ => Ok(None),
+        }
+    }
+
     pub(crate) fn require_no_pending_sync_snapshot(&self, catalogue_id: &str) -> Result<()> {
         use icatalog_catalog::sync_state::{companion_path, SyncStateDb};
         match std::fs::symlink_metadata(companion_path(&self.path)?) {

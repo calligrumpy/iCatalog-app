@@ -1818,7 +1818,20 @@ fn conflict_apply_refuses_catalogue_edits_made_after_review() {
             ("choice", "local"),
         ],
     );
-    command(&mut b, "edit", &[("id", "1"), ("rating", "4")]);
+    let error = icatalog_engine::dispatch_guarded(
+        &mut b,
+        "edit",
+        Params::new().set("assets", "2,1").set("rating", "4"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("finish sync recovery"));
+    assert!(b.catalog().annotation(2).unwrap().is_none());
+    // Simulate a client predating the engine guard to exercise Apply's
+    // independent check of the reviewed value and revision.
+    b.catalog()
+        .connection()
+        .execute("UPDATE annotation SET rating=4 WHERE asset_id=1", [])
+        .unwrap();
     let listed = sync_command(&mut b, "sync-resolve", &[("action", "list")]);
     let icatalog_engine::Outcome::Sync(icatalog_engine::SyncOutcome::Resolve(listed)) = listed
     else {
@@ -3947,5 +3960,84 @@ fn retry_apply_preserves_a_newer_local_undo() {
     assert_eq!(
         canonical.catalog().collection(1).unwrap().unwrap().name,
         "Server"
+    );
+}
+
+#[test]
+fn conflict_prevents_local_deletion_and_remains_resolvable() {
+    let (server, url, mut c, session) = chosen_collection_conflict("review-blocked", false);
+    for action in ["delete", "rename", "add"] {
+        let mut params = Params::new();
+        params.set("action", action).set("id", "1");
+        if action == "rename" {
+            params.set("name", "Unreviewed");
+        }
+        if action == "add" {
+            params.set("asset", "1");
+        }
+        let error = icatalog_engine::dispatch_guarded(&mut c, "collection", &params).unwrap_err();
+        assert!(error.to_string().contains("finish sync recovery"));
+    }
+    assert_eq!(c.catalog().collection(1).unwrap().unwrap().name, "Server");
+    command(
+        &mut c,
+        "collection",
+        &[("action", "rename"), ("id", "2"), ("name", "Other")],
+    );
+    let result = resolve(
+        &mut c,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)],
+    )
+    .unwrap();
+    assert!(result.applied);
+    let canonical = Context::open_existing(&server).unwrap();
+    for ctx in [&canonical, &c] {
+        assert_eq!(ctx.catalog().collection(1).unwrap().unwrap().name, "Local");
+        assert_eq!(ctx.catalog().collection(2).unwrap().unwrap().name, "Other");
+    }
+}
+
+#[test]
+fn failed_swap_protects_a_deleted_asset_draft_until_sync_retries() {
+    let dir = temp_dir("retry-deleted-asset-draft");
+    let (server, url) = seed(&dir);
+    let mut c = replica(&server, "draft.sqlite", &url);
+    command(&mut c, "edit", &[("id", "1"), ("rating", "4")]);
+    Context::open_existing(&server)
+        .unwrap()
+        .catalog()
+        .delete_asset(1)
+        .unwrap();
+    let path = c.path().to_owned();
+    let companion = c.sync_state_path().unwrap();
+    let backup = sync(&mut c, &url).backup.unwrap();
+    drop(c);
+    // Recreate the state after a failed replacement. The old local file
+    // is still active and the journal holds its exact revision.
+    std::fs::copy(&backup, &path).unwrap();
+    rusqlite::Connection::open(companion)
+        .unwrap()
+        .execute("UPDATE sync_recovery SET phase='retry'", [])
+        .unwrap();
+    let mut c = Context::open_existing(&path).unwrap();
+    let error = icatalog_engine::dispatch_guarded(
+        &mut c,
+        "edit",
+        Params::new().set("id", "1").set("rating", "5"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("finish sync recovery"));
+    assert_eq!(c.catalog().annotation(1).unwrap().unwrap().rating, 4);
+    assert_eq!(sync(&mut c, &url).conflicts, ["asset:one"]);
+    assert!(c.catalog().asset(1).unwrap().is_none());
+    assert_eq!(
+        Context::open_read_only(backup)
+            .unwrap()
+            .catalog()
+            .annotation(1)
+            .unwrap()
+            .unwrap()
+            .rating,
+        4
     );
 }

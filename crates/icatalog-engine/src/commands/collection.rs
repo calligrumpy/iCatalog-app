@@ -149,7 +149,7 @@ impl Command for Collection {
     }
 
     fn run(&self, ctx: &mut Context, params: &Params) -> Result<Outcome> {
-        require_catalogue(ctx)?;
+        let catalogue = require_catalogue(ctx)?;
         let action = params.require("action")?;
         let allowed: &[&str] = match action {
             "list" => &[],
@@ -186,6 +186,18 @@ impl Command for Collection {
                 return Err(EngineError::BadParam(format!(
                     "--{key} is not used by collection {action}"
                 )));
+            }
+        }
+        if matches!(action, "rename" | "set-rules" | "add" | "remove" | "delete") {
+            if let Some(state) = ctx.pending_conflicts(&catalogue.id)? {
+                let id = require_id(ctx, params, "id")?;
+                if let Some(uid) = ctx.catalog().collection_uid_by_id(id)? {
+                    if state.has_conflict(&format!("collection:{uid}"))? {
+                        return Err(EngineError::Unsupported(
+                            "finish sync recovery before changing this Collection".into(),
+                        ));
+                    }
+                }
             }
         }
         if matches!(action, "rename" | "set-rules")

@@ -2419,6 +2419,14 @@ without unresolved raw path bytes. Generation checks a recorded content
 hash before storing new pixels. Refresh can establish the hash for an
 unambiguous file. Cached viewing remains independent.
 
+## D200 — Validate grid pixels before reuse (2026-12-23)
+
+Check the derivation, generator, JPEG boundaries, bounded decode and
+recorded dimensions before either unchanged path in Update and Refresh.
+Limit reads of cached grid JPEGs to 8 MiB. Rebuild damaged entries from
+the original in the command transaction and retain the fast path for
+unchanged originals with a usable thumbnail.
+
 ## D201 — Preserve native paths in the legacy dump example (2026-12-23)
 
 Read OS arguments without text conversion. Report file reads separately

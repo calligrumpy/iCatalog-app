@@ -61,6 +61,48 @@ fn added_and_unchanged() {
 }
 
 #[test]
+fn update_and_refresh_repair_corrupt_thumbnails_with_current_markers() {
+    let (mut ctx, dir) = setup("repair-corrupt-thumbnail");
+    let asset = all(&ctx).into_iter().find(|a| a.name == "a.png").unwrap();
+    let original = ctx.catalog().thumbnail(asset.id, 256).unwrap().unwrap();
+    let mut params = Params::new();
+    params
+        .set("id", asset.id.to_string())
+        .set("uid", &asset.uid);
+    dispatch(&mut ctx, "edit", params.clone().set("rating", "4")).unwrap();
+    let annotation = ctx.catalog().annotation(asset.id).unwrap();
+    for damage in [
+        "bytes=X'00'",
+        "bytes=substr(bytes,1,length(bytes)-2)",
+        "bytes=X'FFD8FF00FFD9'",
+        "bytes=zeroblob(8388609)",
+        "width=width+1",
+    ] {
+        ctx.catalog()
+            .connection()
+            .execute(
+                &format!("UPDATE thumbnail SET {damage} WHERE asset_id=?1"),
+                [asset.id],
+            )
+            .unwrap();
+        if damage == "width=width+1" {
+            dispatch(&mut ctx, "refresh", &params).unwrap();
+        } else {
+            assert_eq!(metric(&update(&mut ctx, Some(&dir)), "changed"), 1);
+        }
+        assert_eq!(
+            ctx.catalog().thumbnail(asset.id, 256).unwrap().unwrap(),
+            original
+        );
+        assert_eq!(ctx.catalog().annotation(asset.id).unwrap(), annotation);
+        assert_eq!(ctx.catalog().asset(asset.id).unwrap().unwrap(), asset);
+    }
+    let generation = ctx.catalog().generation().unwrap();
+    assert_eq!(metric(&update(&mut ctx, Some(&dir)), "unchanged"), 2);
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+}
+
+#[test]
 fn older_generator_rebuilds_unchanged_media_without_touching_user_edits() {
     let (mut ctx, dir) = setup("generator-refresh");
     let before = all(&ctx).into_iter().find(|a| a.name == "a.png").unwrap();

@@ -382,6 +382,18 @@ pub fn decode_rgba_with_orientation(
     })
 }
 
+/// Check a generated grid JPEG before reusing it. Check the end marker too,
+/// since a tolerant decoder can return pixels for a truncated image.
+pub fn valid_grid_jpeg(bytes: &[u8], width: i64, height: i64) -> bool {
+    let edge = i64::from(GRID_LONG_EDGE);
+    (1..=edge).contains(&width)
+        && (1..=edge).contains(&height)
+        && bytes.starts_with(&[0xff, 0xd8, 0xff])
+        && bytes.ends_with(&[0xff, 0xd9])
+        && decode_thumbnail_rgba_with_orientation(bytes, None)
+            .is_ok_and(|img| (i64::from(img.width), i64::from(img.height)) == (width, height))
+}
+
 /// Decode a stored grid thumbnail with limits applied before pixel allocation.
 /// This is narrower than the general source-media decoder used by import.
 pub fn decode_thumbnail_rgba_with_orientation(

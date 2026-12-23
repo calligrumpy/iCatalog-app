@@ -51,9 +51,12 @@ changes during Import, the command rolls back its catalogue changes.
 
 Run **Update** on the machine with access to originals. Thumbnail generator 3
 causes older thumbnails to be rebuilt even when file size, time and content hash
-are unchanged. Asset identities and user annotations survive. Subsequent unchanged
-updates take the normal fast path. Failed decoding preserves the last good asset
-metadata and thumbnail.
+are unchanged. **Update** and **Refresh** also check the stored JPEG before
+reuse (D200). Missing, oversized (over 8 MiB), incomplete or undecodable grid
+images and mismatched dimensions trigger a rebuild. A valid thumbnail and
+unchanged source can still skip decoding the original. Asset identities and
+user annotations survive. Failed decoding of the original preserves the last
+good asset metadata and thumbnail.
 
 ### Preview cache checks
 

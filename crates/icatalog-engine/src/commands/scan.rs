@@ -490,6 +490,25 @@ pub(super) fn refresh_opened(ctx: &Context, file: File, asset: Asset) -> Result<
     ingest_opened(ctx, file, &path, None, Some(asset), None)
 }
 
+/// Both unchanged paths reuse the prior grid image. Check the stored pixels
+/// within the same encoded-byte limit as the desktop thumbnail loader.
+fn reusable_thumbnail(ctx: &Context, asset: &Asset) -> Result<bool> {
+    let Some((size, time)) = asset.file_size.zip(asset.mtime) else {
+        return Ok(false);
+    };
+    let edge = i64::from(icatalog_media::GRID_LONG_EDGE);
+    let Some(t) = ctx
+        .catalog()
+        .thumbnail_bounded(asset.id, edge, 8 * 1024 * 1024)?
+    else {
+        return Ok(false);
+    };
+    Ok(t.generator_version == icatalog_media::GENERATOR_VERSION
+        && t.derived_from.as_deref() == Some(format!("{size}:{time}").as_str())
+        && t.format == "jpeg"
+        && icatalog_media::valid_grid_jpeg(&t.bytes, t.width, t.height))
+}
+
 fn ingest_opened(
     ctx: &Context,
     mut file: File,
@@ -513,47 +532,40 @@ fn ingest_opened(
     }
     let file_size = i64::try_from(md.len()).unwrap_or(i64::MAX);
     let mtime = mtime_secs(&md);
-    let mut needs_thumbnail_repair = false;
+    let mut reuse_thumbnail = false;
     if let Some(a) = &existing {
-        needs_thumbnail_repair = ctx
-            .catalog()
-            .thumbnail_generator_version(a.id, i64::from(icatalog_media::GRID_LONG_EDGE))?
-            != Some(icatalog_media::GENERATOR_VERSION);
+        reuse_thumbnail = reusable_thumbnail(ctx, a)?;
         let has_color_info = ctx
             .catalog()
             .metadata_raw_for_asset_scheme(a.id, "image_info")?
             .iter()
             .any(|m| m.key == "color_model");
-        if a.file_size == Some(file_size) && a.mtime == Some(mtime) && has_color_info {
-            let derived_from = format!("{file_size}:{mtime}");
-            needs_thumbnail_repair |= ctx
-                .catalog()
-                .thumbnail_derivation(a.id, i64::from(icatalog_media::GRID_LONG_EDGE))?
-                .as_deref()
-                != Some(derived_from.as_str());
-            if !needs_thumbnail_repair {
-                // Size and second-resolution mtime can remain unchanged after
-                // replacement. Hash before taking the unchanged fast path.
-                let Ok((current_hash, read_len)) = icatalog_media::content_hash_reader(
-                    (&mut file).take(MAX_FILE.saturating_add(1)),
-                ) else {
-                    return Ok(Ingested::Failed);
-                };
-                if read_len > MAX_FILE {
-                    return Ok(Ingested::Skipped(SkipReason::TooLarge));
+        if a.file_size == Some(file_size)
+            && a.mtime == Some(mtime)
+            && has_color_info
+            && reuse_thumbnail
+        {
+            // Size and second-resolution mtime can remain unchanged after
+            // replacement. Hash before taking the unchanged fast path.
+            let Ok((current_hash, read_len)) =
+                icatalog_media::content_hash_reader((&mut file).take(MAX_FILE.saturating_add(1)))
+            else {
+                return Ok(Ingested::Failed);
+            };
+            if read_len > MAX_FILE {
+                return Ok(Ingested::Skipped(SkipReason::TooLarge));
+            }
+            if read_len != md.len() {
+                return Ok(Ingested::Failed);
+            }
+            if a.content_hash.as_deref() == Some(current_hash.as_str()) {
+                if a.missing {
+                    ctx.catalog().set_asset_missing(a.id, false)?;
                 }
-                if read_len != md.len() {
-                    return Ok(Ingested::Failed);
-                }
-                if a.content_hash.as_deref() == Some(current_hash.as_str()) {
-                    if a.missing {
-                        ctx.catalog().set_asset_missing(a.id, false)?;
-                    }
-                    return Ok(Ingested::Unchanged);
-                }
-                if file.seek(SeekFrom::Start(0)).is_err() {
-                    return Ok(Ingested::Failed);
-                }
+                return Ok(Ingested::Unchanged);
+            }
+            if file.seek(SeekFrom::Start(0)).is_err() {
+                return Ok(Ingested::Failed);
             }
         }
     }
@@ -590,29 +602,18 @@ fn ingest_opened(
     let hash = icatalog_media::content_hash(&bytes);
     if let Some(mut a) = existing {
         let same = a.content_hash.as_deref() == Some(hash.as_str());
-        let prior_derivation = a
-            .file_size
-            .zip(a.mtime)
-            .map(|(size, time)| format!("{size}:{time}"));
-        let stored_derivation = ctx
-            .catalog()
-            .thumbnail_derivation(a.id, i64::from(icatalog_media::GRID_LONG_EDGE))?;
-        if same
-            && !needs_thumbnail_repair
-            && stored_derivation.is_some()
-            && stored_derivation.as_deref() == prior_derivation.as_deref()
-        {
+        if same && reuse_thumbnail {
+            let retag = a.file_size != Some(file_size) || a.mtime != Some(mtime);
             a.file_size = Some(file_size);
             a.mtime = Some(mtime);
             a.missing = false;
             capture_color(ctx, a.id, &prepared.color)?;
             ctx.catalog().update_asset(&a)?;
-            let current_derivation = format!("{file_size}:{mtime}");
-            if stored_derivation.as_deref() != Some(current_derivation.as_str()) {
+            if retag {
                 ctx.catalog().retag_thumbnail(
                     a.id,
                     i64::from(icatalog_media::GRID_LONG_EDGE),
-                    &current_derivation,
+                    &format!("{file_size}:{mtime}"),
                 )?;
             }
             return Ok(Ingested::Unchanged);

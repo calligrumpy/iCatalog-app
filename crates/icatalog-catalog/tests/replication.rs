@@ -194,7 +194,7 @@ fn v10_collection_tombstones_migrate_reopen_and_rollback_atomically() {
     drop(c);
 
     let c = Catalog::open(&old).unwrap();
-    assert_eq!(c.schema_version().unwrap(), 11);
+    assert_eq!(c.schema_version().unwrap(), 12);
     let uid = c.collection_states().unwrap()[0].uid.clone();
     c.set_replica_base(0, b"synthetic baseline").unwrap();
     c.connection()
@@ -213,7 +213,7 @@ fn v10_collection_tombstones_migrate_reopen_and_rollback_atomically() {
         .is_err());
     drop(c);
     let c = Catalog::open(&old).unwrap();
-    assert_eq!(c.schema_version().unwrap(), 11);
+    assert_eq!(c.schema_version().unwrap(), 12);
     assert_eq!(c.collection_tombstone_revision(&uid).unwrap(), Some(0));
 }
 

@@ -6,6 +6,10 @@ Sync is available in the desktop app through **Server → Connect to Server…**
 
 ## Before you start
 
+**Update the server and all clients before opening catalogues for writing.**
+Schema v12 repairs oversized legacy Collection IDs (D198). Older builds
+refuse upgraded files. Keep a backup of the original catalogue.
+
 Multiple-format Smart Collection rules (D109) keep their existing text representation. Update every client and the server before using format lists or extension aliases; older builds retain that text but match it as one literal format and can show different membership. No schema or protocol migration is involved.
 
 Ten color categories require schema v11 (D152). Upgrade iCatalog on the server

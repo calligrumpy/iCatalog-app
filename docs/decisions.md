@@ -2440,6 +2440,15 @@ snapshot as the membership query. Keep surviving selections in their
 original order, return to All when none remain and clear range anchors
 whose rows disappeared or changed identity.
 
+## D198 — Bound legacy Collection identities across catalogue upgrades (2026-12-23)
+
+Schema v12 replaces only exact v7-generated UIDs above 1,024 bytes
+with a namespaced SHA-256 digest of the entire original UID. This keeps
+independent upgrades deterministic and distinct catalogue IDs separate.
+Keep uniqueness and tombstone checks active throughout the repair and
+restore immutability in the same transaction. Update server and clients
+before opening catalogues for writing.
+
 ## D199 — Reject ambiguous original paths (2026-12-23)
 
 Original, Refresh and new preview generation require an absolute local path

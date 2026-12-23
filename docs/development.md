@@ -213,7 +213,7 @@ task cli:run -- sync local.icatalog --url http://127.0.0.1:8080
 ```
 
 For separate machines, follow the [NAS listener and HTTPS instructions](sync-user-guide.md#2-start-the-service-on-the-server).
-Use compatible builds on both peers for protocol v2 and schema v11. A clone
+Use compatible builds on both peers for protocol v2 and schema v12. A clone
 establishes a baseline immediately. A [manual copy](sync-user-guide.md#4-alternative-copy-an-existing-server-catalogue-then-sync)
 needs an initial sync before editing. Pre-existing local changes survive in
 the backup and require manual re-entry.
@@ -463,8 +463,8 @@ JSON groups use `{"all":[...]}` or `{"any":[...]}`. Leaves use `{"field":"keywor
 
 In the desktop's **New Collection…** modal, select **Smart Collection**. Choose **All (AND)** or **Any (OR)** for the root group, then use **Add Rule** to choose a field and value. **Add Group** nests another All/Any group. Remove unwanted rows or groups with their removal controls. The same field can appear more than once, for example Keyword is painting OR Keyword is drawing. New groups default to All. Older flat rules migrate to equivalent All groups. The editor preserves existing All/Any groups and nesting. The rule area scrolls while Name, preview, and actions remain outside it. A monochrome **sparkle icon** identifies Smart Collection rows and a **briefcase icon** identifies manual Collections (D116); tooltips and screen readers retain the Smart Collection type. Double-click a Smart Collection or right-click it and choose **Edit Rules…** to edit its name and rules together. **Save**, or Enter from Name, saves both atomically; Cancel/Escape dismisses without changes. Blank names disable Save, and validation or write failures preserve both inputs for retry. On macOS, double-click timing follows the system preference (D39), with a 500 ms fallback when unavailable. An already selected Smart Collection stays selected between the two clicks (D40). A single plain click deselects it after the double-click interval; new selections and modifier gestures stay immediate. Another pointer/keyboard/scroll action cancels a pending deselection. Double-click selects the targeted Smart Collection; normal Collections open Rename on double-click (D41), and dialogs cannot open during a pending command (D38). Rules use the normal background command worker with disabled pending controls and inline errors that preserve inputs for retry. Membership and counts update after import/update/annotation edits. Smart and manual collections can be selected together using the existing modifiers, and search further narrows the result. Smart rows accept no membership drops and are omitted from the asset membership-checkbox menu.
 
-Opening an older catalogue for writing normally upgrades it to [schema v11](schema.md#v11-color-categories-d152).
-Smart rules originated in v6 and grouped rules in v9. Builds without v11 support
+Opening an older catalogue for writing normally upgrades it to [schema v12](schema.md#v12-legacy-collection-uids-d198).
+Smart rules originated in v6 and grouped rules in v9. Builds without v12 support
 refuse upgraded catalogues. Update both server and clients before syncing.
 
 Create/Edit Rules shows a live count across the whole catalogue and a plain-language summary showing **AND**, **OR**, and parentheses for groups (D37/D117). Previews update after a short typing pause without saving or changing the catalogue; they ignore the current sidebar/search filter. Invalid rules show a preview error rather than zero matches. Long summaries scroll within the preview area. The CLI opens the catalogue read-only for `collection preview-smart`. It evaluates the supplied rules without saving them or migrating the file. No Collection name or ID is needed.

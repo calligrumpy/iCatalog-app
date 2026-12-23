@@ -56,6 +56,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("v9.sql"),
     include_str!("v10.sql"),
     include_str!("v11.sql"),
+    include_str!("v12.sql"),
 ];
 
 /// Errors from opening, migrating or querying a catalogue.
@@ -228,6 +229,11 @@ fn validate_existing(conn: &Connection, allow_uninitialized: bool) -> Result<()>
     Ok(())
 }
 
+fn compact_legacy_uid(uid: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("legacy-long:{:x}", Sha256::digest(uid.as_bytes()))
+}
+
 fn migrate(conn: &mut Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -254,7 +260,20 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(skip) {
         let version = i64::try_from(i + 1).map_err(|_| CatalogError::InvalidVersion(-1))?;
         let tx = conn.transaction()?;
+        if version == 12 {
+            tx.create_scalar_function(
+                "icatalog_compact_legacy_uid",
+                1,
+                FunctionFlags::SQLITE_UTF8
+                    | FunctionFlags::SQLITE_DETERMINISTIC
+                    | FunctionFlags::SQLITE_DIRECTONLY,
+                |ctx| Ok(compact_legacy_uid(&ctx.get::<String>(0)?)),
+            )?;
+        }
         tx.execute_batch(sql)?;
+        if version == 12 {
+            tx.remove_function("icatalog_compact_legacy_uid", 1)?;
+        }
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_utc) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
             params![version],
@@ -689,6 +708,118 @@ mod tests {
         let _ = std::fs::remove_file(&dir);
     }
 
+    fn legacy_collection(version: usize, catalogue_id: &str) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys=ON;
+            CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_utc TEXT NOT NULL)",
+        )
+        .unwrap();
+        for (index, sql) in MIGRATIONS.iter().take(version).enumerate() {
+            conn.execute_batch(sql).unwrap();
+            conn.execute("INSERT INTO schema_migrations VALUES (?1,'t')", [index + 1])
+                .unwrap();
+            if index + 1 == 6 {
+                conn.execute("INSERT INTO catalogue VALUES(?1,9,'t',6)", [catalogue_id])
+                    .unwrap();
+                conn.execute_batch(
+                    "INSERT INTO asset(uid,name,path) VALUES('stable','One','/one');
+                    INSERT INTO collection(name) VALUES('Existing');
+                    INSERT INTO collection_asset VALUES(1,1);",
+                )
+                .unwrap();
+            }
+        }
+        conn
+    }
+
+    #[test]
+    fn v12_repairs_only_oversized_v7_ids_across_independent_upgrades() {
+        for len in [1015, 1016, 1024] {
+            let id = "a".repeat(len);
+            let legacy = format!("legacy:{id}:1");
+            let expected = if len == 1015 {
+                legacy
+            } else {
+                compact_legacy_uid(&legacy)
+            };
+            assert!(expected.len() <= 1024);
+            for version in [6, 11] {
+                let c = Catalog::from_conn(legacy_collection(version, &id), true).unwrap();
+                let states = c.collection_states().unwrap();
+                assert_eq!(states[0].uid, expected);
+                assert_eq!(states[0].name, "Existing");
+                assert_eq!(states[0].revision, 0);
+                assert_eq!(c.collection_assets(1).unwrap(), vec![1]);
+                let generation = c.generation().unwrap();
+                assert_eq!(generation, Some(if len == 1015 { 15 } else { 16 }));
+                let reopened = Catalog::from_conn(c.conn, true).unwrap();
+                assert_eq!(reopened.generation().unwrap(), generation);
+                assert_eq!(reopened.collection_states().unwrap(), states);
+                assert!(reopened
+                    .connection()
+                    .execute("UPDATE collection SET uid='replacement'", [])
+                    .is_err());
+                reopened.delete_collection(1).unwrap();
+                assert_eq!(
+                    reopened.collection_tombstone_revision(&expected).unwrap(),
+                    Some(0)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn v12_keeps_unrelated_catalogue_identities_distinct() {
+        let first = Catalog::from_conn(legacy_collection(6, &"a".repeat(1024)), true).unwrap();
+        let second = Catalog::from_conn(
+            legacy_collection(11, &format!("{}b", "a".repeat(1023))),
+            true,
+        )
+        .unwrap();
+        let reviewed = first.collection(1).unwrap().unwrap().uid;
+        let replacement = second.collection(1).unwrap().unwrap();
+        assert_ne!(reviewed, replacement.uid);
+        assert!(second.delete_collection_if_uid(1, &reviewed).is_err());
+        assert_eq!(second.collection(1).unwrap().unwrap(), replacement);
+        assert_eq!(second.collection_assets(1).unwrap(), vec![1]);
+    }
+
+    #[test]
+    fn v12_collision_rolls_back_the_repair_and_restores_immutability() {
+        let id = "a".repeat(1024);
+        let mut conn = legacy_collection(11, &id);
+        conn.execute(
+            "INSERT INTO collection_tombstone VALUES(?1,3)",
+            [compact_legacy_uid(&format!("legacy:{id}:1"))],
+        )
+        .unwrap();
+        assert!(migrate(&mut conn)
+            .unwrap_err()
+            .to_string()
+            .contains("deleted collection uid cannot be reused"));
+        assert_eq!(
+            conn.query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            11
+        );
+        assert_eq!(
+            conn.query_row("SELECT length(uid) FROM collection", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            1033
+        );
+        assert!(conn
+            .execute("UPDATE collection SET uid='replacement'", [])
+            .is_err());
+        conn.execute("DELETE FROM collection_tombstone", [])
+            .unwrap();
+        migrate(&mut conn).unwrap();
+    }
+
     #[test]
     fn v11_preserves_existing_categories_and_replica_state() {
         let conn = Connection::open_in_memory().unwrap();
@@ -729,7 +860,7 @@ mod tests {
         let before = generation(&conn);
         let revisions = states(&conn);
         let c = Catalog::from_conn(conn, true).unwrap();
-        assert_eq!(generation(c.connection()), before + 1);
+        assert_eq!(generation(c.connection()), before + 2);
         assert_eq!(states(c.connection()), revisions);
         assert_eq!(c.replica_base().unwrap(), Some((12, vec![1, 2])));
         assert_eq!(c.collection_assets(1).unwrap(), vec![1]);
@@ -758,7 +889,7 @@ mod tests {
                 []
             )
             .is_err());
-        assert_eq!(generation(c.connection()), before + 3);
+        assert_eq!(generation(c.connection()), before + 4);
         assert_eq!(
             states(c.connection()),
             revisions

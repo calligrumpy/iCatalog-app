@@ -40,6 +40,44 @@ impl Catalog {
         )?;
         Ok(())
     }
+    /// Build one bounded prefilter for a batch of external writes. Cache
+    /// filenames are ASCII. None means every name needs a full alias check.
+    pub fn preview_original_names(&self) -> Result<Option<std::collections::HashSet<String>>> {
+        let mut statement = self.conn.prepare(
+            "SELECT lower(substr(path, -68)) FROM asset
+             WHERE length(CAST(path AS BLOB)) >= 68 AND lower(substr(path,-4)) = '.jpg'",
+        )?;
+        let mut names = std::collections::HashSet::new();
+        for row in statement.query_map([], |row| row.get::<_, String>(0))? {
+            let name = row?;
+            if name.strip_suffix(".jpg").is_some_and(valid_hash) {
+                if names.len() >= crate::MAX_SYNC_ROWS {
+                    return Ok(None);
+                }
+                names.insert(name);
+            }
+        }
+        Ok(Some(names))
+    }
+
+    /// Use the recorded path itself in case the display name differs.
+    /// Callers verify the final component and resolve directory aliases.
+    pub fn preview_path_candidates(
+        &self,
+        name: &str,
+        after: Option<i64>,
+    ) -> Result<Vec<(i64, String)>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT id, path FROM asset
+             WHERE lower(substr(path,-68))=?1
+               AND id >= coalesce(?2, -9223372036854775808) AND id IS NOT ?2
+             ORDER BY id LIMIT 256",
+        )?;
+        let rows =
+            statement.query_map(params![name, after], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn preview(&self, asset_id: i64) -> Result<Option<Preview>> {
         Ok(self
             .conn

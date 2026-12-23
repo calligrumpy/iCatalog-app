@@ -2376,3 +2376,12 @@ Collection. Edit Rules also supplies the original Smart rules. Compare these
 values under the command transaction before writing either field. Compare
 canonical expressions so equivalent stored representations remain editable.
 Keep the draft open if the check fails.
+
+## D189 — Reserve aliased original paths during external preview writes (2026-12-23)
+
+External preview generation, conversion and fetching compare the recorded
+path and resolved parent directory before publishing a JPEG. Check missing
+originals too. Build a bounded set of potential cache filenames once per
+batch, falling back to paged matching if it fills up. New entries use
+exclusive publication. Reuse identical bytes and limit replacement of
+different bytes to repairs of referenced external previews.

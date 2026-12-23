@@ -351,6 +351,12 @@ Explicit staged recovery reserves a fresh connection to the current pathname, va
 
 ## Preview storage and commands
 
+If an external preview filename is reserved by a catalogued original,
+including through an alias of its directory, the write stops (D189).
+Keep the original in place and use embedded previews or move the catalogue
+and its cache. Conversion reuses identical JPEGs and refuses to replace
+different bytes at a new destination.
+
 Grid thumbnails stay embedded. A `preview` row links an asset to a SHA-256 JPEG hash, oriented dimensions and source content hash. Previews use a 1920-pixel maximum long edge, JPEG quality 80, no upscaling and the existing EXIF orientation/media decoder; RAW prefers an embedded JPEG with a basic conversion fallback (D105). Generation is explicit and runs on the machine holding the original media:
 
 ```sh

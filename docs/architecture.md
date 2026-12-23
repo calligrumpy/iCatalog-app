@@ -485,9 +485,11 @@ Whole-catalogue and selection jobs use the scan result card. The viewer offers a
 explicit single-asset job for missing previews, checksum failures and invalid
 headers or dimensions. On success it reloads the same asset UID through
 `preview`. The generator checks JPEG header dimensions before reusing
-hash-verified cache entries. External writes check for a catalogued original
-at the destination. Cancellation rolls back SQLite changes and may leave
-external cache files for reuse.
+hash-verified cache entries. Before creating or repairing an external
+preview, check original paths including aliases of the parent directory
+and missing originals (D189). A bounded set of possible JPEG names avoids
+repeated catalogue scans for ordinary destinations. Cancellation rolls
+back SQLite changes and may leave external cache files for reuse.
 
 For both generation and removal, the worker compares the file identity captured
 by the open session with the file it reopened. A copy can share a catalogue

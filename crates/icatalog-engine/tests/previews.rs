@@ -944,3 +944,62 @@ fn shared_preview_blob_survives_until_the_last_reference_is_invalidated() {
         .unwrap();
     assert_eq!(remaining, 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn external_conversion_preserves_an_original_imported_through_an_alias() {
+    let (root, mut ctx) = fixture("review-alias");
+    command(&mut ctx, "generate").unwrap();
+    let name = format!("{}.jpg", ctx.catalog().preview(1).unwrap().unwrap().hash);
+    let other = root.join("other");
+    std::fs::create_dir_all(other.join("previews")).unwrap();
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&other, &alias).unwrap();
+    let original = alias.join("previews").join(name);
+    image::RgbImage::new(16, 13).save(&original).unwrap();
+    let before = std::fs::read(&original).unwrap();
+    let mut p = Params::new();
+    p.set("path", alias.join("previews").to_str().unwrap());
+    icatalog_engine::dispatch(&mut ctx, "import", &p).unwrap();
+    assert!(ctx
+        .catalog()
+        .asset_by_path(original.to_str().unwrap())
+        .unwrap()
+        .is_some());
+    let source = ctx.path().to_path_buf();
+    drop(ctx);
+    let copy = other.join("copy.icatalog");
+    for action in ["external", "generate"] {
+        if action == "generate" {
+            // An existing external reference also permits cache repair.
+            command(&mut Context::open_existing(&source).unwrap(), "external").unwrap();
+        }
+        std::fs::copy(&source, &copy).unwrap();
+        let mut ctx = Context::open_existing(&copy).unwrap();
+        ctx.set_media_read_only(true);
+        let result = command(&mut ctx, action);
+        assert!(std::fs::read(&original).unwrap() == before);
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("catalogued original"));
+        // A missing original may have a different case spelling and display name.
+        let mut asset = ctx
+            .catalog()
+            .asset_by_path(original.to_str().unwrap())
+            .unwrap()
+            .unwrap();
+        asset.name = "different display name".into();
+        asset.path = original.with_extension("JPG").to_str().unwrap().to_owned();
+        ctx.catalog().update_asset(&asset).unwrap();
+        let moved = other.join("saved.jpg");
+        std::fs::rename(&original, &moved).unwrap();
+        let result = command(&mut ctx, action);
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("catalogued original"));
+        assert!(!original.exists());
+        std::fs::rename(moved, &original).unwrap();
+    }
+}

@@ -188,12 +188,15 @@ ID when requesting later pages. A CLI recovery sequence is:
 icatalog sync-resolve local.icatalog --action list --page 0 --page-size 50
 icatalog sync-resolve local.icatalog --action show --session-id SESSION --key 'asset:UID'
 icatalog sync-resolve local.icatalog --action choose --session-id SESSION --key 'asset:UID' --field rating --choice local
-icatalog sync-resolve local.icatalog --action apply --session-id SESSION --url https://nas:8443
+icatalog sync-resolve local.icatalog --action apply --session-id UPDATED_SESSION --url https://nas:8443
 ```
 
 Supply the required `--token-file` and optional `--ca-file` to `apply` when
-the server uses authentication or a private CA. Use the session ID printed by
-`list`; `--page` can be incremented to inspect later pages.
+the server uses authentication or a private CA. Start with the ID from
+`list`. Use the ID printed by each `choose` for the next action, including
+later pages. A changed choice anywhere in the journal changes the ID (D184).
+If the ID is stale, reload and review the saved choices. Use an updated
+client for Apply. Older clients cannot detect a stale review.
 
 For an interrupted staged replacement, inspect status and explicitly resume
 the verified local recovery:

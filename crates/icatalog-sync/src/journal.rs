@@ -566,7 +566,7 @@ pub(crate) fn choose(
     key: &str,
     field: &str,
     choice: &str,
-) -> Result<()> {
+) -> Result<String> {
     if key.is_empty()
         || key.len() > MAX_CONFLICT_KEY_BYTES
         || field.is_empty()
@@ -608,9 +608,21 @@ pub(crate) fn choose(
             "choose Accept server deletion for this asset".into(),
         ));
     }
+    if conflict
+        .choices
+        .iter()
+        .any(|(name, value)| name == field && value == choice)
+    {
+        return Ok(session.to_owned());
+    }
     tx.execute("INSERT INTO sync_choice(key,field,choice) VALUES(?1,?2,?3) ON CONFLICT(key,field) DO UPDATE SET choice=excluded.choice", params![key,field,choice])?;
+    // Return only the review we just saved, even if another process commits
+    // a different choice as soon as this writer releases its lock.
+    drop(current);
+    let saved = session_id_from(&tx, &id, &conflicts_from(&tx)?)?
+        .ok_or_else(|| SyncError::Integrity("missing conflict session after choice".into()))?;
     tx.commit()?;
-    Ok(())
+    Ok(saved)
 }
 
 pub(crate) fn clear_conflicts(ctx: &Context) -> Result<()> {
@@ -631,14 +643,19 @@ fn clear_records(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn session_id(ctx: &Context) -> Result<Option<String>> {
+    Ok(review(ctx)?.0)
+}
+
+/// The ID and all displayed decisions must come from one journal snapshot.
+pub(crate) fn review(ctx: &Context) -> Result<(Option<String>, Vec<StoredConflict>)> {
     if !companion_exists(ctx)? {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     }
     let id = catalogue_id(ctx)?;
     let conn = open_read(ctx)?;
     let tx = conn.unchecked_transaction()?;
     let conflicts = conflicts_from(&tx)?;
-    session_id_from(&tx, &id, &conflicts)
+    Ok((session_id_from(&tx, &id, &conflicts)?, conflicts))
 }
 
 fn catalogue_id(ctx: &Context) -> Result<String> {
@@ -650,6 +667,38 @@ fn catalogue_id(ctx: &Context) -> Result<String> {
 }
 
 fn session_id_from(
+    conn: &Connection,
+    catalogue_id: &str,
+    conflicts: &[StoredConflict],
+) -> Result<Option<String>> {
+    let session = stored_session_id(conn, catalogue_id, conflicts)?;
+    let Some(id) = session.as_deref() else {
+        return Ok(None);
+    };
+    if conflicts.iter().all(|conflict| conflict.choices.is_empty()) {
+        return Ok(session);
+    }
+    // Bind the durable session to the choices on every page, including
+    // choices saved by older clients. conflicts_from orders by key and field.
+    let mut digest = Sha256::new();
+    digest.update(b"icatalog-conflict-review-v1");
+    let mut add = |text: &str| {
+        digest.update((text.len() as u64).to_le_bytes());
+        digest.update(text.as_bytes());
+    };
+    add(catalogue_id);
+    add(id);
+    for conflict in conflicts {
+        for (field, choice) in &conflict.choices {
+            add(&conflict.key);
+            add(field);
+            add(choice);
+        }
+    }
+    Ok(Some(format!("review-{:x}", digest.finalize())))
+}
+
+fn stored_session_id(
     conn: &Connection,
     catalogue_id: &str,
     conflicts: &[StoredConflict],
@@ -1208,10 +1257,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ctx = resolution_context(dir.path());
         let session = publish_conflict(&ctx, 2);
-        choose(&ctx, &session, "asset:one", "rating", "local").unwrap();
+        let reviewed_session = choose(&ctx, &session, "asset:one", "rating", "local").unwrap();
+        assert_ne!(reviewed_session, session);
+        assert_eq!(
+            choose(&ctx, &reviewed_session, "asset:one", "rating", "local").unwrap(),
+            reviewed_session
+        );
         let reviewed = conflicts(&ctx).unwrap();
         let other = Context::open_existing(ctx.path()).unwrap();
-        choose(&other, &session, "asset:one", "rating", "server").unwrap();
+        let session = choose(&other, &reviewed_session, "asset:one", "rating", "server").unwrap();
+        assert_ne!(session, reviewed_session);
         let error = prepare_resolution(
             &ctx,
             &session,

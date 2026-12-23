@@ -241,7 +241,7 @@ impl Command for SyncResolve {
                 name: "session-id",
                 required: false,
                 positional: false,
-                doc: "active conflict session identifier returned by list",
+                doc: "current conflict session ID from list or the most recent choose result",
             },
             ParamSpec {
                 name: "page",
@@ -271,10 +271,6 @@ impl Command for SyncResolve {
     fn run(&self, ctx: &mut Context, params: &Params) -> EngineResult<Outcome> {
         match params.require("action")? {
             "list" => {
-                let session = crate::journal::session_id(ctx)?;
-                if let Some(supplied) = params.get("session-id") {
-                    crate::journal::validate_session_id(supplied, session.as_deref())?;
-                }
                 let page = parse_page(params.get("page"), 0)?;
                 let page_size = parse_page(params.get("page-size"), 50)?;
                 if page_size == 0 || page_size > 200 {
@@ -282,46 +278,23 @@ impl Command for SyncResolve {
                         "page-size must be between 1 and 200".into(),
                     ));
                 }
-                let mut all = journal_conflicts(ctx)?;
-                let total = all.len();
-                let start = page
-                    .checked_mul(page_size)
-                    .ok_or_else(|| EngineError::BadParam("page offset is too large".into()))?;
-                let conflicts = if start >= total {
-                    Vec::new()
-                } else {
-                    all.drain(start..total.min(start.saturating_add(page_size)))
-                        .collect()
-                };
-                Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
-                    ctx,
-                    session.as_deref(),
-                    conflicts,
-                    false,
-                    page,
-                    page_size,
-                    total,
-                )?)))
-            }
-            "show" => {
-                validate_action_session(ctx, params)?;
-                let key = params.require("key")?;
-                let mut conflicts = journal_conflicts(ctx)?;
-                conflicts.retain(|item| item.key == key);
-                if conflicts.is_empty() {
-                    return Err(EngineError::BadParam("unknown sync conflict key".into()));
-                }
-                let total = conflicts.len();
                 Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
                     ctx,
                     params.get("session-id"),
-                    conflicts,
+                    None,
                     false,
-                    0,
-                    1,
-                    total,
+                    page,
+                    page_size,
                 )?)))
             }
+            "show" => Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
+                ctx,
+                Some(params.require("session-id")?),
+                Some(params.require("key")?),
+                false,
+                0,
+                1,
+            )?))),
             "choose" => {
                 validate_action_session(ctx, params)?;
                 let session = params.require("session-id")?;
@@ -356,20 +329,14 @@ impl Command for SyncResolve {
                         "combined is available only for keyword or manual membership sets".into(),
                     ));
                 }
-                crate::journal::choose(ctx, session, key, field, choice)?;
-                let conflicts: Vec<_> = journal_conflicts(ctx)?
-                    .into_iter()
-                    .filter(|item| item.key == key)
-                    .collect();
-                let total = conflicts.len();
+                let saved = crate::journal::choose(ctx, session, key, field, choice)?;
                 Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
                     ctx,
-                    Some(session),
-                    conflicts,
+                    Some(&saved),
+                    Some(key),
                     false,
                     0,
                     1,
-                    total,
                 )?)))
             }
             "apply" => apply_conflict_choices(ctx, params),
@@ -380,13 +347,7 @@ impl Command for SyncResolve {
                     ));
                 }
                 let recovered = client::recover_staged_snapshot(ctx)?;
-                let session = crate::journal::session_id(ctx)?;
-                let mut all = journal_conflicts(ctx)?;
-                let total = all.len();
-                let page_size = 50;
-                all.truncate(page_size);
-                let mut result =
-                    resolve_result(ctx, session.as_deref(), all, false, 0, page_size, total)?;
+                let mut result = resolve_result(ctx, None, None, false, 0, 50)?;
                 result.recovered = recovered;
                 Ok(Outcome::Sync(SyncOutcome::Resolve(result)))
             }
@@ -414,20 +375,34 @@ fn parse_page(raw: Option<&str>, default: usize) -> EngineResult<usize> {
 
 fn resolve_result(
     ctx: &Context,
-    reviewed_session: Option<&str>,
-    conflicts: Vec<SyncConflict>,
+    expected_session: Option<&str>,
+    key: Option<&str>,
     applied: bool,
     page: usize,
     page_size: usize,
-    total_conflicts: usize,
 ) -> EngineResult<SyncResolveResult> {
-    let all_choices_made = journal_conflicts(ctx)?
+    let (session_id, stored) = journal::review(ctx)?;
+    if let Some(expected) = expected_session {
+        journal::validate_session_id(expected, session_id.as_deref())?;
+    }
+    let mut all = display_conflicts(ctx, stored)?;
+    let all_choices_made = all
         .iter()
         .all(|conflict| conflict.fields.iter().all(|field| field.choice.is_some()));
+    if let Some(key) = key {
+        all.retain(|item| item.key == key);
+        if all.is_empty() {
+            return Err(EngineError::BadParam("unknown sync conflict key".into()));
+        }
+    }
+    let total_conflicts = all.len();
+    let start = page
+        .checked_mul(page_size)
+        .ok_or_else(|| EngineError::BadParam("page offset is too large".into()))?;
+    let conflicts = all.into_iter().skip(start).take(page_size).collect();
     let recovery_backup = crate::journal::recovery_backup(ctx)?;
     let recovery_phase = crate::journal::recovery_phase(ctx)?;
-    let session_id = crate::journal::session_id(ctx)?;
-    if session_id.as_deref() != reviewed_session || (session_id.is_none() && total_conflicts != 0) {
+    if crate::journal::session_id(ctx)? != session_id {
         return Err(EngineError::Unsupported(
             "conflict session changed; refresh the conflict list before continuing".into(),
         ));
@@ -471,20 +446,7 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
     journal::mark_applied(ctx, params.require("session-id")?)?;
     match client::sync_once_with_requirement(ctx, &transport, &base, true) {
         Ok(report) => {
-            let session = crate::journal::session_id(ctx)?;
-            let mut conflicts = journal_conflicts(ctx)?;
-            let total = conflicts.len();
-            let page_size = 50;
-            conflicts.truncate(page_size);
-            let mut result = resolve_result(
-                ctx,
-                session.as_deref(),
-                conflicts,
-                report.conflicts.is_empty(),
-                0,
-                page_size,
-                total,
-            )?;
+            let mut result = resolve_result(ctx, None, None, report.conflicts.is_empty(), 0, 50)?;
             if result.applied && deleted_asset_backup.is_some() {
                 result.recovery_backup = deleted_asset_backup;
             }
@@ -820,7 +782,13 @@ fn pending_entity(change: &crate::delta::Change) -> SyncEntity {
 }
 
 pub(crate) fn journal_conflicts(ctx: &Context) -> EngineResult<Vec<SyncConflict>> {
-    let stored = crate::journal::conflicts(ctx)?;
+    display_conflicts(ctx, crate::journal::conflicts(ctx)?)
+}
+
+fn display_conflicts(
+    ctx: &Context,
+    stored: Vec<journal::StoredConflict>,
+) -> EngineResult<Vec<SyncConflict>> {
     let mut out = Vec::new();
     for item in stored {
         let mut fields = Vec::new();

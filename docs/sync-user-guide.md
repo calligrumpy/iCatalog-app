@@ -422,15 +422,15 @@ For CLI recovery, start with a page of conflicts:
 icatalog sync-resolve Library.icatalog --action list --page 0 --page-size 50
 ```
 
-The output includes a session ID, total and page counts, readable asset/Collection names, differing local/server values, saved choices, and shared fields. Request `--page 0` for the first page, displayed as page 1. The default `--page-size` is 50 and it accepts 1–200. Use that session ID with each later action:
+The output includes a session ID, total and page counts, readable asset/Collection names, differing local/server values, saved choices, and shared fields. Request `--page 0` for the first page, displayed as page 1. The default `--page-size` is 50 and it accepts 1–200. Start with that ID. After each `choose`, use the ID it prints for the next command.
 
 ```sh
 icatalog sync-resolve Library.icatalog --action show --session-id SESSION --key 'asset:UID'
 icatalog sync-resolve Library.icatalog --action choose --session-id SESSION --key 'asset:UID' --field rating --choice local
-icatalog sync-resolve Library.icatalog --action apply --session-id SESSION --url https://nas:8443
+icatalog sync-resolve Library.icatalog --action apply --session-id UPDATED_SESSION --url https://nas:8443
 ```
 
-Use `--action choose` for every differing field, with `--choice local`, `server` or `combined` where offered. The combined choice is supported for keyword and manual member sets. Later `list` pages can include the same `--session-id`. Stale session IDs are rejected. `apply` also accepts `--token-file` and `--ca-file`, applies all saved choices transactionally and immediately retries sync. The journal is stored in `<catalogue>.sync-state.sqlite` and remains available after a failed attempt. Replacing the current copy with a stale backup can reproduce the same conflict.
+Use `--action choose` for every differing field, with `--choice local`, `server` or `combined` where offered. The combined choice is supported for keyword and manual member sets. Include the latest `--session-id` for later pages. If another editor changes a choice, reload the list and review all saved choices before applying. `apply` also accepts `--token-file` and `--ca-file`, applies all saved choices transactionally and immediately retries sync. The journal is stored in `<catalogue>.sync-state.sqlite` and remains available after a failed attempt. Replacing the current copy with a stale backup can reproduce the same conflict.
 
 If the server removed an asset you edited offline, review the saved rating,
 category and keywords alongside the backup path. Choose **Accept server deletion**

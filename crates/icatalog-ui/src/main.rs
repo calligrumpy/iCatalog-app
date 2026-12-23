@@ -1725,6 +1725,10 @@ impl App {
             return;
         }
         let reload_page = self.recovery_phase.as_deref() != Some("applying");
+        if reload_page {
+            // Reopening starts a fresh review, including choices saved elsewhere.
+            self.recovery_session_id = None;
+        }
         let page = self.recovery_page;
         self.conflict_dialog = Some(sync_ui::ConflictDialog {
             conflicts: if reload_page {
@@ -2095,9 +2099,11 @@ impl App {
                                 value.choice = Some(choice);
                             }
                         }
+                        dialog.session_id = resolved.session_id.clone();
                         dialog.all_choices_made = resolved.all_choices_made;
                         dialog.error = None;
                     }
+                    self.recovery_session_id = resolved.session_id;
                     self.recovery_all_choices_made = resolved.all_choices_made;
                 }
                 Ok(outcome) => {

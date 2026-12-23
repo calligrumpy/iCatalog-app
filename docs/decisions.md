@@ -2339,3 +2339,11 @@ The server encodes the complete post-edit baseline under the transaction
 that applies an upload. If independent edits together exceed a sync limit,
 roll back the batch and its generation changes. Clones and downloads use
 the same encoder.
+
+## D184 — Bind conflict actions to the reviewed choices (2026-12-23)
+
+Derive the current session ID from the durable journal session and all saved
+choices. Read the ID and displayed values together. Verify the ID under the
+writer lock before changing choices or preparing Apply. Return the resulting
+ID from Choose and retain it in the desktop dialog. Existing journals need
+no migration and the HTTP protocol is unchanged.

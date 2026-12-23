@@ -993,7 +993,7 @@ fn grouped_rules_round_trip_and_conflict_choices_survive_restart() {
     assert!(
         matches!(&rules_field.server, icatalog_engine::SyncValue::Rules(rules) if rules.summary.contains("AND") && rules.summary.contains("OR"))
     );
-    let session = listed.session_id.clone();
+    let initial = listed.session_id.clone();
     let backup = Context::open_existing(report.backup.unwrap()).unwrap();
     assert_eq!(
         backup.catalog().smart_rules(2).unwrap(),
@@ -1009,7 +1009,7 @@ fn grouped_rules_round_trip_and_conflict_choices_survive_restart() {
             ("choice", "server"),
         ],
     );
-    sync_command(
+    let chosen = sync_command(
         &mut b,
         "sync-resolve",
         &[
@@ -1019,6 +1019,11 @@ fn grouped_rules_round_trip_and_conflict_choices_survive_restart() {
             ("choice", "local"),
         ],
     );
+    let Outcome::Sync(SyncOutcome::Resolve(chosen)) = chosen else {
+        panic!("expected saved choice")
+    };
+    let session = chosen.session_id;
+    assert_ne!(session, initial);
     let path = b.path().to_owned();
     drop(b);
     let mut b = Context::open_existing(path).unwrap();
@@ -1685,6 +1690,112 @@ fn resolver_list_is_paginated_and_stale_session_ids_are_rejected() {
     let error = icatalog_sync::dispatch_guarded(&mut b, "sync-resolve", &list).unwrap_err();
     assert!(error.to_string().contains("recovery backup is unavailable"));
     assert_eq!(std::fs::read(b.path()).unwrap(), local_bytes);
+}
+
+#[test]
+fn stale_apply_preserves_server_collection_after_another_controller_changes_a_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, url) = seed(dir.path());
+    let mut local = replica(&server, "deleting.sqlite", &url);
+    let mut canonical = Context::open_existing(&server).unwrap();
+    command(
+        &mut canonical,
+        "collection",
+        &[("action", "rename"), ("id", "1"), ("name", "New name")],
+    );
+    command(&mut canonical, "edit", &[("id", "1"), ("rating", "5")]);
+    command(
+        &mut local,
+        "collection",
+        &[("action", "delete"), ("id", "1")],
+    );
+    command(&mut local, "edit", &[("id", "1"), ("rating", "2")]);
+    let report = sync(&mut local, &url);
+    assert_eq!(report.conflicts.len(), 2);
+    let backup = report.backup.unwrap();
+    let draft = std::fs::read(&backup).unwrap();
+    let key = format!(
+        "collection:{}",
+        canonical
+            .catalog()
+            .collection_uid_by_id(1)
+            .unwrap()
+            .unwrap()
+    );
+    sync_command(
+        &mut local,
+        "sync-resolve",
+        &[
+            ("action", "choose"),
+            ("key", &key),
+            ("field", "existence"),
+            ("choice", "server"),
+        ],
+    );
+    sync_command(
+        &mut local,
+        "sync-resolve",
+        &[
+            ("action", "choose"),
+            ("key", "asset:one"),
+            ("field", "rating"),
+            ("choice", "server"),
+        ],
+    );
+    let reviewed = resolve(&mut local, &[("action", "list"), ("page-size", "1")]).unwrap();
+    assert_eq!(reviewed.conflicts[0].key, "asset:one");
+    assert!(reviewed.all_choices_made);
+    let session = reviewed.session_id.unwrap();
+    let mut other = Context::open_existing(local.path()).unwrap();
+    let changed = resolve(
+        &mut other,
+        &[
+            ("action", "choose"),
+            ("session-id", &session),
+            ("key", &key),
+            ("field", "existence"),
+            ("choice", "local"),
+        ],
+    )
+    .unwrap();
+    assert_ne!(changed.session_id.as_deref(), Some(session.as_str()));
+    for request in [
+        vec![
+            ("action", "list"),
+            ("session-id", &session),
+            ("page", "1"),
+            ("page-size", "1"),
+        ],
+        vec![
+            ("action", "choose"),
+            ("session-id", &session),
+            ("key", "asset:one"),
+            ("field", "rating"),
+            ("choice", "local"),
+        ],
+        vec![("action", "apply"), ("session-id", &session), ("url", &url)],
+    ] {
+        let error = resolve(&mut local, &request).unwrap_err();
+        assert!(error.to_string().contains("session changed"), "{error}");
+    }
+    for ctx in [&local, &canonical] {
+        assert_eq!(
+            ctx.catalog().collection(1).unwrap().unwrap().name,
+            "New name"
+        );
+        assert_eq!(ctx.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    }
+    assert_eq!(std::fs::read(backup).unwrap(), draft);
+    let latest = resolve(&mut local, &[("action", "list")]).unwrap();
+    assert_eq!(latest.session_id, changed.session_id);
+    assert_eq!(
+        latest.conflicts[0].fields[0].choice,
+        Some(SyncChoice::Server)
+    );
+    assert_eq!(
+        latest.conflicts[1].fields[0].choice,
+        Some(SyncChoice::Local)
+    );
 }
 
 #[test]
@@ -2788,6 +2899,12 @@ fn canonical_source_changes_replicate_and_removal_preserves_a_conflicting_edit()
         Some(SyncChoice::Server)
     );
     assert!(chosen.all_choices_made);
+    let session = chosen.session_id.unwrap();
+    let apply = [
+        ("action", "apply"),
+        ("session-id", session.as_str()),
+        ("url", &url),
+    ];
 
     // A structurally valid backup of the same catalogue is insufficient if it
     // lacks the reviewed annotation draft.
@@ -2855,7 +2972,7 @@ fn offline_edit_cannot_overwrite_a_reimported_asset_at_the_same_revision() {
         .unwrap()
         .session_id
         .unwrap();
-    resolve(
+    let session = resolve(
         &mut local,
         &[
             ("action", "choose"),
@@ -2865,6 +2982,8 @@ fn offline_edit_cannot_overwrite_a_reimported_asset_at_the_same_revision() {
             ("choice", "server"),
         ],
     )
+    .unwrap()
+    .session_id
     .unwrap();
     assert!(
         resolve(
@@ -2921,30 +3040,57 @@ fn deleted_asset_and_annotation_conflicts_finish_together_after_an_offline_apply
         .unwrap()
         .key
         .clone();
-    let session = listed.session_id.unwrap();
-    let choose = |context: &mut Context, key: &str, field: &str, choice: &str| {
-        resolve(
-            context,
-            &[
-                ("action", "choose"),
-                ("session-id", &session),
-                ("key", key),
-                ("field", field),
-                ("choice", choice),
-            ],
-        )
-        .unwrap()
-    };
-    assert!(!choose(&mut local, "asset:one", "existence", "server").all_choices_made);
-    assert!(!choose(&mut local, "asset:two", "rating", "local").all_choices_made);
-    assert!(choose(&mut local, &collection_key, "members", "local").all_choices_made);
+    let mut session = listed.session_id.unwrap();
+    let choose =
+        |session: &mut String, context: &mut Context, key: &str, field: &str, choice: &str| {
+            let saved = resolve(
+                context,
+                &[
+                    ("action", "choose"),
+                    ("session-id", session),
+                    ("key", key),
+                    ("field", field),
+                    ("choice", choice),
+                ],
+            )
+            .unwrap();
+            *session = saved.session_id.unwrap();
+            saved.all_choices_made
+        };
+    assert!(!choose(
+        &mut session,
+        &mut local,
+        "asset:one",
+        "existence",
+        "server"
+    ));
+    assert!(!choose(
+        &mut session,
+        &mut local,
+        "asset:two",
+        "rating",
+        "local"
+    ));
+    assert!(choose(
+        &mut session,
+        &mut local,
+        &collection_key,
+        "members",
+        "local"
+    ));
     assert!(resolve(
         &mut local,
         &[("action", "apply"), ("session-id", &session), ("url", &url)]
     )
     .is_err());
     assert_eq!(local.catalog().annotation(2).unwrap().unwrap().rating, 4);
-    assert!(choose(&mut local, &collection_key, "members", "server").all_choices_made);
+    assert!(choose(
+        &mut session,
+        &mut local,
+        &collection_key,
+        "members",
+        "server"
+    ));
     assert!(resolve(
         &mut local,
         &[

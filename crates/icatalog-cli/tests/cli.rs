@@ -1002,7 +1002,7 @@ fn cli_reviews_and_accepts_server_asset_deletion() {
         .lines()
         .find_map(|line| line.strip_prefix("Recovery backup: "))
         .unwrap();
-    run(&[
+    let chosen = run(&[
         "sync-resolve",
         name,
         "--action",
@@ -1016,13 +1016,18 @@ fn cli_reviews_and_accepts_server_asset_deletion() {
         "--choice",
         "server",
     ]);
+    let updated = chosen
+        .lines()
+        .find_map(|line| line.strip_prefix("Session: ")?.split_whitespace().next())
+        .unwrap();
+    assert_ne!(session, updated);
     let applied = run(&[
         "sync-resolve",
         name,
         "--action",
         "apply",
         "--session-id",
-        session,
+        updated,
         "--url",
         &url,
     ]);

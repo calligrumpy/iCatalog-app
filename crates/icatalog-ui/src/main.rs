@@ -421,6 +421,7 @@ struct App {
     selection: selection::AssetSelection,
     asset_menu: Option<AssetMenuTarget>,
     pending_asset_selection: Option<selection::SelectedUids>,
+    pending_collection_selection: Option<Vec<String>>,
     marquee: Option<selection::Marquee>,
     textures: HashMap<i64, egui::TextureHandle>,
     thumbnail_signatures: HashMap<i64, Option<(String, Option<i64>)>>,
@@ -916,6 +917,7 @@ impl App {
             selection: selection::AssetSelection::default(),
             asset_menu: None,
             pending_asset_selection: None,
+            pending_collection_selection: None,
             marquee: None,
             textures: HashMap::new(),
             thumbnail_signatures: HashMap::new(),
@@ -1069,6 +1071,41 @@ impl App {
         }
     }
 
+    // Capture the displayed rows. A second local client may already have
+    // reused a selected numeric ID since the sidebar was populated.
+    fn selected_collection_uids(&self) -> Option<Vec<String>> {
+        let FolderSelection::Collections(ids) = &self.folder_sel else {
+            return None;
+        };
+        let displayed: HashMap<_, _> = self.collections.iter().map(|c| (c.id, &c.uid)).collect();
+        Some(
+            ids.iter()
+                .filter_map(|id| displayed.get(id).copied().cloned())
+                .collect(),
+        )
+    }
+
+    fn refreshed_scope(&self, collections: &[Collection]) -> FolderSelection {
+        let Some(uids) = self
+            .pending_collection_selection
+            .clone()
+            .or_else(|| self.selected_collection_uids())
+        else {
+            return self.folder_sel.clone();
+        };
+        // Keep selection order when a rename changes the sidebar sort order.
+        let current: HashMap<_, _> = collections.iter().map(|c| (&c.uid, c.id)).collect();
+        let ids: Vec<_> = uids
+            .iter()
+            .filter_map(|uid| current.get(uid).copied())
+            .collect();
+        if ids.is_empty() {
+            FolderSelection::All
+        } else {
+            FolderSelection::Collections(ids)
+        }
+    }
+
     fn try_refresh(&mut self) -> icatalog_engine::Result<()> {
         let search = self.search.trim();
         self.refresh_with_query((!search.is_empty()).then(|| search.to_owned()))
@@ -1091,6 +1128,14 @@ impl App {
         if !cache_matches_edit {
             self.validate_thumbnail_cache()?;
         }
+        // Resolve displayed Collection UIDs and read their members in one
+        // snapshot. Another client can delete and reuse an ID between reads.
+        let snapshot = self
+            .ctx
+            .catalog()
+            .connection()
+            .unchecked_transaction()
+            .map_err(icatalog_catalog::CatalogError::from)?;
         let folders = self.ctx.catalog().all_folders()?;
         let sources = self.ctx.catalog().all_sources()?;
         let collections = self.ctx.catalog().all_collections()?;
@@ -1100,7 +1145,8 @@ impl App {
             .collection_asset_counts()?
             .into_iter()
             .collect();
-        let source_ids = match &self.folder_sel {
+        let scope = self.refreshed_scope(&collections);
+        let source_ids = match &scope {
             FolderSelection::Device(device) => Some(
                 sources
                     .iter()
@@ -1111,16 +1157,16 @@ impl App {
             _ => None,
         };
         let q = AssetQuery {
-            collection_ids: match &self.folder_sel {
+            collection_ids: match &scope {
                 FolderSelection::Collections(ids) => Some(ids.clone()),
                 _ => None,
             },
-            folder_id: match &self.folder_sel {
+            folder_id: match &scope {
                 FolderSelection::Folder(fid) => Some(*fid),
                 _ => None,
             },
             folder_recursive: true,
-            folder_id_null: match &self.folder_sel {
+            folder_id_null: match &scope {
                 FolderSelection::Unassigned => Some(true),
                 _ => None,
             },
@@ -1144,6 +1190,27 @@ impl App {
                 PAGE_SIZE,
             )?;
         }
+        snapshot
+            .commit()
+            .map_err(icatalog_catalog::CatalogError::from)?;
+        self.pending_collection_selection = None;
+        if scope != self.folder_sel {
+            self.pending_collection_toggle = None;
+        }
+        self.folder_sel = scope;
+        // Ctrl-click can leave the range anchor outside the selected set.
+        self.collection_anchor = self.collection_anchor.filter(|id| {
+            matches!(self.folder_sel, FolderSelection::Collections(_))
+                && self
+                    .collections
+                    .iter()
+                    .find(|c| c.id == *id)
+                    .is_some_and(|old| {
+                        collections
+                            .iter()
+                            .any(|new| new.id == old.id && new.uid == old.uid)
+                    })
+        });
         let selected = self
             .pending_asset_selection
             .take()

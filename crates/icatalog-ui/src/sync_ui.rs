@@ -805,22 +805,6 @@ impl App {
         }
     }
 
-    // Capture the displayed rows. A second local client may already have
-    // reused a selected numeric ID since the sidebar was populated.
-    fn selected_collection_uids(&self) -> Option<Vec<String>> {
-        let FolderSelection::Collections(ids) = &self.folder_sel else {
-            return None;
-        };
-        let selected: std::collections::HashSet<_> = ids.iter().copied().collect();
-        Some(
-            self.collections
-                .iter()
-                .filter(|collection| selected.contains(&collection.id))
-                .map(|collection| collection.uid.clone())
-                .collect(),
-        )
-    }
-
     pub(super) fn start_sync_recovery(&mut self) {
         if self.worker.is_some() || !self.recovery_pending {
             return;
@@ -881,22 +865,7 @@ impl App {
                     }
                     if let Some(uids) = self.recovery_selected_collections.take() {
                         self.collection_anchor = None;
-                        let mut ids = Vec::new();
-                        for uid in uids {
-                            match self.ctx.catalog().collection_id_by_uid(&uid) {
-                                Ok(Some(id)) => ids.push(id),
-                                Ok(None) => {}
-                                Err(error) => {
-                                    self.status =
-                                        format!("Cannot restore Collection selection: {error}")
-                                }
-                            }
-                        }
-                        self.folder_sel = if ids.is_empty() {
-                            FolderSelection::All
-                        } else {
-                            FolderSelection::Collections(ids)
-                        };
+                        self.pending_collection_selection = Some(uids);
                     }
                     self.refresh_sync_latch();
                     if self.recovery_pending || !self.recovery_conflicts.is_empty() {
@@ -1283,26 +1252,8 @@ impl App {
             Err(error) => error.to_string(),
         };
         if let Some(uids) = job.selected_collections {
-            // Local numeric Collection ids can change when concurrent creations
-            // are reconciled. Keep the selected identity, never a reused row id.
-            let restored = (|| -> icatalog_engine::Result<Vec<i64>> {
-                let mut ids = Vec::new();
-                for uid in uids {
-                    if let Some(id) = self.ctx.catalog().collection_id_by_uid(&uid)? {
-                        ids.push(id);
-                    }
-                }
-                Ok(ids)
-            })();
             self.collection_anchor = None;
-            self.folder_sel = match restored {
-                Ok(ids) if !ids.is_empty() => FolderSelection::Collections(ids),
-                Ok(_) => FolderSelection::All,
-                Err(error) => {
-                    message.push_str(&format!("\nCannot restore Collection selection: {error}"));
-                    FolderSelection::All
-                }
-            };
+            self.pending_collection_selection = Some(uids);
         }
         // Remember sync attempts too, including offline deferrals, for retry.
         // A failed clone never changes the current catalogue's connection.

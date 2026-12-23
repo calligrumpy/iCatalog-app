@@ -432,9 +432,12 @@ The modal retains inputs on errors and shows the complete command output, includ
 
 ## 13. Desktop sync checks and recovery (D99)
 
-Ordinary Sync, Apply choices and sync, and staged recovery restore selected
-Collections by the UIDs displayed before the operation (D186). A replacement
-that reuses a local row number cannot inherit that selection.
+Every browser refresh restores selected Collections by the UIDs displayed
+before the operation, including Sync, Apply choices and sync, and staged
+recovery (D186, D197). The sidebar and asset query share a SQLite read
+transaction. Vanished Collections drop out of the filter, falling back to
+all assets when none survive. A replacement that reuses a local row number
+cannot inherit the selection or a Shift-click range anchor.
 
 L3 exposes typed check, sync and conflict-resolution outcomes to the desktop
 without changing HTTP protocol v2. `sync-check` is read-only against the

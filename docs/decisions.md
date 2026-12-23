@@ -2405,6 +2405,13 @@ A changed or empty selection exposes the read-only keyword text, Copy
 keyword and Discard draft in the footer even with Details hidden. Only
 the original selection can submit the draft.
 
+## D197 — Restore Collection filters in the refresh snapshot (2026-12-23)
+
+Resolve the displayed or pre-sync Collection UIDs in the same SQLite
+snapshot as the membership query. Keep surviving selections in their
+original order, return to All when none remain and clear range anchors
+whose rows disappeared or changed identity.
+
 ## D199 — Reject ambiguous original paths (2026-12-23)
 
 Original, Refresh and new preview generation require an absolute local path

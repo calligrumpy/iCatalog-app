@@ -2212,6 +2212,59 @@ fn interaction_selected_collection_toggles_off_and_preserves_search() {
 }
 
 #[test]
+fn search_drops_reused_collection_ids_and_range_anchors() {
+    for multiple in [false, true] {
+        let fixture = Fixture::new();
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        let cat = ctx.catalog();
+        let kept = cat.insert_collection("Keep").unwrap();
+        cat.add_to_collection(kept, 3).unwrap();
+        let id = cat.insert_collection("Favourites").unwrap();
+        cat.add_to_collection(id, 1).unwrap();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        if multiple {
+            h.get_by_label("Keep").click();
+            settle(&mut h);
+        }
+        h.get_by_label("Favourites")
+            .click_modifiers(egui::Modifiers {
+                ctrl: multiple,
+                ..Default::default()
+            });
+        settle(&mut h);
+        assert_eq!(h.state().collection_anchor, Some(id));
+        assert_eq!(h.state().assets[0].id, 1);
+        cat.delete_collection(id).unwrap();
+        let new = cat.insert_collection("Replacement").unwrap();
+        assert_eq!(id, new);
+        cat.add_to_collection(new, 2).unwrap();
+        h.get_by_label("Search name or path").click();
+        h.get_by_label("Search name or path").type_text("bmp");
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert_eq!(h.state().collection_anchor, None);
+        let ids: Vec<_> = h.state().assets.iter().map(|a| a.id).collect();
+        if multiple {
+            assert_eq!(
+                h.state().folder_sel,
+                FolderSelection::Collections(vec![kept])
+            );
+            assert_eq!(ids, [3]);
+        } else {
+            assert_eq!(h.state().folder_sel, FolderSelection::All);
+            assert_eq!(ids, [1, 2, 3]);
+        }
+        h.get_by_label("Keep")
+            .click_modifiers(egui::Modifiers::SHIFT);
+        settle(&mut h);
+        assert_eq!(
+            h.state().folder_sel,
+            FolderSelection::Collections(vec![kept])
+        );
+    }
+}
+
+#[test]
 fn interaction_collections_shift_ranges_ctrl_command_toggles_and_search() {
     let shift = egui::Modifiers {
         shift: true,

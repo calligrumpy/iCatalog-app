@@ -2368,3 +2368,11 @@ During a writable open with a sync companion, inspect both existing files
 using SQLite connections that permit automatic rollback of hot journals.
 These probes never create or migrate databases. Keep the retained handle
 read-only when migration is deferred. Explicit read-only opens stay read-only.
+
+## D188 — Recheck the reviewed Collection before saving (2026-12-23)
+
+The desktop supplies the displayed UID and original name when renaming a
+Collection. Edit Rules also supplies the original Smart rules. Compare these
+values under the command transaction before writing either field. Compare
+canonical expressions so equivalent stored representations remain editable.
+Keep the draft open if the check fails.

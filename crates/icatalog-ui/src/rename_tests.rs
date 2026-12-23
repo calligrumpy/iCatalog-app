@@ -426,3 +426,55 @@ fn rename_invalid_text_failed_save_retry_and_pending_controls() {
     );
     assert_eq!(ctx.catalog().collection_assets(2).unwrap(), vec![1]);
 }
+
+#[test]
+fn stale_collection_dialogs_keep_the_draft_and_the_other_clients_changes() {
+    for (edit_rules, change_rules) in [(false, false), (true, false), (true, true)] {
+        let fixture = setup();
+        let mut h = double_click_harness(&fixture);
+        h.get_by_label("Picks (Smart)").click_secondary();
+        settle(&mut h);
+        h.get_by_label(if edit_rules {
+            "Edit Rules…"
+        } else {
+            "Rename…"
+        })
+        .click();
+        settle(&mut h);
+        h.get_by_label("Name").click();
+        h.get_by_label("Name").type_text("Draft");
+        settle(&mut h);
+        let draft = h.state().create_collection.as_ref().unwrap().name.clone();
+        assert!(draft.contains("Draft"));
+
+        let other = open_catalogue(&fixture.path()).unwrap();
+        let catalog = other.catalog();
+        if change_rules {
+            catalog
+                .set_smart_rules(
+                    2,
+                    &icatalog_catalog::SmartRules {
+                        text: Some("Blue".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        } else {
+            catalog.rename_collection(2, "Updated elsewhere").unwrap();
+        }
+        let expected = catalog.collection(2).unwrap().unwrap();
+        let generation = catalog.generation().unwrap();
+        h.get_by_label(if edit_rules { "Save" } else { "Rename" })
+            .click();
+        settle(&mut h);
+
+        let after = catalog.collection(2).unwrap().unwrap();
+        assert_eq!(after.name, expected.name);
+        assert_eq!(after.rules, expected.rules);
+        assert_eq!(catalog.generation().unwrap(), generation);
+        let dialog = h.state().create_collection.as_ref().unwrap();
+        assert_eq!(dialog.name, draft);
+        assert!(!dialog.pending);
+        assert!(dialog.error.is_some());
+    }
+}

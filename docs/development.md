@@ -425,6 +425,13 @@ task cli:run -- collection my.sqlite create-smart --name "Highly rated JPEGs" --
 ```
 
 Replace `SMART_ID` below with the ID printed by this `create-smart` command.
+The desktop checks the original name and UID before renaming and also
+checks the original rules before saving Edit Rules (D188). If another
+editor changed those values, the dialog keeps your draft. For the same
+checks in the CLI, use `--expected-uid` and `--expected-name` with `rename`
+or `set-rules`. With `set-rules`, pass the original `rules --output json`
+value as `--expected-rules-json`.
+
 Check the existing rules before editing. **`set-rules` replaces all rules**,
 so repeat any conditions you want to keep.
 

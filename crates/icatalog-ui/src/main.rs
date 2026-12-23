@@ -528,7 +528,7 @@ struct CreateCollectionDialog {
     smart: bool,
     editing_id: Option<i64>,
     rename_id: Option<i64>,
-    expected_uid: Option<String>,
+    reviewed: Option<Collection>,
     rules: smart_collection::RuleInputs,
     preview: smart_collection::RulePreview,
     error: Option<String>,
@@ -2599,17 +2599,11 @@ impl App {
                             double_clicked = Some(collection.id);
                             if let Some(rules) = &collection.rules {
                                 edit_rules = Some((
-                                    collection.id,
-                                    collection.uid.clone(),
-                                    collection.name.clone(),
-                                    rules.clone(),
+                                    collection.clone(),
+                                    smart_collection::RuleInputs::from_rules(rules),
                                 ));
                             } else {
-                                rename = Some((
-                                    collection.id,
-                                    collection.uid.clone(),
-                                    collection.name.clone(),
-                                ));
+                                rename = Some(collection.clone());
                             }
                         } else if row.clicked() {
                             clicked = Some((collection.id, ui.input(|input| input.modifiers)));
@@ -2620,11 +2614,7 @@ impl App {
                                 .add_enabled(enabled, egui::Button::new("Rename…"))
                                 .clicked()
                             {
-                                rename = Some((
-                                    collection.id,
-                                    collection.uid.clone(),
-                                    collection.name.clone(),
-                                ));
+                                rename = Some(collection.clone());
                                 ui.close();
                             }
                             if let Some(rules) = &collection.rules {
@@ -2633,10 +2623,8 @@ impl App {
                                     .clicked()
                                 {
                                     edit_rules = Some((
-                                        collection.id,
-                                        collection.uid.clone(),
-                                        collection.name.clone(),
-                                        rules.clone(),
+                                        collection.clone(),
+                                        smart_collection::RuleInputs::from_rules(rules),
                                     ));
                                     ui.close();
                                 }
@@ -2704,22 +2692,22 @@ impl App {
                 self.select_collection(id, modifiers);
             }
         }
-        if let Some((id, uid, name, rules)) = edit_rules {
+        if let Some((collection, rules)) = edit_rules {
             self.create_collection = Some(CreateCollectionDialog {
-                name,
+                name: collection.name.clone(),
                 smart: true,
-                editing_id: Some(id),
-                expected_uid: Some(uid),
-                rules: smart_collection::RuleInputs::from_rules(&rules),
+                editing_id: Some(collection.id),
+                rules,
+                reviewed: Some(collection),
                 ..Default::default()
             });
             self.set_menu_enabled(false);
         }
-        if let Some((id, uid, name)) = rename {
+        if let Some(collection) = rename {
             self.create_collection = Some(CreateCollectionDialog {
-                name,
-                rename_id: Some(id),
-                expected_uid: Some(uid),
+                name: collection.name.clone(),
+                rename_id: Some(collection.id),
+                reviewed: Some(collection),
                 focus_name: true,
                 ..Default::default()
             });
@@ -2908,8 +2896,22 @@ impl App {
             if dialog.smart {
                 dialog.rules.apply(&mut params);
             }
-            if let Some(uid) = &dialog.expected_uid {
-                params.set("expected-uid", uid);
+            if let Some(reviewed) = &dialog.reviewed {
+                params
+                    .set("expected-uid", &reviewed.uid)
+                    .set("expected-name", &reviewed.name);
+                if let (Some(_), Some(rules)) = (dialog.editing_id, &reviewed.rules) {
+                    match rules.to_json() {
+                        Ok(json) => {
+                            params.set("expected-rules-json", json);
+                        }
+                        Err(error) => {
+                            dialog.error =
+                                Some(format!("Cannot verify the original rules: {error}"));
+                            return;
+                        }
+                    }
+                }
             }
             self.run_command("collection", &params);
             if let Some(dialog) = &mut self.create_collection {

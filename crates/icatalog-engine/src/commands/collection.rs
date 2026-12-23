@@ -40,6 +40,18 @@ impl Command for Collection {
                 doc: "expected stable Collection UID for a selected Collection",
             },
             ParamSpec {
+                name: "expected-name",
+                required: false,
+                positional: false,
+                doc: "original Collection name for rename or set-rules, with expected-uid",
+            },
+            ParamSpec {
+                name: "expected-rules-json",
+                required: false,
+                positional: false,
+                doc: "original Smart rules for set-rules, with expected-uid",
+            },
+            ParamSpec {
                 name: "asset-uids",
                 required: false,
                 positional: false,
@@ -142,11 +154,11 @@ impl Command for Collection {
         let allowed: &[&str] = match action {
             "list" => &[],
             "create" => &["name"],
-            "rename" => &["id", "name", "expected-uid"],
+            "rename" => &["id", "name", "expected-uid", "expected-name"],
             "delete" => &["id", "expected-uid"],
             "create-smart" => &["name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json"],
             "preview-smart" => super::smart_collection::RULE_KEYS,
-            "set-rules" => &["id", "name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json", "expected-uid"],
+            "set-rules" => &["id", "name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json", "expected-uid", "expected-name", "expected-rules-json"],
             "rules" => &["id", "output"],
             "show" => &["id"],
             "add" | "remove" => &["id", "asset", "assets", "asset-uids", "expected-uid"],
@@ -163,6 +175,8 @@ impl Command for Collection {
             "assets",
             "output",
             "expected-uid",
+            "expected-name",
+            "expected-rules-json",
             "asset-uids",
         ]
         .into_iter()
@@ -174,12 +188,38 @@ impl Command for Collection {
                 )));
             }
         }
-        if matches!(action, "rename" | "set-rules") {
-            if let Some(uid) = params.get("expected-uid") {
-                let id = require_id(ctx, params, "id")?;
-                if ctx.catalog().collection_uid_by_id(id)?.as_deref() != Some(uid) {
+        if matches!(action, "rename" | "set-rules")
+            && ["expected-uid", "expected-name", "expected-rules-json"]
+                .iter()
+                .any(|key| params.get(key).is_some())
+        {
+            let uid = params.require("expected-uid")?;
+            let id = positive_id(params, "id")?;
+            let current = ctx
+                .catalog()
+                .collection(id)?
+                .ok_or_else(|| EngineError::BadParam(format!("no such collection: {id}")))?;
+            if current.uid != uid
+                || params
+                    .get("expected-name")
+                    .is_some_and(|name| name != current.name)
+            {
+                return Err(EngineError::BadParam(
+                    "selected collection changed; select it again".into(),
+                ));
+            }
+            if let Some(json) = params.get("expected-rules-json") {
+                let expected = icatalog_catalog::SmartRules::from_json(json)
+                    .map_err(|e| EngineError::BadParam(e.to_string()))?;
+                if current
+                    .rules
+                    .as_ref()
+                    .map(|r| r.canonical_expr())
+                    .transpose()?
+                    != Some(expected.canonical_expr()?)
+                {
                     return Err(EngineError::BadParam(
-                        "selected collection changed; select it again".into(),
+                        "Smart Collection rules changed; reopen the editor and review the new rules".into(),
                     ));
                 }
             }

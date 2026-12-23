@@ -34,6 +34,12 @@ impl Command for Edit {
                 doc: "JSON array of expected asset UIDs in selection order",
             },
             ParamSpec {
+                name: "expected-generation",
+                required: false,
+                positional: false,
+                doc: "reject the edit if the catalogue changed since review",
+            },
+            ParamSpec {
                 name: "rating",
                 required: false,
                 positional: false,
@@ -81,9 +87,18 @@ impl Command for Edit {
         is_initialised(ctx)
     }
     fn run(&self, ctx: &mut Context, params: &Params) -> Result<Outcome> {
-        require_catalogue(ctx)?;
+        let catalogue = require_catalogue(ctx)?;
         let ids = asset_ids(params)?;
         verify_asset_uids(ctx, params, &ids)?;
+        if params
+            .get_i64("expected-generation")?
+            .is_some_and(|generation| generation != catalogue.generation)
+        {
+            return Err(EngineError::BadParam(
+                "catalogue changed since review. Check the current annotations and try again."
+                    .into(),
+            ));
+        }
 
         let rating = params
             .get("rating")

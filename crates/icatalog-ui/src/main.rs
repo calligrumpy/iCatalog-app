@@ -1173,7 +1173,9 @@ impl App {
             self.thumbnail_signatures
                 .retain(|id, _| unchanged.contains(id));
         }
-        if self.detail_for.is_some_and(|id| !unchanged.contains(&id)) {
+        if self.folder_generation != folder_generation
+            || self.detail_for.is_some_and(|id| !unchanged.contains(&id))
+        {
             self.detail_for = None;
         }
         self.folder_generation = folder_generation;
@@ -3766,7 +3768,13 @@ impl App {
                     edit = Some(edit_params(id, "keyword-exact", &name));
                 }
                 if !self.keywords.is_empty() && ui.button("Clear all").clicked() {
-                    edit = Some(edit_params(id, "clear-keywords", "true"));
+                    if let Some(generation) = self.folder_generation {
+                        let mut params = edit_params(id, "clear-keywords", "true");
+                        params.set("expected-generation", generation.to_string());
+                        edit = Some(params);
+                    } else {
+                        self.status = "Refresh the catalogue before clearing keywords.".into();
+                    }
                 }
             });
             for keyword in &self.keywords {

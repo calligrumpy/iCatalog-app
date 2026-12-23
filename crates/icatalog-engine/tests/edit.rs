@@ -131,6 +131,33 @@ fn preserves_other_annotation_fields() {
 }
 
 #[test]
+fn reviewed_batch_clear_checks_generation_before_any_edits() {
+    let (mut ctx, a, b, path) = seed("review-clear");
+    edit(&mut ctx, a, &[("keyword", "seen")]);
+    let mut params = Params::new();
+    params
+        .set("assets", format!("{a},{b}"))
+        .set("clear-keywords", "true")
+        .set(
+            "expected-generation",
+            ctx.catalog().generation().unwrap().unwrap().to_string(),
+        );
+    let mut other = Context::open_existing(&path).unwrap();
+    edit(&mut other, b, &[("keyword", "unseen")]);
+    let generation = ctx.catalog().generation().unwrap().unwrap();
+    assert!(dispatch(&mut ctx, "edit", &params).is_err());
+    assert_eq!(ctx.catalog().generation().unwrap(), Some(generation));
+    assert_eq!(names(&ctx, a), ["seen"]);
+    assert_eq!(names(&ctx, b), ["unseen"]);
+    params.set("expected-generation", generation.to_string());
+    dispatch(&mut ctx, "edit", &params).unwrap();
+    assert!(names(&ctx, a).is_empty() && names(&ctx, b).is_empty());
+    drop(other);
+    drop(ctx);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn keywords_add_remove_and_clear() {
     let (mut ctx, a, _, p) = seed("kw");
     let o = keep(edit(&mut ctx, a, &[("keyword", "sunset, beach")]));

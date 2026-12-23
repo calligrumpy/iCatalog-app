@@ -2426,6 +2426,43 @@ fn refresh_does_not_reselect_a_replacement_asset() {
 }
 
 #[test]
+fn clear_all_requires_the_visible_keywords_to_be_current() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let cat = ctx.catalog();
+    let add = |name| {
+        cat.add_asset_keyword(1, cat.ensure_keyword(name, None).unwrap())
+            .unwrap()
+    };
+    add("First");
+    let mut h = fixture.harness([1100.0, 850.0]);
+    h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+        .click();
+    settle(&mut h);
+    assert_eq!(h.state().keywords, ["First"]);
+    add("Second");
+    h.get_by_label("Search name or path").click();
+    h.get_by_label("Search name or path").type_text("Red");
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().assets.len(), 1);
+    assert_eq!(h.state().keywords, ["First", "Second"]);
+    h.get_by_label("Add keyword").click();
+    h.get_by_label("Add keyword").type_text("draft");
+    add("Third");
+    h.get_by_label("Clear all").click();
+    settle(&mut h);
+    assert!(h.state().status.contains("catalogue changed"));
+    assert_eq!(h.state().keywords, ["First", "Second", "Third"]);
+    assert_eq!(cat.asset_keywords(1).unwrap().len(), 3);
+    assert_eq!(h.state().keyword_input, "draft");
+    h.get_by_label("Clear all").click();
+    settle(&mut h);
+    assert!(cat.asset_keywords(1).unwrap().is_empty());
+    assert_eq!(h.state().keyword_input, "draft");
+}
+
+#[test]
 fn rejected_keyword_edit_preserves_the_draft() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([1100.0, 720.0]);

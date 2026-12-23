@@ -420,6 +420,10 @@ The modal retains inputs on errors and shows the complete command output, includ
 
 ## 13. Desktop sync checks and recovery (D99)
 
+Ordinary Sync, Apply choices and sync, and staged recovery restore selected
+Collections by the UIDs displayed before the operation (D186). A replacement
+that reuses a local row number cannot inherit that selection.
+
 L3 exposes typed check, sync and conflict-resolution outcomes to the desktop
 without changing HTTP protocol v2. `sync-check` is read-only against the
 catalogue; `sync-resolve` lists/shows durable conflicts, records field choices

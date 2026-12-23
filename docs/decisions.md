@@ -2354,3 +2354,10 @@ Details associates unfinished keyword text with the set of selected asset
 UIDs. A rating or category edit that reloads the same selection preserves
 the text. A successful Add clears the submitted draft. A different selection
 cannot inherit it.
+
+## D186 — Restore displayed Collection identities after sync (2026-12-23)
+
+Sync, conflict Apply and staged recovery capture UIDs from the desktop
+sidebar before replacement. Resolve those UIDs in the resulting catalogue.
+Drop vanished Collections and reset the range anchor. If none survive, show
+all assets.

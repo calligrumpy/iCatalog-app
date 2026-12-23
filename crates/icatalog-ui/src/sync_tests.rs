@@ -1691,3 +1691,80 @@ fn manual_sync_requires_the_reviewed_replica() {
         );
     }
 }
+
+#[test]
+fn conflict_apply_does_not_select_a_reused_collection_id() {
+    let fixture = Fixture::new();
+    let mut canonical = Context::open_existing(fixture.path()).unwrap();
+    let id = canonical.catalog().insert_collection("Album").unwrap();
+    canonical.catalog().add_to_collection(id, 1).unwrap();
+    let url = server(fixture.path());
+    let mut h = fixture.harness([1100.0, 720.0]);
+    connect(&mut h, &url, fixture.dir.path().join("client.sqlite"));
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    h.state_mut().folder_sel = FolderSelection::Collections(vec![id]);
+    h.state_mut()
+        .run_command("edit", &edit_params(1, "rating", "4"));
+    settle(&mut h);
+    dispatch_guarded(&mut canonical, "edit", &edit_params(1, "rating", "5")).unwrap();
+    sync_now(&mut h);
+    h.get_by_label("Keep server version for rating").focus();
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().folder_sel, FolderSelection::Collections(vec![id]));
+    canonical.catalog().delete_collection(id).unwrap();
+    assert_eq!(
+        canonical
+            .catalog()
+            .insert_collection("Replacement")
+            .unwrap(),
+        id
+    );
+    h.get_by_label("Apply choices and sync").click();
+    settle(&mut h);
+    assert!(h.state().conflict_dialog.is_none(), "{}", h.state().status);
+    assert_eq!(
+        h.state()
+            .ctx
+            .catalog()
+            .collection(id)
+            .unwrap()
+            .unwrap()
+            .name,
+        "Replacement"
+    );
+    assert_eq!(h.state().folder_sel, FolderSelection::All);
+}
+
+#[test]
+fn sync_uses_the_displayed_collection_after_local_id_reuse() {
+    let fixture = Fixture::new();
+    let canonical = Context::open_existing(fixture.path()).unwrap();
+    let id = canonical.catalog().insert_collection("Album").unwrap();
+    let url = server(fixture.path());
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let client = fixture.dir.path().join("client.sqlite");
+    connect(&mut h, &url, client.clone());
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    h.state_mut().folder_sel = FolderSelection::Collections(vec![id]);
+    menu(&mut h, "Sync…");
+    let other = Context::open_existing(&client).unwrap();
+    other.catalog().delete_collection(id).unwrap();
+    assert_eq!(
+        other.catalog().insert_collection("Replacement").unwrap(),
+        id
+    );
+    drop(other);
+    h.get_by_label("Sync now").click();
+    settle(&mut h);
+    assert!(canonical
+        .catalog()
+        .all_collections()
+        .unwrap()
+        .iter()
+        .any(|c| c.name == "Replacement"));
+    assert_eq!(h.state().folder_sel, FolderSelection::All);
+}

@@ -805,25 +805,28 @@ impl App {
         }
     }
 
+    // Capture the displayed rows. A second local client may already have
+    // reused a selected numeric ID since the sidebar was populated.
+    fn selected_collection_uids(&self) -> Option<Vec<String>> {
+        let FolderSelection::Collections(ids) = &self.folder_sel else {
+            return None;
+        };
+        let selected: std::collections::HashSet<_> = ids.iter().copied().collect();
+        Some(
+            self.collections
+                .iter()
+                .filter(|collection| selected.contains(&collection.id))
+                .map(|collection| collection.uid.clone())
+                .collect(),
+        )
+    }
+
     pub(super) fn start_sync_recovery(&mut self) {
         if self.worker.is_some() || !self.recovery_pending {
             return;
         }
         let assets = Some(self.selection.capture_uids(&self.assets));
-        let mut collections = None;
-        if let FolderSelection::Collections(ids) = &self.folder_sel {
-            let mut uids = Vec::new();
-            for id in ids {
-                match self.ctx.catalog().collection_uid_by_id(*id) {
-                    Ok(Some(uid)) => uids.push(uid),
-                    Ok(None) => {}
-                    Err(error) => {
-                        self.status = format!("Cannot preserve Collection selection: {error}");
-                    }
-                }
-            }
-            collections = Some(uids);
-        }
+        let collections = self.selected_collection_uids();
         let mut params = Params::new();
         params.set("action", "recover");
         match self.start_replacing_worker("sync-resolve", params) {
@@ -877,6 +880,7 @@ impl App {
                         self.pending_asset_selection = Some(assets);
                     }
                     if let Some(uids) = self.recovery_selected_collections.take() {
+                        self.collection_anchor = None;
                         let mut ids = Vec::new();
                         for uid in uids {
                             match self.ctx.catalog().collection_id_by_uid(&uid) {
@@ -1029,6 +1033,7 @@ impl App {
         self.sync_preferences = prefs;
         self.sync_url = dialog.url.trim().to_owned();
         let selected_assets = Some(self.selection.capture_uids(&self.assets));
+        let selected_collections = self.selected_collection_uids();
         let path = self.path.clone();
         match self.start_replacing_worker("sync-resolve", params) {
             Ok(worker) => {
@@ -1039,7 +1044,7 @@ impl App {
                     url: self.sync_url.clone(),
                     clone: false,
                     untracked: false,
-                    selected_collections: None,
+                    selected_collections,
                     selected_assets,
                 });
                 self.set_menu_enabled(false);
@@ -1100,20 +1105,7 @@ impl App {
             }
             if !clone {
                 selected_assets = Some(self.selection.capture_uids(&self.assets));
-                if let FolderSelection::Collections(ids) = &self.folder_sel {
-                    let mut uids = Vec::new();
-                    for id in ids {
-                        if let Some(uid) = self
-                            .ctx
-                            .catalog()
-                            .collection_uid_by_id(*id)
-                            .map_err(|e| e.to_string())?
-                        {
-                            uids.push(uid);
-                        }
-                    }
-                    selected_collections = Some(uids);
-                }
+                selected_collections = self.selected_collection_uids();
             }
             Ok(())
         })();

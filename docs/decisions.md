@@ -2385,3 +2385,8 @@ originals too. Build a bounded set of potential cache filenames once per
 batch, falling back to paged matching if it fills up. New entries use
 exclusive publication. Reuse identical bytes and limit replacement of
 different bytes to repairs of referenced external previews.
+
+## D201 — Preserve native paths in the legacy dump example (2026-12-23)
+
+Read OS arguments without text conversion. Report file reads separately
+from parse errors, continue with later paths and return failure if any failed.

@@ -5,6 +5,11 @@ Offsets are absolute file offsets unless prefixed `+` (relative to the start of 
 Status tags: **CONFIRMED** (holds in every sample), **PARTIAL**, **UNKNOWN** (byte range given, semantics not claimed).
 Reference implementation: `crates/ivc` (the tests walk all 16 samples).
 
+From the repository root, run `cargo run -p ivc --example dump -- <file> ...`
+to inspect catalogues. The example opens each native path as supplied, including
+non-UTF-8 paths on Unix. It reports read and parse errors separately on stderr,
+continues with the remaining files and exits unsuccessfully if any file failed.
+
 ## 1. File layout
 
 ```

@@ -3,6 +3,9 @@ version: "3"
 env:
   CARGO_TERM_COLOR: always
 
+vars:
+  UI_RUN: cargo run -p icatalog-ui --
+
 tasks:
   # Workspace
   default:
@@ -109,7 +112,20 @@ tasks:
   ui:run:
     desc: Run the icatalog-ui desktop shell (e.g. -- --read-only-media my.icatalog)
     cmds:
-      - cargo run -p icatalog-ui -- {{.CLI_ARGS}}
+      - '{{.UI_RUN}} {{.CLI_ARGS}}'
+
+  ui:watch:
+    desc: Rebuild and restart the iCatalog desktop app on source changes (unsaved edits are lost)
+    cmds:
+      - cargo install --quiet --locked --root target/ui-watch --version '=2.9.1' watchexec-cli
+      - >-
+        target/ui-watch/bin/watchexec --restart --shell=none
+        --watch-non-recursive . --watch crates
+        --filter 'Cargo.toml' --filter 'Cargo.lock'
+        --filter 'crates/*/src/**/*.rs' --ignore 'crates/icatalog-cli/**'
+        --filter 'crates/icatalog-catalog/src/*.sql'
+        --filter 'crates/icatalog-ui/assets/fonts/*.ttf'
+        -- {{.UI_RUN}} {{.CLI_ARGS}}
 
   ui:test:
     desc: Headless UI interaction, settings, docking, persistence, viewport and HTTP sync tests (localhost access; also in task ci)

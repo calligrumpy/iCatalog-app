@@ -2506,3 +2506,11 @@ In Details, each assigned keyword has a compact bin button. The icon
 matches the height of the adjacent text. Its tooltip and accessible name
 identify the keyword it removes. **Clear all** keeps its text label so the
 two actions are easy to distinguish.
+
+## D208 — Restart the desktop app on source changes (2026-12-23)
+
+`task ui:watch` uses a pinned, project-local Watchexec to restart the same
+Cargo command as `task ui:run`. Task's built-in watcher left the running
+macOS app unchanged during testing. Keep restarts opt-in because stopping
+the process discards unsaved state. The normal launch and CI do not need
+Watchexec.

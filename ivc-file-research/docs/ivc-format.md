@@ -87,6 +87,14 @@ Zero or more of, until the next item (first byte non-zero = path length) or chun
 * Plain items (`Expression2-s01`) have no tail.
 Item end is determined by walking these; every sample's last item ends exactly at the trailer's chunk offset.
 
+**Parser rule (D202).** When another item is expected, `1c` and `1d` can
+also mean a Pascal path of 28 or 29 bytes. Before consuming a dataset, the
+parser checks that a candidate item has room for its name, a complete PICT
+of the declared length and the PICT v2 version opcode at +0x40a. For example,
+the second item of `Expression2-s01` starts at 0x28e6 with path length `3c`,
+PICT length `00 00 12 18` at 0x2cda and `00 11 02 ff` at 0x2cf0.
+The 28- and 29-byte cases use synthetic variations of this item in memory.
+
 ### 3.4 Dimensions / metadata exposed by `crates/ivc`
 path, name, format, file size, width, height, colour space, PICT bytes, JPEG slice, tail blocks, IPTC records.
 

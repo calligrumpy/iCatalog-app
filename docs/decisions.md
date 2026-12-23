@@ -2403,3 +2403,9 @@ the scan. Update uses its walk root for unassigned files.
 
 Read OS arguments without text conversion. Report file reads separately
 from parse errors, continue with later paths and return failure if any failed.
+
+## D202 — Distinguish Pascal paths from IPTC markers (2026-12-23)
+
+With items remaining, inspect the next fixed head and bounded PICT v2
+header before consuming 0x1c or 0x1d as metadata. Synthetic path lengths
+27–30 with and without preceding IPTC cover both cases.

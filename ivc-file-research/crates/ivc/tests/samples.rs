@@ -106,6 +106,41 @@ fn expected_item_names() {
 }
 
 #[test]
+fn pascal_path_lengths_do_not_consume_iptc_or_the_next_item() {
+    // Exercise adjacent items both with and without real dataset framing.
+    for tail in [
+        &[][..],
+        &b"\x1c\x02\x50\x00\x03abc\x1d\x02\x50\x00\x03def"[..],
+    ] {
+        for length in [27u8, 28, 29, 30] {
+            let mut data = load("Expression2-s01.ivc");
+            let second = 0x28e6;
+            let path = &mut data[second..second + 256];
+            path.fill(0);
+            path[0] = length;
+            path[1..4].copy_from_slice(b"C:\\");
+            path[4..=usize::from(length)].fill(b'x');
+            data.splice(second..second, tail.iter().copied());
+            let offset = data.len() - 4;
+            let chunks = 0x9266 + u32::try_from(tail.len()).unwrap();
+            data[offset..].copy_from_slice(&chunks.to_be_bytes());
+
+            let cat = ivc::parse(&data).unwrap();
+            assert_eq!(cat.items[1].offset, second + tail.len());
+            assert_eq!(cat.items[1].path.len(), usize::from(length));
+            let iptc = &cat.items[0].iptc;
+            if tail.is_empty() {
+                assert!(iptc.is_empty());
+            } else {
+                assert_eq!(iptc.len(), 2);
+                assert_eq!(iptc[0].value, b"abc");
+                assert_eq!(iptc[1].value, b"def");
+            }
+        }
+    }
+}
+
+#[test]
 fn truncation_never_panics() {
     for name in FILES {
         let data = load(name);

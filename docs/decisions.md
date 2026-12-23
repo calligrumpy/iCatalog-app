@@ -2392,6 +2392,13 @@ Clear all supplies the reviewed catalogue generation alongside the selected
 asset UID. The edit command checks this optional generation inside the
 transaction, including for batch edits. Reload Details on generation changes.
 
+## D195 — Confine discovered originals to the scanned root (2026-12-23)
+
+Import retains the selected directory identity through discovery and
+processing. Open each candidate beneath that root, including cache checks
+and reattachment. Check both selected and recorded roots before accepting
+the scan. Update uses its walk root for unassigned files.
+
 ## D201 — Preserve native paths in the legacy dump example (2026-12-23)
 
 Read OS arguments without text conversion. Report file reads separately

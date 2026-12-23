@@ -145,7 +145,11 @@ impl Command for Update {
                     "selected directory changed during update".into(),
                 ));
             }
-            let w = walk(walk_root, *rec, ctx, &preview_directories)?;
+            let Ok(media) = std::fs::canonicalize(walk_root).and_then(MediaRoot::open) else {
+                errors += 1;
+                continue;
+            };
+            let w = walk(walk_root, &media, *rec, ctx, &preview_directories)?;
             errors += w.errors;
             for path in &w.files {
                 ctx.check_cancelled()?;
@@ -171,16 +175,15 @@ impl Command for Update {
                 seen.insert(f.to_string_lossy().into_owned());
                 scanned += 1;
                 let mut folder_id = None;
-                let mut confined = None;
-                if let Some(src) = source_for(&sources, f) {
+                let confined = if let Some(src) = source_for(&sources, f) {
                     if let Some(scope) = &explicit {
                         scope.validate_source(src, &mut validated_sources)?;
                     }
-                    confined = Some(source_roots.access(
+                    let access = source_roots.access(
                         src,
                         f,
                         explicit.as_ref().and_then(|s| s.source_identity(src)),
-                    ));
+                    );
                     if let std::collections::hash_map::Entry::Vacant(e) = folderizers.entry(src.id)
                     {
                         if let Some(fz) = Folderizer::for_source(ctx, src)? {
@@ -190,8 +193,15 @@ impl Command for Update {
                     if let Some(fz) = folderizers.get_mut(&src.id) {
                         folder_id = fz.folder_for(ctx, f)?;
                     }
-                }
-                let result = match confined.transpose() {
+                    access
+                } else {
+                    // Even an unassigned file must be opened beneath the
+                    // directory we walked, using its discovered spelling.
+                    path.strip_prefix(walk_root)
+                        .map(|relative| (&media, relative))
+                        .map_err(std::io::Error::other)
+                };
+                let result = match confined {
                     Ok(confined) => ingest(ctx, f, true, folder_id, confined),
                     Err(_) => Ok(Ingested::Failed),
                 };
@@ -219,6 +229,11 @@ impl Command for Update {
                     completed: scanned,
                     total: None,
                 });
+            }
+            if !media.still_at(walk_root)? {
+                return Err(EngineError::Unsupported(
+                    "scan directory changed during update".into(),
+                ));
             }
         }
         // Missing: catalogued files in scope that were not walked and are gone

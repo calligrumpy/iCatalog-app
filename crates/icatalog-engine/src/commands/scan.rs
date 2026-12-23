@@ -97,7 +97,13 @@ pub(super) fn preview_cache_directories(ctx: &Context) -> Vec<PathBuf> {
         .collect()
 }
 
-fn is_known_preview_copy(ctx: &Context, dir: &Path, name: &Path, hash: &str) -> Result<bool> {
+fn is_known_preview_copy(
+    ctx: &Context,
+    dir: &Path,
+    media: &MediaRoot,
+    relative: &Path,
+    hash: &str,
+) -> Result<bool> {
     if !dir
         .file_name()
         .and_then(|name| name.to_str())
@@ -108,10 +114,7 @@ fn is_known_preview_copy(ctx: &Context, dir: &Path, name: &Path, hash: &str) -> 
     }
     // A catalogue can generate a cache beside a symlink in another directory.
     // Require a recorded hash and matching bytes outside its known stores.
-    let Ok(file) = std::fs::canonicalize(dir)
-        .and_then(super::media_root::MediaRoot::open)
-        .and_then(|root| root.open_file(name))
-    else {
+    let Ok(file) = media.open_file(relative) else {
         return Ok(false);
     };
     let limit = icatalog_catalog::MAX_PREVIEW_BYTES as u64;
@@ -122,6 +125,7 @@ fn is_known_preview_copy(ctx: &Context, dir: &Path, name: &Path, hash: &str) -> 
 /// Bounded walk: depth <= `MAX_DEPTH`; skips symlink entries and preview JPEGs.
 pub(super) fn walk(
     root: &Path,
+    media: &MediaRoot,
     recursive: bool,
     ctx: &Context,
     preview_directories: &[PathBuf],
@@ -133,7 +137,13 @@ pub(super) fn walk(
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
     while let Some((dir, depth)) = stack.pop() {
         ctx.check_cancelled()?;
-        let Ok(rd) = std::fs::read_dir(&dir) else {
+        let relative = dir
+            .strip_prefix(root)
+            .map_err(|_| EngineError::Unsupported("directory is outside the scan root".into()))?;
+        let Ok(rd) = media
+            .check_directory(relative)
+            .and_then(|()| std::fs::read_dir(&dir))
+        else {
             out.errors += 1;
             continue;
         };
@@ -167,7 +177,9 @@ pub(super) fn walk(
                             && std::fs::canonicalize(&dir)
                                 .is_ok_and(|path| preview_directories.contains(&path))
                     });
-                    if known_store || is_known_preview_copy(ctx, &dir, Path::new(&name), hash)? {
+                    if known_store
+                        || is_known_preview_copy(ctx, &dir, media, &relative.join(&name), hash)?
+                    {
                         continue;
                     }
                 }
@@ -419,7 +431,7 @@ pub(super) fn ingest(
     path: &Path,
     refresh: bool,
     folder_id: Option<i64>,
-    confined: Option<(&MediaRoot, &Path)>,
+    (root, relative): (&MediaRoot, &Path),
 ) -> Result<Ingested> {
     ctx.check_cancelled()?;
     if !has_image_ext(path) {
@@ -428,21 +440,16 @@ pub(super) fn ingest(
     let Some(path_str) = path.to_str() else {
         return Ok(Ingested::Skipped(SkipReason::NonUtf8Path));
     };
-    if let Some((root, relative)) = confined {
-        let Ok(file) = root.open_file(relative) else {
-            return Ok(Ingested::Failed);
-        };
-        let existing = ctx.catalog().asset_by_path(path_str)?;
-        return ingest_opened(ctx, file, path_str, folder_id, existing, None);
-    }
-    let Ok(md) = std::fs::metadata(path) else {
+    let Ok(file) = root.open_file(relative) else {
+        return Ok(Ingested::Failed);
+    };
+    let Ok(md) = file.metadata() else {
         return Ok(Ingested::Failed);
     };
     if md.len() > MAX_FILE {
         return Ok(Ingested::Skipped(SkipReason::TooLarge));
     }
-    let known_path = ctx.catalog().asset_by_path(path_str)?;
-    let mut existing = known_path;
+    let mut existing = ctx.catalog().asset_by_path(path_str)?;
     if !refresh {
         if let Some(asset) = existing.as_mut() {
             // Explicit reimport can reattach a previously detached original.
@@ -452,12 +459,7 @@ pub(super) fn ingest(
             {
                 if md.is_file()
                     && !ctx.catalog().asset_path_conflicts(path_str, asset.id)?
-                    && std::fs::File::open(path)
-                        .and_then(|file| {
-                            icatalog_media::content_hash_reader(
-                                file.take(md.len().saturating_add(1)),
-                            )
-                        })
+                    && icatalog_media::content_hash_reader(file.take(md.len().saturating_add(1)))
                         .is_ok_and(|(actual, len)| len == md.len() && actual == hash)
                 {
                     ctx.check_cancelled()?;
@@ -469,9 +471,6 @@ pub(super) fn ingest(
             return Ok(Ingested::Duplicate);
         }
     }
-    let Ok(file) = File::open(path) else {
-        return Ok(Ingested::Failed);
-    };
     ingest_opened(ctx, file, path_str, folder_id, existing, Some(md.len()))
 }
 

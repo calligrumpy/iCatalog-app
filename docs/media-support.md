@@ -41,6 +41,12 @@ for the original document's pixel dimensions. RAW preview colour information is
 not attributed to the sensor data. Existing XMP seeding remains first-ingest-only;
 Update preserves ratings, labels, keywords and other user annotations.
 
+Import opens discovered originals under the selected directory, including
+when it checks a detached asset for reattachment (D195). An alias of the
+root is supported. A file or nested directory replaced by a link before
+processing causes a per-file error. If the selected or recorded root
+changes during Import, the command rolls back its catalogue changes.
+
 ## Existing catalogues
 
 Run **Update** on the machine with access to originals. Thumbnail generator 3

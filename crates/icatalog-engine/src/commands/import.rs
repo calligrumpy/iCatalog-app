@@ -1,5 +1,6 @@
 use super::folders::Folderizer;
 use super::is_initialised;
+use super::media_root::MediaRoot;
 use super::scan::{
     ingest, note_skip, parse_recursive, preview_cache_directories, skip_rows, walk, Ingested,
     SkipReason,
@@ -61,9 +62,20 @@ impl Command for Import {
         // Scan an absolute root so catalogued paths, folder chains and the
         // source's `last_mount_path` all agree without resolving symlinks.
         let root_abs = super::folders::absolute_root(root)?;
+        let media = MediaRoot::open(std::fs::canonicalize(&root_abs)?)?;
         // The import root is the source; its directory tree becomes the folder
         // tree, and each asset points at the folder for its own directory.
         let mut folderizer = Folderizer::for_import(ctx, &root_abs, kind)?;
+        // An alias chosen in the picker and the recorded source spelling
+        // must keep pointing to the same directory through the last read.
+        let verify_root = |recorded: &std::path::Path| -> Result<()> {
+            if !media.still_at(&root_abs)? || !media.still_at(recorded)? {
+                return Err(EngineError::Unsupported(
+                    "source root changed during import".into(),
+                ));
+            }
+            Ok(())
+        };
         let (mut scanned, mut imported, mut duplicates, mut skipped, mut errors) =
             (0u64, 0u64, 0u64, 0u64, 0u64);
         let mut skips: Vec<(SkipReason, u64)> = Vec::new();
@@ -72,8 +84,10 @@ impl Command for Import {
             completed: 0,
             total: None,
         });
+        verify_root(folderizer.root())?;
         let w = walk(
             folderizer.root(),
+            &media,
             recursive,
             ctx,
             &preview_cache_directories(ctx),
@@ -99,7 +113,10 @@ impl Command for Import {
                 continue;
             }
             let folder_id = folderizer.folder_for(ctx, f)?;
-            match ingest(ctx, f, false, folder_id, None) {
+            let relative = f
+                .strip_prefix(folderizer.root())
+                .map_err(|_| EngineError::Unsupported("file is outside the import root".into()))?;
+            match ingest(ctx, f, false, folder_id, (&media, relative)) {
                 Ok(Ingested::Added { errors: e }) => {
                     imported += 1;
                     errors += e;
@@ -120,6 +137,7 @@ impl Command for Import {
             });
         }
         ctx.check_cancelled()?;
+        verify_root(folderizer.root())?;
         let mut rows: Vec<Vec<String>> = [
             ("scanned", scanned),
             ("imported", imported),

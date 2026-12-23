@@ -2516,6 +2516,97 @@ fn clear_all_requires_the_visible_keywords_to_be_current() {
 }
 
 #[test]
+fn keyword_bin_removes_only_its_exact_keyword() {
+    for (theme, scale) in [(egui::Theme::Dark, 1.0), (egui::Theme::Light, 2.0)] {
+        let fixture = Fixture::new();
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        let cat = ctx.catalog();
+        for name in ["one", "one, two"] {
+            cat.add_asset_keyword(1, cat.ensure_keyword(name, None).unwrap())
+                .unwrap();
+        }
+        let mut h = fixture.harness_with_display([1100.0, 850.0], scale, theme);
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        h.get_by_label("Add keyword").click();
+        h.get_by_label("Add keyword").type_text("draft");
+        settle(&mut h);
+        let bin = h.get(
+            By::new()
+                .label("Remove keyword one, two")
+                .role(egui::Role::Button),
+        );
+        let target = bin.rect();
+        let label = h.get_by_label("one, two").rect();
+        assert_eq!(target.size(), egui::Vec2::splat(24.0));
+        let frame = h
+            .output()
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if target.contains_rect(r.rect) => Some(r.rect),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(frame.size(), egui::Vec2::splat(18.0));
+        assert!((frame.center().y - label.center().y).abs() < 1.0);
+        assert!(frame.height() <= label.height() * 1.3);
+        if theme == egui::Theme::Dark {
+            bin.click();
+        } else {
+            bin.focus();
+            h.run_steps(2);
+            h.key_press(egui::Key::Enter);
+        }
+        settle(&mut h);
+        assert_eq!(h.state().keywords, ["one"]);
+        assert_eq!(h.state().keyword_input, "draft");
+        assert!(h.query_by_label("Remove keyword one").is_some());
+        assert!(h.query_by_label("Remove keyword one, two").is_none());
+        let remaining = cat.asset_keywords(1).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].name, "one");
+    }
+}
+
+#[test]
+fn enter_adds_one_keyword_to_the_selected_assets() {
+    for multiple in [false, true] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        if multiple {
+            h.get(By::new().label("Blue.bmp").role(egui::Role::Button))
+                .click_modifiers(egui::Modifiers::CTRL);
+            settle(&mut h);
+        }
+        h.get_by_label("Add keyword").click();
+        h.get_by_label("Add keyword").type_text("  ");
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert_eq!(h.state().keyword_input, "  ");
+        assert!(h.get_by_label("Add keyword").is_focused());
+        h.get_by_label("Add keyword").type_text("one, two  ");
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert!(h.state().keyword_input.is_empty(), "{}", h.state().status);
+        let context = open_catalogue(&fixture.path()).unwrap();
+        for id in 1..=3 {
+            let names = context.catalog().asset_keywords(id).unwrap();
+            if id == 1 || (multiple && id == 2) {
+                assert_eq!(names.len(), 1);
+                assert_eq!(names[0].name, "one, two");
+            } else {
+                assert!(names.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
 fn rejected_keyword_can_be_recovered_after_the_last_asset_disappears() {
     for (theme, scale) in [
         (egui::Theme::Dark, 1.0),
@@ -2537,7 +2628,7 @@ fn rejected_keyword_can_be_recovered_after_the_last_asset_disappears() {
             .connection()
             .execute("DELETE FROM asset", [])
             .unwrap();
-        h.get_by_label("Add").click();
+        h.key_press(egui::Key::Enter);
         settle(&mut h);
         assert!(h.state().assets.is_empty());
         assert_eq!(h.state().keyword_input, "retained draft");
@@ -3617,6 +3708,11 @@ fn visual_snapshots() {
         .connection()
         .execute("INSERT INTO annotation(asset_id,label) VALUES(1,8)", [])
         .unwrap();
+    let catalog = path_ctx.catalog();
+    for name in ["Checkerboard", "Red"] {
+        let keyword = catalog.ensure_keyword(name, None).unwrap();
+        catalog.add_asset_keyword(1, keyword).unwrap();
+    }
     for (name, theme) in [
         ("catalogue-inspector-path", egui::Theme::Dark),
         ("catalogue-inspector-path-light", egui::Theme::Light),

@@ -2492,3 +2492,17 @@ declared CR3 preview walks inside their boxes.
 
 Reject chunk offsets outside the item area, bound reads to the declared
 boundary and require the item walk to end there for both 025i and 030i.
+
+## D206 — Submit a keyword with Enter in Details (2026-12-23)
+
+The Keywords field vertically centres its hint and typed text. Pressing
+Enter in the field uses the same Add action for one or more selected assets.
+Both paths trim surrounding whitespace, ignore empty names and clear the
+submitted draft only after the edit succeeds (D185, D196).
+
+## D207 — Use a bin button for each assigned keyword (2026-12-23)
+
+In Details, each assigned keyword has a compact bin button. The icon
+matches the height of the adjacent text. Its tooltip and accessible name
+identify the keyword it removes. **Clear all** keeps its text label so the
+two actions are easy to distinguish.

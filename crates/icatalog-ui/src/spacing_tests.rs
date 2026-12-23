@@ -190,6 +190,29 @@ fn rename_and_edit_rules_put_name_beside_its_field_and_align_rule_columns() {
 
 #[test]
 fn inspector_rows_have_room_and_scrolled_annotations_still_save() {
+    fn assert_keyword_centered(h: &Harness<'_, App>, value: &str) {
+        fn center(shape: &egui::Shape, value: &str) -> Option<f32> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == value => {
+                    Some(text.pos.y + text.galley.rect.center().y)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| center(s, value)),
+                _ => None,
+            }
+        }
+        let field = h.get_by_label("Add keyword").rect();
+        let y = h
+            .output()
+            .shapes
+            .iter()
+            .find_map(|s| center(&s.shape, value))
+            .unwrap();
+        assert!(
+            (field.center().y - y).abs() < 1.0,
+            "{value}: {y}, {field:?}"
+        );
+    }
+
     let fixture = Fixture::new();
     seed_list_metadata(&fixture);
     for theme in [egui::Theme::Dark, egui::Theme::Light] {
@@ -244,10 +267,12 @@ fn inspector_rows_have_room_and_scrolled_annotations_still_save() {
                 assert!(keywords.rect().contains_rect(rect));
                 assert_within_inspector(&h, rect);
             }
+            assert_keyword_centered(&h, "add");
             h.get_by_label("Add keyword").click();
             let keyword = format!("Spacious {theme:?} {scale}");
             h.get_by_label("Add keyword").type_text(&keyword);
             h.run_steps(2);
+            assert_keyword_centered(&h, &keyword);
             h.get_by_label("Add").click();
             settle(&mut h);
             let reopened = open_catalogue(&fixture.path()).unwrap();

@@ -3884,7 +3884,7 @@ impl App {
             for keyword in &self.keywords {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(keyword);
-                    if ui.small_button("remove").clicked() {
+                    if icon_button::bin(ui, &format!("Remove keyword {keyword}")).clicked() {
                         edit = Some(edit_params(id, "remove-keyword-exact", keyword));
                     }
                 });
@@ -3898,12 +3898,18 @@ fn keyword_entry(ui: &mut egui::Ui, input: &mut String, hint: &'static str) -> O
     let response = ui.add(
         egui::TextEdit::singleline(input)
             .hint_text(hint)
+            .align(egui::Align2::LEFT_CENTER)
+            .return_key(None)
             .desired_width(150.0),
     );
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label("Add keyword"));
+    // Handle Enter while this field owns focus, without treating a blur as a submission.
+    let enter = response.enabled()
+        && response.has_focus()
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     let name = input.trim();
-    (ui.button("Add").clicked() && !name.is_empty()).then(|| name.to_owned())
+    ((ui.button("Add").clicked() || enter) && !name.is_empty()).then(|| name.to_owned())
 }
 
 /// A monochrome sparkle from the already-bundled symbol fonts.

@@ -533,9 +533,10 @@ keeps the rating. To clear it, focus a star in Details and press Delete.
 Leave text fields and close menus or modal dialogs before using the shortcut.
 If you have an unfinished keyword, add or clear it first.
 
-Under Details → Annotations, **Category** and **Keywords** each have a
-bordered group. Use **Keywords** to add to the selection or, for one item,
-remove an assigned keyword or clear them all.
+Under **Details → Annotations → Keywords**, type a keyword and press
+Enter in the field or click **Add** to apply it to every selected asset.
+With one asset selected, click the bin beside a keyword to remove it from
+that asset, or click **Clear all** to remove all its keywords.
 
 Choose a color swatch in the **Category** group or in the **Category** submenu
 of an item's right-click menu in Grid or List. Right-click a selected item to

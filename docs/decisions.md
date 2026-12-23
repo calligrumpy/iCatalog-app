@@ -2438,6 +2438,13 @@ With items remaining, inspect the next fixed head and bounded PICT v2
 header before consuming 0x1c or 0x1d as metadata. Synthetic path lengths
 27–30 with and without preceding IPTC cover both cases.
 
+## D204 — Bound RAW fallback JPEG retries (2026-12-23)
+
+Advance the start marker search monotonically and share a budget of
+two walk iterations per input byte across all candidates. Charge segment,
+fill-byte and entropy loops, retain candidates already found and keep
+declared CR3 preview walks inside their boxes.
+
 ## D205 — Validate legacy trailer offsets (2026-12-23)
 
 Reject chunk offsets outside the item area, bound reads to the declared

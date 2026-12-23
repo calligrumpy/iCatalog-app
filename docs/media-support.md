@@ -110,6 +110,12 @@ PNG, 10,000 ZIP entries and 24 million preview pixels; see [Procreate limits](pr
 
 Moko shares these ZIP and PNG limits and caps its JSON manifest at 1 MiB.
 
+For RAW embedded previews, the fallback JPEG search advances through the input
+once. All attempted segment walks share up to two marker, fill-byte or entropy
+loop iterations per input byte (D204). Exhaustion stops the search and keeps
+earlier candidates for validation. The CR3 box parser confines each declared
+preview walk to its box.
+
 The adapter caps source bytes at 512 MiB. PDF/Craft documents have a stricter
 64 MiB input cap; Craft JSON is capped at 16 MiB, entries at 32 MiB, total decoded
 data per read at 64 MiB, nesting at 64 and listed items at 100,000. RAW sensor

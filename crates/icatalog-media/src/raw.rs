@@ -62,7 +62,8 @@ pub fn raw_preview(bytes: &[u8]) -> Result<Vec<u8>> {
     if kind == Kind::Tiff && !cands.is_empty() {
         return Err(err("declared JPEG preview is unusable"));
     }
-    let scanned = scan_jpegs(bytes, 0);
+    let mut steps = jpeg_walk_budget(bytes.len());
+    let scanned = scan_jpegs(bytes, &mut steps);
     if let Some(j) = best_jpeg(bytes, &scanned) {
         return Ok(j.to_vec());
     }
@@ -102,13 +103,20 @@ fn valid_jpeg(bytes: &[u8], off: usize, len: usize) -> Option<(u64, &[u8])> {
     Some((width.checked_mul(height)?, slice))
 }
 
+// Allow a full marker/entropy walk plus retries, even for inputs containing
+// many different SOIs whose segments all lead to the same unterminated scan.
+fn jpeg_walk_budget(len: usize) -> usize {
+    len.saturating_mul(2)
+}
+
 /// Find the end (exclusive) of the JPEG starting at `start`, by walking segments.
-fn jpeg_end(bytes: &[u8], start: usize) -> Option<usize> {
+fn jpeg_end(bytes: &[u8], start: usize, steps: &mut usize) -> Option<usize> {
     if bytes.get(start..start.checked_add(3)?)? != [0xFF, 0xD8, 0xFF] {
         return None;
     }
     let mut pos = start.checked_add(2)?;
     loop {
+        *steps = steps.checked_sub(1)?;
         // Expect a marker.
         if *bytes.get(pos)? != 0xFF {
             return None;
@@ -116,13 +124,15 @@ fn jpeg_end(bytes: &[u8], start: usize) -> Option<usize> {
         let mut m = *bytes.get(pos.checked_add(1)?)?;
         pos = pos.checked_add(1)?;
         while m == 0xFF {
+            *steps = steps.checked_sub(1)?;
             pos = pos.checked_add(1)?;
             m = *bytes.get(pos)?;
         }
         pos = pos.checked_add(1)?;
         match m {
             0xD9 => return Some(pos),
-            0x00 | 0x01 | 0xD0..=0xD7 | 0xD8 => continue,
+            0xD8 => return None, // Unexpected SOI. Retry from the new start.
+            0x00 | 0x01 | 0xD0..=0xD7 => continue,
             _ => {}
         }
         let len = usize::from(u16::from_be_bytes([
@@ -136,6 +146,7 @@ fn jpeg_end(bytes: &[u8], start: usize) -> Option<usize> {
         if m == 0xDA {
             // Entropy-coded data: skip to the next real marker.
             loop {
+                *steps = steps.checked_sub(1)?;
                 let b = *bytes.get(pos)?;
                 if b == 0xFF {
                     let n = *bytes.get(pos.checked_add(1)?)?;
@@ -155,17 +166,18 @@ fn jpeg_end(bytes: &[u8], start: usize) -> Option<usize> {
     }
 }
 
-/// Bounded scan for JPEGs; skips past each found JPEG so nested previews are ignored.
-fn scan_jpegs(bytes: &[u8], from: usize) -> Vec<(usize, usize)> {
+/// The SOI search advances monotonically. All segment walks, including failed
+/// attempts, draw from one budget. Skip past found JPEGs to ignore nested ones.
+fn scan_jpegs(bytes: &[u8], steps: &mut usize) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
-    let mut i = from;
-    while out.len() < MAX_CANDIDATES {
+    let mut i = 0usize;
+    while *steps > 0 && out.len() < MAX_CANDIDATES {
         let Some(tail) = bytes.get(i..) else { break };
         let Some(rel) = tail.windows(3).position(|w| w == [0xFF, 0xD8, 0xFF]) else {
             break;
         };
         let start = i.saturating_add(rel);
-        match jpeg_end(bytes, start) {
+        match jpeg_end(bytes, start, steps) {
             Some(end) if end > start => {
                 out.push((start, end - start));
                 i = end;
@@ -487,10 +499,13 @@ fn cr3_candidates(
                 // by camera; search a bounded prefix of the payload for its SOI.
                 const SCAN_WINDOW: usize = 1024 * 1024;
                 let window_end = body.saturating_add(SCAN_WINDOW).min(box_end);
-                if let Some(w) = bytes.get(body..window_end) {
+                if let (Some(w), Some(container)) =
+                    (bytes.get(body..window_end), bytes.get(..box_end))
+                {
                     if let Some(rel) = w.windows(3).position(|x| x == [0xFF, 0xD8, 0xFF]) {
                         let s = body.saturating_add(rel);
-                        if let Some(e) = jpeg_end(bytes, s) {
+                        let mut steps = jpeg_walk_budget(box_end.saturating_sub(s));
+                        if let Some(e) = jpeg_end(container, s, &mut steps) {
                             out.push((s, e - s));
                         }
                     }
@@ -582,7 +597,7 @@ mod tests {
         let mut moov = ((uuid_box.len() + 8) as u32).to_be_bytes().to_vec();
         moov.extend_from_slice(b"moov");
         moov.extend_from_slice(&uuid_box);
-        let mut out = 20u32.to_be_bytes().to_vec();
+        let mut out = 24u32.to_be_bytes().to_vec();
         out.extend_from_slice(b"ftypcrx \0\0\0\x01crx isom");
         out.extend_from_slice(&moov);
         out
@@ -634,11 +649,50 @@ mod tests {
     }
 
     #[test]
+    fn fallback_charges_failed_walks_to_one_linear_budget() {
+        // Every APP1 jumps to the same scan with no end marker. Rewalking
+        // that suffix for every candidate would be quadratic.
+        for count in [8u16, 128, 1024] {
+            let good = jpeg(8, 8);
+            let mut bytes = good.clone();
+            for remaining in (1..=count).rev() {
+                bytes.extend_from_slice(&[0xff, 0xd8, 0xff, 0xe1]);
+                bytes.extend_from_slice(&(6 * remaining - 4).to_be_bytes());
+            }
+            bytes.extend_from_slice(&[0xff, 0xda, 0, 2]);
+            bytes.resize(bytes.len() + 4096, 0);
+            let mut steps = jpeg_walk_budget(bytes.len());
+            assert_eq!(steps, 2 * bytes.len());
+            assert_eq!(scan_jpegs(&bytes, &mut steps), [(0, good.len())]);
+            assert_eq!(steps, 0);
+        }
+    }
+
+    #[test]
+    fn fallback_retries_after_incomplete_starts() {
+        let mut bytes = RAF_MAGIC.to_vec();
+        bytes.extend_from_slice(&[0xff, 0xd8].repeat(4096));
+        let good = jpeg(8, 8);
+        bytes.extend_from_slice(&good);
+        assert_eq!(raw_preview(&bytes).unwrap(), good);
+    }
+
+    #[test]
     fn cr3_preview() {
         let j = jpeg(16, 16);
         let f = cr3(&j);
         assert!(is_raw(&f));
         assert_eq!(raw_preview(&f).unwrap(), j);
+        let mut candidates = Vec::new();
+        cr3_candidates(&f, 0, f.len(), 0, &mut 0, &mut candidates);
+        assert_eq!(candidates, [(f.len() - j.len(), j.len())]);
+
+        // A declared box cannot borrow an EOI from a following sibling.
+        let mut split = cr3(&j[..j.len() - 2]);
+        split.extend_from_slice(&[0xff, 0xd9]);
+        candidates.clear();
+        cr3_candidates(&split, 0, split.len(), 0, &mut 0, &mut candidates);
+        assert!(candidates.is_empty());
     }
 
     #[test]

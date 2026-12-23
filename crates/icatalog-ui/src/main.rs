@@ -1623,6 +1623,7 @@ impl App {
         let remembered = self.sync_preferences.url == url;
         Some(preview::FetchSource {
             path: self.path.clone(),
+            expected_file: self.ctx.opened_catalogue_identity(),
             hash: reference.hash,
             url,
             token_file: remembered

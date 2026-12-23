@@ -1630,3 +1630,64 @@ fn conflict_address_change_clears_security_files() {
     assert!(dialog.ca_file.is_none());
     assert!(!dialog.remember_security_files);
 }
+
+#[test]
+fn manual_sync_requires_the_reviewed_replica() {
+    for replace_file in [false, true] {
+        if replace_file && !cfg!(unix) {
+            continue;
+        }
+        let fixture = Fixture::new();
+        let url = server(fixture.path());
+        let mut h = fixture.harness([1100.0, 720.0]);
+        let client = fixture.dir.path().join("client.sqlite");
+        connect(&mut h, &url, client.clone());
+        h.get_by_label("Close").click();
+        settle(&mut h);
+        menu(&mut h, "Sync…");
+        if replace_file {
+            let other = fixture.dir.path().join("standalone.sqlite");
+            std::fs::copy(fixture.path(), &other).unwrap();
+            std::fs::rename(other, &client).unwrap();
+        } else {
+            Context::open_existing(&client)
+                .unwrap()
+                .catalog()
+                .connection()
+                .execute("DELETE FROM replica_base", [])
+                .unwrap();
+        }
+        dispatch_guarded(
+            &mut Context::open_existing(&client).unwrap(),
+            "edit",
+            &edit_params(1, "rating", "4"),
+        )
+        .unwrap();
+        assert!(h
+            .query_by_label("Use server state and preserve my current catalogue in a backup")
+            .is_none());
+        h.get_by_label("Sync now").click();
+        settle(&mut h);
+        let after = Context::open_existing(&client).unwrap();
+        assert!(!after.catalog().is_replica().unwrap());
+        assert_eq!(after.catalog().annotation(1).unwrap().unwrap().rating, 4);
+        let server = Context::open_existing(fixture.path()).unwrap();
+        assert!(server.catalog().annotation(1).unwrap().is_none());
+        let error = h
+            .state()
+            .sync_dialog
+            .as_ref()
+            .unwrap()
+            .error
+            .as_deref()
+            .unwrap();
+        assert!(
+            error.contains(if replace_file {
+                "changed at this path"
+            } else {
+                "requires an established replica"
+            }),
+            "{error}"
+        );
+    }
+}

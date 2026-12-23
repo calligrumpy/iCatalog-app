@@ -2325,3 +2325,10 @@ Desktop engine workers reopening an existing catalogue for edits use the
 current schema and compare the file identity captured at open. Replacing a
 catalogue with a copy can preserve all row UIDs. Reopen the intended file
 before retrying. Smart rule previews use a read-only connection.
+
+## D182 — Keep manual Sync bound to the reviewed replica (2026-12-23)
+
+Capture the desktop file identity before releasing the reader for Sync or
+recovery. Check it on the worker connection. When the dialog opened on a
+replica, require its baseline under the sync writer reservation, including
+for manual Sync. A standalone copy still requires acknowledgement.

@@ -367,7 +367,7 @@ impl App {
         self.pending_collection_toggle = None;
         self.sync_dialog = Some(SyncDialog {
             clone,
-            require_replica: false,
+            require_replica: !clone && self.replica,
             url: self.sync_url.clone(),
             destination: None,
             token_file: self
@@ -780,11 +780,35 @@ impl App {
         self.set_menu_enabled(self.worker.is_none());
     }
 
+    // Release the reader before replacement on Windows, but keep the identity
+    // the user reviewed. The worker rechecks it on its own connection.
+    fn start_replacing_worker(
+        &mut self,
+        id: &str,
+        params: Params,
+    ) -> icatalog_engine::Result<worker::Worker> {
+        self.ctx.verify_open_catalogue_path()?;
+        let expected_file = self.ctx.opened_catalogue_identity();
+        self.ctx = Context::for_destination(&self.path)?;
+        match worker::Worker::start_with_media_protection(
+            self.path.clone(),
+            id.into(),
+            params,
+            self.media_protected(),
+            expected_file,
+        ) {
+            Ok(worker) => Ok(worker),
+            Err(error) => {
+                self.reopen_after_sync();
+                Err(error.into())
+            }
+        }
+    }
+
     pub(super) fn start_sync_recovery(&mut self) {
         if self.worker.is_some() || !self.recovery_pending {
             return;
         }
-        let path = self.path.clone();
         let assets = Some(self.selection.capture_uids(&self.assets));
         let mut collections = None;
         if let FolderSelection::Collections(ids) = &self.folder_sel {
@@ -800,22 +824,12 @@ impl App {
             }
             collections = Some(uids);
         }
-        let placeholder = match Context::for_destination(&path) {
-            Ok(ctx) => ctx,
-            Err(error) => {
-                self.recovery_error = Some(error.to_string());
-                self.sync_read_only = true;
-                self.status = format!("Cannot release catalogue for recovery: {error}");
-                return;
-            }
-        };
-        self.ctx = placeholder;
-        self.recovery_selected_assets = assets;
-        self.recovery_selected_collections = collections;
         let mut params = Params::new();
         params.set("action", "recover");
-        match self.start_worker(path, "sync-resolve", params) {
+        match self.start_replacing_worker("sync-resolve", params) {
             Ok(worker) => {
+                self.recovery_selected_assets = assets;
+                self.recovery_selected_collections = collections;
                 self.worker = Some(worker);
                 self.recovering_snapshot = true;
                 self.sync_progress = None;
@@ -823,7 +837,6 @@ impl App {
             }
             Err(error) => {
                 self.recovering_snapshot = false;
-                self.reopen_after_sync();
                 self.recovery_error = Some(error.to_string());
                 self.sync_read_only = true;
                 self.status = format!("Cannot resume interrupted sync recovery: {error}");
@@ -1017,16 +1030,7 @@ impl App {
         self.sync_url = dialog.url.trim().to_owned();
         let selected_assets = Some(self.selection.capture_uids(&self.assets));
         let path = self.path.clone();
-        self.ctx = match Context::for_destination(&self.path) {
-            Ok(ctx) => ctx,
-            Err(error) => {
-                if let Some(d) = &mut self.conflict_dialog {
-                    d.error = Some(error.to_string());
-                }
-                return;
-            }
-        };
-        match self.start_worker(path.clone(), "sync-resolve", params) {
+        match self.start_replacing_worker("sync-resolve", params) {
             Ok(worker) => {
                 self.worker = Some(worker);
                 self.sync_progress = None;
@@ -1041,7 +1045,6 @@ impl App {
                 self.set_menu_enabled(false);
             }
             Err(error) => {
-                self.reopen_after_sync();
                 if let Some(d) = &mut self.conflict_dialog {
                     d.error = Some(format!("Cannot start conflict resolution: {error}"));
                 }
@@ -1111,11 +1114,6 @@ impl App {
                     }
                     selected_collections = Some(uids);
                 }
-                // Release the desktop reader before the worker swaps the file.
-                // This also makes replacement possible on Windows.
-                let placeholder =
-                    Context::for_destination(&self.path).map_err(|e| e.to_string())?;
-                self.ctx = placeholder;
             }
             Ok(())
         })();
@@ -1125,7 +1123,13 @@ impl App {
             }
             return;
         }
-        match self.start_worker(path.clone(), if clone { "clone" } else { "sync" }, params) {
+        let worker = if clone {
+            self.start_worker(path.clone(), "clone", params)
+                .map_err(EngineError::from)
+        } else {
+            self.start_replacing_worker("sync", params)
+        };
+        match worker {
             Ok(worker) => {
                 self.sync_progress = None;
                 self.worker = Some(worker);
@@ -1151,9 +1155,6 @@ impl App {
                 self.set_menu_enabled(false);
             }
             Err(error) => {
-                if !clone {
-                    self.reopen_after_sync();
-                }
                 if let Some(d) = &mut self.sync_dialog {
                     d.error = Some(format!("Cannot start sync: {error}"));
                 }

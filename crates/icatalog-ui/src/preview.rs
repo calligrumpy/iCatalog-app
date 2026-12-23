@@ -42,6 +42,7 @@ pub(super) enum Action {
 
 pub(super) struct FetchSource {
     pub path: PathBuf,
+    pub expected_file: Option<icatalog_engine::CatalogueFileIdentity>,
     pub hash: String,
     pub url: String,
     pub token_file: Option<PathBuf>,
@@ -557,8 +558,14 @@ impl Viewer {
             Ok(params)
         })();
         match prepared.and_then(|params| {
-            super::worker::Worker::start(source.path.clone(), "sync".into(), params)
-                .map_err(|error| error.to_string())
+            super::worker::Worker::start_with_media_protection(
+                source.path.clone(),
+                "sync".into(),
+                params,
+                false,
+                source.expected_file,
+            )
+            .map_err(|error| error.to_string())
         }) {
             Ok(worker) => {
                 self.worker = Some(worker);

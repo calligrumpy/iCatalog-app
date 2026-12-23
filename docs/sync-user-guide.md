@@ -190,6 +190,10 @@ Before editing a manually copied catalogue, open it in the desktop, choose **Ser
 icatalog sync "$HOME/Pictures/iCatalog/Library.icatalog" --url http://nas:8080
 ```
 
+If the file changes while the desktop Sync dialog is open or the replica
+loses its baseline, reopen the intended catalogue. Sync stops before treating
+it as a first sync (D182).
+
 The first sync installs the current server state and saves the previous local
 file in a timestamped backup such as `Library.rejected-20261031T120000Z.icatalog`.
 The same policy applies to copies last synced with the older protocol.

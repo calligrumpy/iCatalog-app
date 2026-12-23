@@ -146,11 +146,14 @@ impl Context {
     /// Open a catalogue using SQLite read-only flags, without migrations.
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
+        let before = CatalogueFileIdentity::at_path(&path).ok();
         let catalog = icatalog_catalog::Catalog::open_read_only(&path)?;
+        let catalogue_file =
+            before.filter(|id| CatalogueFileIdentity::at_path(&path).ok() == Some(*id));
         Ok(Context {
             path,
             catalog,
-            catalogue_file: None,
+            catalogue_file,
             read_only: true,
             media_read_only: false,
             migrations_deferred: false,

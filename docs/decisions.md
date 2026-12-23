@@ -2394,6 +2394,13 @@ or retrying its transfer. Store the digest in the opaque session identity.
 For older companions check the recorded server values and revisions
 against the baseline. Reject untracked replacements before local writes.
 
+## D191 — Revalidate the source and affected originals (2026-12-23)
+
+Bind source tokens to the catalogue file identity and displayed source
+details. For Relink and both Forget modes include ordered asset IDs, UIDs,
+paths and hashes, in bounded pages. Recompute the token in the command
+transaction. Older tokens require another preview.
+
 ## D192 — Guard Clear all against concurrent annotation edits (2026-12-23)
 
 Clear all supplies the reviewed catalogue generation alongside the selected

@@ -337,6 +337,23 @@ impl Context {
         self.catalogue_file
     }
 
+    /// Bind a reviewed command to this open file without imposing sync's
+    /// separate restrictions on aliases. A renamed file can keep its identity.
+    pub(crate) fn reviewed_file_id(&self) -> Result<[u8; 16]> {
+        let mut bytes = [0; 16];
+        if self.path != Path::new(":memory:") {
+            let current = CatalogueFileIdentity::at_path(&self.path)?;
+            if self.catalogue_file != Some(current) {
+                return Err(EngineError::Unsupported(
+                    "catalogue file changed. Reopen it and review the source again.".into(),
+                ));
+            }
+            bytes[..8].copy_from_slice(&current.0.to_le_bytes());
+            bytes[8..].copy_from_slice(&current.1.to_le_bytes());
+        }
+        Ok(bytes)
+    }
+
     /// Inspect the replaceable file currently found at the catalogue path.
     pub fn catalogue_file_identity(&self) -> Result<CatalogueFileIdentity> {
         let metadata = std::fs::symlink_metadata(&self.path)?;

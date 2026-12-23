@@ -222,3 +222,48 @@ fn source_cli_relinks_partial_library_and_supports_both_forget_modes() {
     assert!(dir.path().join("absent.bmp").is_file());
     assert!(second.join("remove.bmp").is_file());
 }
+
+#[test]
+fn forget_refuses_a_replaced_copy_with_the_same_generation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.icatalog");
+    let copy = dir.path().join("copy.icatalog");
+    let current = path.to_str().unwrap();
+    ok(&["init", current]);
+    std::fs::copy(&path, &copy).unwrap();
+    for (file, name, shade) in [(&path, "first", 90), (&copy, "second", 110)] {
+        let root = dir.path().join(name);
+        std::fs::create_dir(&root).unwrap();
+        bmp(&root.join("pic.bmp"), shade);
+        ok(&[
+            "import",
+            file.to_str().unwrap(),
+            "--path",
+            root.to_str().unwrap(),
+        ]);
+        ok(&["edit", file.to_str().unwrap(), "--id", "1", "--rating", "4"]);
+    }
+    let args = [
+        "source", current, "forget", "--id", "1", "--assets", "remove",
+    ];
+    let preview = ok(&args);
+    std::fs::rename(&path, dir.path().join("old.icatalog")).unwrap();
+    std::fs::rename(&copy, &path).unwrap();
+    let mut confirm = args.to_vec();
+    confirm.extend(["--confirm", field(&preview, "confirm")]);
+    let result = run(&confirm);
+    assert!(ok(&["source", current, "list"]).contains("second"));
+    let replacement = Context::open_read_only(&path).unwrap();
+    assert_eq!(
+        replacement.catalog().annotation(1).unwrap().unwrap().rating,
+        4
+    );
+    let original = dir.path().join("second/pic.bmp");
+    assert!(replacement
+        .catalog()
+        .asset_by_path(original.to_str().unwrap())
+        .unwrap()
+        .is_some());
+    assert!(original.is_file());
+    assert!(!result.status.success());
+}

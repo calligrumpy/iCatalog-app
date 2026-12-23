@@ -305,7 +305,9 @@ To forget a source, use `forget --id 1 --assets keep` to move its entries to
 Unassigned or `forget --id 1 --assets remove` to remove its catalogue entries
 and their annotations and Collection memberships. Preview the selected mode
 and repeat it with `--confirm <token>`. Both modes leave the original files on
-disk. A stale token requires a new preview. The same examples work with
+disk. Relink and Forget confirmations cover the open catalogue file, source
+details and affected asset identities (D191). Repeat the preview after an
+upgrade, a catalogue replacement or a stale token error. These examples work with
 `task cli:run -- source photos.icatalog …`.
 
 The desktop binds Rename to the source details it displayed. Relink checks

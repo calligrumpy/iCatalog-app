@@ -473,7 +473,12 @@ fn apply_reviewed_conflicts(
     }
     journal::verify_resolution_base(ctx, &stored)?;
     let backup = journal::verify_deleted_asset_backup(ctx, &stored)?;
-    let resuming = matches!(phase.as_deref(), Some("applying" | "applied"));
+    // Once the local transaction is durable, only the transfer remains.
+    // A later edit can legitimately undo a choice before that retry.
+    if phase.as_deref() == Some("applied") {
+        return Ok(backup);
+    }
+    let resuming = phase.as_deref() == Some("applying");
     let merged = if resuming {
         crate::journal::resolution_records(ctx)?
     } else {

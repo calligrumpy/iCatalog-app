@@ -217,8 +217,9 @@ run `icatalog sync local.icatalog --url <server>` (and any required security
 file options) to start a new sync. If the phase is `applying`, repeat
 `sync-resolve --action apply --session-id <session> --url <server>` with the
 session from `list`; the prepared choices are durable. For `applied`, use
-ordinary `sync` to finish the explicit retry. Neither catalogue opening nor a
-read-only status check retries the transfer.
+ordinary `sync` to finish the explicit retry. Repeating Apply at this stage
+also retries only the transfer and preserves subsequent local edits (D193).
+Opening a catalogue or checking status leaves the transfer pending.
 
 ## HTTP endpoints
 

@@ -2407,6 +2407,12 @@ Clear all supplies the reviewed catalogue generation alongside the selected
 asset UID. The edit command checks this optional generation inside the
 transaction, including for batch edits. Reload Details on generation changes.
 
+## D193 — Respect local edits after a committed merge (2026-12-23)
+
+Resume prepared writes only in the applying phase. Once the journal
+records applied, validate the session, replica baseline and any required
+backup, then retry transfer using the current local state.
+
 ## D195 — Confine discovered originals to the scanned root (2026-12-23)
 
 Import retains the selected directory identity through discovery and

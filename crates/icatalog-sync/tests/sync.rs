@@ -3910,3 +3910,42 @@ fn legacy_conflict_session_checks_the_reviewed_revision() {
     c.catalog().set_replica_base(generation, &bytes).unwrap();
     assert!(resolve(&mut c, &apply).unwrap().applied);
 }
+
+#[test]
+fn retry_apply_preserves_a_newer_local_undo() {
+    let (server, url, mut c, session) = chosen_collection_conflict("review-retry", false);
+    let offline = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let offline_url = format!("http://{}", offline.local_addr().unwrap());
+    drop(offline);
+    assert!(resolve(
+        &mut c,
+        &[
+            ("action", "apply"),
+            ("session-id", &session),
+            ("url", &offline_url)
+        ]
+    )
+    .is_err());
+    assert_eq!(c.catalog().collection(1).unwrap().unwrap().name, "Local");
+    let undo = icatalog_engine::dispatch_guarded(
+        &mut c,
+        "collection",
+        Params::new()
+            .set("action", "rename")
+            .set("id", "1")
+            .set("name", "Server"),
+    );
+    undo.unwrap();
+    let result = resolve(
+        &mut c,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)],
+    )
+    .unwrap();
+    assert!(result.applied);
+    assert_eq!(c.catalog().collection(1).unwrap().unwrap().name, "Server");
+    let canonical = Context::open_existing(&server).unwrap();
+    assert_eq!(
+        canonical.catalog().collection(1).unwrap().unwrap().name,
+        "Server"
+    );
+}

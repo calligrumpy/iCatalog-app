@@ -552,10 +552,11 @@ values; expandable full Rules details expose conditions beyond the preview.
 
 
 Pending `snapshot_ready` recovery defers Context migration until the recorded
-file generation/digest have been verified and the journal finalized. Main-file
-handles remain read-only during that interval, including replacement reopens;
-normal migration resumes after successful recovery. An unreadable companion
-also prevents migration until its state can be inspected safely.
+file generation/digest have been verified and the journal finalized. During
+writable open, brief probes allow SQLite to roll back interrupted writes in
+the catalogue and its companion before checking the recovery phase (D187).
+The retained connection stays read-only while recovery is pending or the
+companion cannot be validated. Migration resumes after successful recovery.
 
 
 D122 keeps large-library browsing in the existing layers. The catalogue owns

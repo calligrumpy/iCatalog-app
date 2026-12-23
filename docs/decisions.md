@@ -2361,3 +2361,10 @@ Sync, conflict Apply and staged recovery capture UIDs from the desktop
 sidebar before replacement. Resolve those UIDs in the resulting catalogue.
 Drop vanished Collections and reset the range anchor. If none survive, show
 all assets.
+
+## D187 — Allow rollback before inspecting sync recovery (2026-12-23)
+
+During a writable open with a sync companion, inspect both existing files
+using SQLite connections that permit automatic rollback of hot journals.
+These probes never create or migrate databases. Keep the retained handle
+read-only when migration is deferred. Explicit read-only opens stay read-only.

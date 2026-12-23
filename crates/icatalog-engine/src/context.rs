@@ -540,8 +540,8 @@ fn open_catalogue(
     Ok((catalogue, deferred, identity))
 }
 
-/// Opening a recovery companion is read-only and catalogue-ID bound. If its
-/// state cannot be inspected, keep the main file untouched and let sync-check /
+/// Let SQLite recover interrupted transactions before inspecting sync state.
+/// If the companion cannot be inspected, defer migration and let sync-check /
 /// sync-resolve report the original error. This also preserves existing desktop
 /// behavior: a damaged companion permits browsing but never enables edits.
 fn open_catalogue_contents(
@@ -555,14 +555,11 @@ fn open_catalogue_contents(
         Err(error) => return Err(error.into()),
     };
     if companion_exists {
-        let catalog = icatalog_catalog::Catalog::open_read_only(path)?;
-        let row = catalog
-            .catalogue()?
-            .ok_or_else(|| EngineError::Unsupported("catalogue is not initialised".into()))?;
-        let pending = icatalog_catalog::sync_state::SyncStateDb::open(path, &row.id, false)
-            .and_then(|state| state.snapshot_recovery_pending());
+        let row = icatalog_catalog::Catalog::inspect_for_recovery(path)?;
+        let pending =
+            icatalog_catalog::sync_state::SyncStateDb::inspect_for_recovery(path, &row.id);
         if !matches!(pending, Ok(false)) {
-            return Ok((catalog, true));
+            return Ok((icatalog_catalog::Catalog::open_read_only(path)?, true));
         }
     }
     let catalog = match mode {

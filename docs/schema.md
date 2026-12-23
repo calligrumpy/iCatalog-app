@@ -293,10 +293,11 @@ Schema v9 migrates each old rule row into an All root with a leaf for every popu
 Read-only v6–v8 catalogues (including recovery backups) use a connection-local TEMP view projecting the old flat columns into equivalent node rows. Their on-disk bytes, schema and revisions remain unchanged. The adapter is enabled only for recorded legacy versions; missing rule tables in v9 are corruption, not a reason to fall back.
 
 Pending `snapshot_ready` recovery defers Context migration until the recorded
-file generation/digest have been verified and the journal finalized. Main-file
-handles remain read-only during that interval, including replacement reopens;
-normal migration resumes after successful recovery. An unreadable companion
-also prevents migration until its state can be inspected safely.
+file generation/digest have been verified and the journal finalized. During
+writable open, brief probes allow SQLite to roll back interrupted writes in
+the catalogue and its companion before checking the recovery phase (D187).
+The retained connection stays read-only while recovery is pending or the
+companion cannot be validated. Migration resumes after successful recovery.
 
 Schema v10 (D125) removes the replica Collection-delete guard and adds
 `collection_tombstone(uid TEXT PRIMARY KEY, revision INTEGER NOT NULL)`. A

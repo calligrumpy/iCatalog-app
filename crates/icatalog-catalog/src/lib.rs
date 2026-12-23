@@ -395,6 +395,14 @@ impl Catalog {
         Self::from_conn(Self::existing_writer(path.as_ref())?, true)
     }
 
+    /// Read the identity before deciding whether sync recovery permits migration.
+    /// The existing writer lets SQLite roll back an interrupted transaction on
+    /// first read. Never create, initialise or migrate the file in this probe.
+    pub fn inspect_for_recovery(path: &Path) -> Result<CatalogueRow> {
+        let catalog = Self::from_existing_connection(Self::existing_writer(path)?)?;
+        catalog.catalogue()?.ok_or(CatalogError::NotCatalogue)
+    }
+
     /// Open a second writer for an already migrated catalogue. A background
     /// command must never upgrade another file that appeared at the same path.
     pub fn open_current(path: impl AsRef<Path>) -> Result<Self> {

@@ -9,8 +9,30 @@ pub struct SyncStateDb {
     conn: Connection,
 }
 
+#[derive(PartialEq, Eq)]
+enum Access {
+    ReadOnly,
+    Recover,
+    Create,
+}
+
 impl SyncStateDb {
     pub fn open(catalogue_path: &Path, catalogue_id: &str, create: bool) -> Result<Self> {
+        let access = if create {
+            Access::Create
+        } else {
+            Access::ReadOnly
+        };
+        Self::open_inner(catalogue_path, catalogue_id, access)
+    }
+
+    /// A writable catalogue open must allow SQLite to recover the companion's
+    /// rollback journal before reading its phase, without creating any tables.
+    pub fn inspect_for_recovery(catalogue_path: &Path, catalogue_id: &str) -> Result<bool> {
+        Self::open_inner(catalogue_path, catalogue_id, Access::Recover)?.snapshot_recovery_pending()
+    }
+
+    fn open_inner(catalogue_path: &Path, catalogue_id: &str, access: Access) -> Result<Self> {
         let state_path = companion_path(catalogue_path)?;
         match std::fs::symlink_metadata(&state_path) {
             Ok(metadata) if !metadata.file_type().is_file() => {
@@ -29,7 +51,7 @@ impl SyncStateDb {
                     }
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !create => {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && access != Access::Create => {
                 return Err(CatalogError::InvalidQuery("sync state does not exist"));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -50,13 +72,13 @@ impl SyncStateDb {
             }
             Err(_) => return Err(CatalogError::InvalidQuery("cannot inspect sync state file")),
         }
-        let flags = if create {
+        let flags = if access != Access::ReadOnly {
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX
         } else {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX
         };
         let conn = Connection::open_with_flags(&state_path, flags)?;
-        if create {
+        if access == Access::Create {
             conn.execute_batch("PRAGMA synchronous=FULL")?;
             let has_tables: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')",

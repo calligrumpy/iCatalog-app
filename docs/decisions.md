@@ -2399,6 +2399,12 @@ processing. Open each candidate beneath that root, including cache checks
 and reattachment. Check both selected and recorded roots before accepting
 the scan. Update uses its walk root for unassigned files.
 
+## D196 — Keep unfinished keywords attached to their original selection (2026-12-23)
+
+A changed or empty selection exposes the read-only keyword text, Copy
+keyword and Discard draft in the footer even with Details hidden. Only
+the original selection can submit the draft.
+
 ## D199 — Reject ambiguous original paths (2026-12-23)
 
 Original, Refresh and new preview generation require an absolute local path

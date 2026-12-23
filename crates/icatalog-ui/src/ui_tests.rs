@@ -2463,6 +2463,53 @@ fn clear_all_requires_the_visible_keywords_to_be_current() {
 }
 
 #[test]
+fn rejected_keyword_can_be_recovered_after_the_last_asset_disappears() {
+    for (theme, scale) in [
+        (egui::Theme::Dark, 1.0),
+        (egui::Theme::Light, 1.5),
+        (egui::Theme::Dark, 2.0),
+    ] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        h.get_by_label("Add keyword").scroll_to_me();
+        settle(&mut h);
+        h.get_by_label("Add keyword").click();
+        h.get_by_label("Add keyword").type_text("retained draft");
+        let context = open_catalogue(&fixture.path()).unwrap();
+        context
+            .catalog()
+            .connection()
+            .execute("DELETE FROM asset", [])
+            .unwrap();
+        h.get_by_label("Add").click();
+        settle(&mut h);
+        assert!(h.state().assets.is_empty());
+        assert_eq!(h.state().keyword_input, "retained draft");
+        assert_eq!(
+            h.get_by_label("Unsent keyword for previous selection")
+                .value()
+                .as_deref(),
+            Some("retained draft")
+        );
+        assert!(!h.state().can_close_catalogue());
+        assert!(h.query_by_label("Add").is_none());
+        assert!(h
+            .ctx
+            .viewport_rect()
+            .contains_rect(h.get_by_label("Copy keyword").rect()));
+        h.get_by_label("Discard draft").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::Space);
+        settle(&mut h);
+        assert!(h.state().keyword_input.is_empty());
+        assert!(h.state().can_close_catalogue());
+    }
+}
+
+#[test]
 fn rejected_keyword_edit_preserves_the_draft() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([1100.0, 720.0]);

@@ -254,6 +254,11 @@ Clear all sends the displayed asset UID and catalogue generation to `edit`
 inside the command transaction before editing any selected asset. A stale
 request leaves the keywords intact and refreshes Details for review.
 
+If the selected asset UIDs change while a keyword draft is open, the footer
+keeps the text available for copying or explicit discard (D196). This also
+works after a failed Add removes the last asset from view. Only the original
+selection can submit the draft.
+
 The UI-only `rating` module (D56) shares five-star display/editing across List, Details and Smart rule forms. List calls its display-only variant inside the existing selectable/draggable row; Details and Create/Edit Rules call its editor with five accessible 24-point star buttons in a labelled Group. The editor returns a changed response and updates only local `Option<i64>` view state: Details maps clearing to rating 0 and dispatches `edit`; Smart rule inputs preserve None versus Some(0) and serialize through existing collection commands/previews. Disabled parent UIs suppress edits. D56 added no engine command, dependency or schema change. D57 adds Maximum Rating to the same shared rule form and existing collection commands. The L1 model validates inclusive optional 0–5 bounds (and their ordering for legacy field input); D117 grouped bounds are independent predicates. All live queries/previews share the same matcher. Schema v8 rebuilds the rules table to permit maximum-only rules, preserving existing rules, Collection identities/revisions, membership and replica baseline bytes. D117 replaces the fixed form with scrollable rule/group rows; Name, preview and actions remain outside the scroll area at 800×600.
 
 The same UI-only formatting module exposes `exposure_time` for Details (D55). It trims decimal seconds to two fractional places, or two significant digits below 0.01 seconds, removing trailing zeros. Nonfinite/nonpositive values show —. It shortens the decimal representation without input-derived indexing, float-to-integer casts or multiplication overflow; stored exposure metadata stays unchanged.

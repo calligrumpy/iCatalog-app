@@ -2378,16 +2378,56 @@ impl App {
     /// A Details reload may refresh the same selection or replace it entirely.
     /// Keep the draft only for the exact set of assets it was written for.
     fn bind_keyword_input(&mut self) {
-        let selected = self
+        if !self.keyword_input.is_empty() {
+            return;
+        }
+        self.keyword_for = self
             .assets
             .iter()
             .filter(|asset| self.selection.ids.contains(&asset.id))
             .map(|asset| asset.uid.clone())
             .collect::<HashSet<_>>();
-        if self.keyword_for != selected {
-            self.keyword_input.clear();
-            self.keyword_for = selected;
+    }
+
+    fn detached_keyword(&self) -> bool {
+        !self.keyword_input.is_empty()
+            && (self.selection.ids.is_empty()
+                || self.selection.ids.len() != self.keyword_for.len()
+                || self.assets.iter().any(|asset| {
+                    self.selection.ids.contains(&asset.id) && !self.keyword_for.contains(&asset.uid)
+                }))
+    }
+
+    fn keyword_editor(&mut self, ui: &mut egui::Ui, hint: &'static str) -> Option<String> {
+        if self.detached_keyword() {
+            ui.label("A keyword draft belongs to your previous selection.");
+            return None;
         }
+        keyword_entry(ui, &mut self.keyword_input, hint)
+    }
+
+    fn show_detached_keyword(&mut self, ui: &mut egui::Ui) {
+        if !self.detached_keyword() {
+            return;
+        }
+        // Available even when Details is hidden or the catalogue is read-only.
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label("Unsent keyword for previous selection");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.keyword_input.as_str()).desired_width(150.0),
+            )
+            .labelled_by(label.id);
+            if ui.button("Copy keyword").clicked() {
+                ui.ctx().copy_text(self.keyword_input.clone());
+            }
+            if ui
+                .add_enabled(self.worker.is_none(), egui::Button::new("Discard draft"))
+                .clicked()
+            {
+                self.keyword_input.clear();
+                self.bind_keyword_input();
+            }
+        });
     }
 
     /// Load the selected asset's annotation, keywords and metadata once per selection.
@@ -3624,9 +3664,7 @@ impl App {
             }
             fieldset::show(ui, "Keywords", |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if let Some(name) =
-                        keyword_entry(ui, &mut self.keyword_input, "add to selection")
-                    {
+                    if let Some(name) = self.keyword_editor(ui, "add to selection") {
                         edit = Some(selection_edit_params(
                             &self.selection.ordered(&self.assets),
                             "keyword-exact",
@@ -3764,7 +3802,7 @@ impl App {
         }
         fieldset::show(ui, "Keywords", |ui| {
             ui.horizontal_wrapped(|ui| {
-                if let Some(name) = keyword_entry(ui, &mut self.keyword_input, "add") {
+                if let Some(name) = self.keyword_editor(ui, "add") {
                     edit = Some(edit_params(id, "keyword-exact", &name));
                 }
                 if !self.keywords.is_empty() && ui.button("Clear all").clicked() {
@@ -4361,6 +4399,7 @@ impl eframe::App for App {
         }
 
         footer::show(ui, "status", |ui| {
+            self.show_detached_keyword(ui);
             if let Some(warning) = self.workspace.warning() {
                 ui.label(warning);
             }

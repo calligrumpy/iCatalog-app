@@ -355,11 +355,15 @@ fn details_edits_keep_a_keyword_draft_only_for_its_original_selection() {
         h.get_by_label("Rating 4").click();
         settle(&mut h);
         assert!(h.state().status.contains("selected asset changed"));
-        if multiple {
-            assert!(h.state().keyword_input.is_empty());
-        }
+        assert_eq!(h.state().keyword_input, "draft");
+        assert!(h.query_by_label("Add").is_none());
         select_asset(&mut h, "Red.bmp", Modifiers::NONE);
+        assert!(h.query_by_label("Add").is_none());
+        assert_eq!(h.state().keyword_input, "draft");
+        h.get_by_label("Discard draft").click();
+        settle(&mut h);
         assert!(h.state().keyword_input.is_empty());
+        assert!(h.query_by_label("Add").is_some());
         assert!(ctx.catalog().asset_keywords(1).unwrap().is_empty());
     }
 }

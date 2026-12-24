@@ -2602,3 +2602,8 @@ Compare the draft with its previous saved values and the latest settings
 under a shared file lock. Retain independent edits, skip unchanged saves
 and flag conflicting changes for review. Keep session-only paths transient.
 Publish legacy settings migrations exclusively.
+
+## D222 — Keep opening checks specific to the chosen server (2026-12-24)
+
+Compare the resolver address with the previous URL before saving it.
+A changed address clears check-on-open even if applying the choices fails.

@@ -1924,3 +1924,34 @@ fn sync_keeps_newer_settings() {
     sync_now(&mut h);
     assert_eq!(sync_ui::load_preferences(&path, &id).unwrap(), newer);
 }
+
+#[test]
+fn conflict_server_changed() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().sync_preferences.url = "http://127.0.0.1:2".into();
+    h.state_mut().sync_preferences.check_on_open = true;
+    sync_ui::save_preferences(&fixture.path(), &h.state().sync_preferences).unwrap();
+    h.state_mut().conflict_dialog = Some(sync_ui::ConflictDialog {
+        conflicts: vec![],
+        session_id: Some("synthetic-missing-session".into()),
+        total_conflicts: 0,
+        page: 0,
+        page_size: 25,
+        selected_conflict: 0,
+        all_choices_made: true,
+        error: None,
+        recovery_backup: None,
+        url: "http://127.0.0.1:1".into(),
+        token_file: None,
+        ca_file: None,
+        remember_security_files: false,
+    });
+    settle(&mut h);
+    h.get_by_label("Apply choices and sync").click();
+    settle(&mut h);
+    let stored =
+        sync_ui::load_preferences(&fixture.path(), &catalogue_id(&fixture.path())).unwrap();
+    assert_eq!(stored.url, "http://127.0.0.1:1");
+    assert!(!stored.check_on_open);
+}

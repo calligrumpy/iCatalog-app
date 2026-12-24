@@ -109,6 +109,10 @@ selected connection file paths to be remembered.
 If another window changed the address or made incompatible file selections,
 reopen the catalogue to review the latest settings (D221).
 
+Changing the server in **Apply choices and sync** clears the previous
+opening check before attempting the sync. Enable it again in Settings
+for the new address if desired (D222).
+
 Opening first checks for an interrupted local recovery journal; it does not
 retry or install a staged snapshot automatically. The read-only
 `sync-resolve --action list` result reports `recovery_pending` and

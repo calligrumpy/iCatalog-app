@@ -1077,6 +1077,9 @@ impl App {
             params.set("ca-file", path);
         }
         let mut prefs = self.sync_preferences.clone();
+        if prefs.url != dialog.url.trim() {
+            prefs.check_on_open = false;
+        }
         prefs.url = dialog.url.trim().to_owned();
         prefs.remember_security_files = dialog.remember_security_files;
         prefs.token_file = match preference_file_path(dialog.token_file.as_deref(), true) {

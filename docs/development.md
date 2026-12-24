@@ -28,8 +28,13 @@ security files require remembering those paths. Connection settings are disabled
 while browsing a recovery backup. Sync and Connect retain their explicit actions.
 
 `task ui:test` covers persistence, failure/retry, keyboard/modal interactions,
-security paths and both themes/scales. `task ui:visual` includes Appearance and
-Sync settings; `task ui:smoke` checks native Settings and Command-comma.
+security paths and both themes/scales. The settings tests verify that
+`.sync.toml` stores selected token and CA paths only with permission. One test
+alternates path remembering on and off across 40 saves to the same catalogue.
+It checks that each save omits old paths and synthetic token contents, keeps
+the current selection available for the session and leaves all token files
+unchanged. `task ui:visual` includes Appearance and Sync settings.
+`task ui:smoke` checks native Settings and Command-comma.
 
 ## 1. Prerequisites
 

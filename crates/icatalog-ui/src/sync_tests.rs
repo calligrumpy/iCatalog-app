@@ -364,6 +364,10 @@ fn remembered_security_paths_are_opt_in_and_restore_without_storing_contents() {
         settle(&mut h);
         let token = fixture.dir.path().join("security/token.txt");
         let ca = fixture.dir.path().join("security/ca.pem");
+        let marker = "synthetic-settings-check-token-0123456789abcdef";
+        std::fs::create_dir_all(fixture.dir.path().join("security")).unwrap();
+        std::fs::write(&token, marker).unwrap();
+        assert_eq!(std::fs::read_to_string(&token).unwrap(), marker);
         {
             let dialog = h.state_mut().settings_dialog.as_mut().unwrap();
             dialog.token_file = Some(token.clone());
@@ -407,9 +411,77 @@ fn remembered_security_paths_are_opt_in_and_restore_without_storing_contents() {
             PathBuf::from(name)
         })
         .unwrap();
-        assert!(!stored.contains("credential contents"));
+        assert!(!stored.contains(marker));
+        assert_eq!(std::fs::read_to_string(&token).unwrap(), marker);
         h.get_by_label("Cancel").click();
         settle(&mut h);
+    }
+}
+
+#[test]
+fn repeated_settings_saves_preserve_synthetic_tokens_and_follow_path_opt_in() {
+    let fixture = Fixture::new();
+    let security = fixture.dir.path().join("security");
+    std::fs::create_dir(&security).unwrap();
+    let mut name = fixture.path().as_os_str().to_os_string();
+    name.push(".sync.toml");
+    let settings = PathBuf::from(name);
+    let id = catalogue_id(&fixture.path());
+    let mut files = Vec::new();
+    for round in 0..40 {
+        let remember = round % 2 == 0;
+        let (theme, scale) = if round % 4 < 2 {
+            (egui::Theme::Dark, 1.0)
+        } else {
+            (egui::Theme::Light, 2.0)
+        };
+        let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
+        h.state_mut().open_settings();
+        settle(&mut h);
+        h.get_by_label("Sync — current catalogue").click();
+        settle(&mut h);
+        let token = security.join(format!("choice-{round}.txt"));
+        let length = match (round / 4) % 3 {
+            0 => 32,
+            1 => 128,
+            _ => 4096,
+        };
+        let marker = format!("synthetic-only-{round:02}");
+        let value = format!("{marker}{}", "x".repeat(length - marker.len()));
+        std::fs::write(&token, &value).unwrap();
+        files.push((token.clone(), value));
+        {
+            let draft = h.state_mut().settings_dialog.as_mut().unwrap();
+            draft.url = "https://catalogue.example".into();
+            draft.token_file = Some(token.clone());
+            draft.remember_security_files = remember;
+        }
+        settle(&mut h);
+        h.get_by_label("Save connection settings").click_accesskit();
+        settle(&mut h);
+        assert!(h.state().settings_dialog.as_ref().unwrap().saved);
+        h.get_by_label("Close").click();
+        settle(&mut h);
+        h.state_mut().open_sync_dialog(false);
+        settle(&mut h);
+        let current = h.state().sync_dialog.as_ref().unwrap();
+        assert_eq!(current.token_file.as_ref(), Some(&token));
+        assert_eq!(current.remember_security_files, remember);
+        let saved = sync_ui::load_preferences(&fixture.path(), &id).unwrap();
+        assert_eq!(saved.remember_security_files, remember);
+        assert_eq!(
+            saved.token_file.as_deref(),
+            remember.then(|| token.to_str().unwrap())
+        );
+        let stored = std::fs::read_to_string(&settings).unwrap();
+        assert!(!stored.contains("synthetic-only-"));
+        for (path, original) in &files {
+            assert_eq!(&std::fs::read_to_string(path).unwrap(), original);
+            assert_eq!(
+                stored.contains(path.file_name().unwrap().to_str().unwrap()),
+                remember && path == &token
+            );
+        }
     }
 }
 

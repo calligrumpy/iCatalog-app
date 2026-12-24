@@ -267,31 +267,7 @@ fn create_new_catalogue(path: &Path) -> icatalog_engine::Result<Context> {
             "choose a catalogue filename".into(),
         ));
     }
-    let ensure_absent = || -> icatalog_engine::Result<()> {
-        for suffix in [
-            "",
-            "-journal",
-            "-wal",
-            "-shm",
-            ".sync-state.sqlite",
-            ".sync.toml",
-            ".sync-url",
-        ] {
-            let mut name = path.as_os_str().to_os_string();
-            name.push(suffix);
-            match std::fs::symlink_metadata(Path::new(&name)) {
-                Ok(_) => {
-                    return Err(icatalog_engine::EngineError::BadParam(
-                        "catalogue or associated file already exists; choose another name".into(),
-                    ))
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(())
-    };
-    ensure_absent()?;
+    Context::require_new_destination(path)?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -307,7 +283,7 @@ fn create_new_catalogue(path: &Path) -> icatalog_engine::Result<Context> {
         .write(true)
         .open(&staged)?
         .sync_all()?;
-    ensure_absent()?;
+    Context::require_new_destination(path)?;
     std::fs::hard_link(&staged, path)?;
     drop(dir);
     Context::open_existing(path)

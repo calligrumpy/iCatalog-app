@@ -4411,3 +4411,14 @@ fn open_original_rechecks_copy() {
         h.state().status
     );
 }
+
+#[test]
+fn new_with_media_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.icatalog");
+    let journal = path.with_added_extension("media-operation.json");
+    std::fs::write(&journal, b"old operation").unwrap();
+    assert!(create_new_catalogue(&path).is_err());
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(journal).unwrap(), b"old operation");
+}

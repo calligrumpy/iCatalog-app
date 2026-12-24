@@ -2581,3 +2581,10 @@ An open SQLite connection can survive a move. Compare the serving file with
 the identity captured at open, including when reusing snapshot data and
 inside the upload transaction. Reject a different copy even if it has the
 same catalogue ID and generation. Retain the existing server alias policy.
+
+## D219 — Use one destination check for new catalogues (2026-12-24)
+
+Check the catalogue name and all associated sidecar, journal and settings
+names before creating a missing catalogue. Desktop New and Clone repeat
+the check before publication. Existing catalogues keep their normal open
+and recovery behaviour.

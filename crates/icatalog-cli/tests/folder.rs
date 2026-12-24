@@ -266,3 +266,17 @@ fn moving_original_refuses_missing_catalogued_folder() {
     assert!(root.join("one.bmp").is_file());
     assert!(!root.join("destination/one.bmp").exists());
 }
+
+#[test]
+fn init_with_media_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.icatalog");
+    let journal = path.with_added_extension("media-operation.json");
+    std::fs::write(&journal, b"old operation").unwrap();
+    let name = path.to_str().unwrap();
+    let output = run(&["init", name], None);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("media-operation.json"));
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(journal).unwrap(), b"old operation");
+}

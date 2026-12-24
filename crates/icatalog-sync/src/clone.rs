@@ -34,36 +34,7 @@ fn require_absent(path: &std::path::Path) -> Result<()> {
             "clone destination parent must be an existing directory",
         )));
     }
-    for suffix in [
-        "",
-        "-journal",
-        "-wal",
-        "-shm",
-        ".sync-state.sqlite",
-        ".sync-state.sqlite-journal",
-        ".sync-state.sqlite-wal",
-        ".sync-state.sqlite-shm",
-        ".media-operation.json",
-        ".sync.toml",
-        ".sync-url",
-    ] {
-        let mut name = path.as_os_str().to_os_string();
-        name.push(suffix);
-        let path = std::path::Path::new(&name);
-        match std::fs::symlink_metadata(path) {
-            Ok(_) => {
-                return Err(SyncError::Io(std::io::Error::new(
-                    std::io::ErrorKind::AlreadyExists,
-                    format!(
-                        "clone destination, SQLite sidecar, folder operation journal, connection settings or sync recovery state already exists at {}; choose a new path or use sync for an existing replica",
-                        path.display()
-                    ),
-                )));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
+    Context::require_new_destination(path)?;
     Ok(())
 }
 

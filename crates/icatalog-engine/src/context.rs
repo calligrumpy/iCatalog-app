@@ -104,6 +104,46 @@ impl Context {
         })
     }
 
+    /// Reject any occupied catalogue or companion name before creation.
+    /// Use OS strings so the check also applies to non-UTF-8 filenames.
+    pub fn require_new_destination(path: &Path) -> std::io::Result<()> {
+        for suffix in [
+            "",
+            "-journal",
+            "-wal",
+            "-shm",
+            ".sync-state.sqlite",
+            ".sync-state.sqlite-journal",
+            ".sync-state.sqlite-wal",
+            ".sync-state.sqlite-shm",
+            ".media-operation.json",
+            ".sync.toml",
+            ".sync-url",
+        ] {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(suffix);
+            let path = Path::new(&name);
+            match std::fs::symlink_metadata(path) {
+                Ok(_) => {
+                    let kind = match suffix {
+                        "" => "catalogue destination",
+                        ".media-operation.json" => "folder operation journal",
+                        ".sync.toml" | ".sync-url" => "connection settings file",
+                        s if s.starts_with(".sync-state") => "sync recovery state",
+                        _ => "SQLite sidecar",
+                    };
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        format!("{kind} already exists at {}. Choose a new path or use sync for an existing replica.", path.display()),
+                    ));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
     /// Open (creating if absent) the catalogue at `path`.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_mode(path.as_ref(), OpenMode::Create)
@@ -578,6 +618,12 @@ fn open_catalogue(
     Option<CatalogueFileIdentity>,
 )> {
     let before = CatalogueFileIdentity::at_path(path);
+    if mode == OpenMode::Create
+        && path != Path::new(":memory:")
+        && matches!(&before, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        Context::require_new_destination(path)?;
+    }
     let (catalogue, deferred) = open_catalogue_contents(path, mode)?;
     let after = CatalogueFileIdentity::at_path(path).ok();
     let identity = match before {

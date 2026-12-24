@@ -1,3 +1,4 @@
+use super::super::media_root::original_path;
 use super::{bad, relative, text_path, Root, MAX_CHANGES};
 use crate::{Context, Result};
 use icatalog_catalog::{Asset, Folder};
@@ -231,6 +232,7 @@ fn move_changes(
                 .ok_or_else(|| bad("asset has no source folder"))?,
             root.source,
         )?;
+        original_path(&asset)?;
         let source_path = Path::new(folder_path(&folder)?).join(&asset.name);
         let target = dest.join(&asset.name);
         // A batch must also fit filesystems that fold case or normalize names.
@@ -356,6 +358,9 @@ fn rename_changes(ctx: &Context, root: &Root, folder: &Folder, name: &str) -> Re
     }
     if folders.len().saturating_add(assets.len()) > MAX_CHANGES as usize {
         return Err(bad("subtree exceeds the file operation limit"));
+    }
+    for asset in &assets {
+        original_path(asset)?;
     }
     let affected: HashSet<_> = assets.iter().map(|asset| asset.id).collect();
     // Detached assets can have been recorded through another spelling of a

@@ -2540,3 +2540,9 @@ with the failed session because saved conflict choices are durable.
 An edited original and a copy can appear in either order in a scan. Defer
 new paths until existing in-scope hashes have been refreshed. Reopen each
 directory against its recorded identity and roll back on a mismatch.
+
+## D213 — Validate original paths before planning moves and renames (2026-12-24)
+
+Apply the original viewer's absolute path and raw byte checks to every moved
+asset and every asset beneath a renamed folder. Refuse ambiguous locations
+before creating the recovery journal or changing the filesystem.

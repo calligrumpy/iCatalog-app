@@ -331,6 +331,8 @@ icatalog --read-only-media import photos.icatalog --path /media
 ```
 
 Folder and file operations require an editable standalone or server catalogue.
+Move and Rename require unambiguous absolute paths for all affected originals.
+Legacy rows with separate raw path bytes block the operation before it starts (D213).
 Moves stay within one mounted source and one filesystem. The destination must
 be vacant and moves check the original against its stored content hash. Run
 Refresh if an original has been edited outside iCatalog. Moves and renames

@@ -125,6 +125,11 @@ Import uses exact path and current content-hash checks for duplicates (D66).
 Historical UIDs remain stable after Update and do not suppress reimport of
 their old bytes.
 
+The XMP subset resolves scoped namespace declarations before reading
+properties. It recognises XMP Rating and Label, Dublin Core subject and
+description, and RDF list items. Undeclared conventional prefixes remain
+usable in fragments. Each tag permits 64 namespace declarations (D220).
+
 The media layer's tolerant XMP entity decoder scans only the bounded entity
 name window after each `&` (D91), so malformed metadata cannot make import
 time grow quadratically with packet length.

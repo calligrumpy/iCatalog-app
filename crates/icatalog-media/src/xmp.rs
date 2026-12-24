@@ -278,29 +278,57 @@ fn clean(s: &str) -> Option<String> {
     Some(out)
 }
 
-/// Lowercased qualified name (`prefix:local`), as written.
-fn qname(name: &str) -> String {
-    name.to_ascii_lowercase()
+#[derive(Clone, Copy)]
+enum Namespace {
+    Xmp,
+    Dc,
+    Rdf,
+    Other,
 }
 
-/// Local part of a (possibly qualified) lowercased name.
-fn local_of(full: &str) -> &str {
-    full.rsplit(':').next().unwrap_or(full)
+type Bindings = std::collections::HashMap<String, Namespace>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Rating,
+    Label,
+    Subject,
+    Description,
+    Item,
+    Other,
 }
 
-/// True if `full` has local name `want` and is not in the `rdf` namespace.
-fn ctx_kind(full: &str, want: &str) -> bool {
-    match full.split_once(':') {
-        Some((prefix, local)) => local == want && !prefix.eq_ignore_ascii_case("rdf"),
-        None => full == want,
+fn field(name: &str, attribute: bool, bindings: &Bindings) -> Field {
+    let (prefix, local) = match name.split_once(':') {
+        Some(parts) => parts,
+        // A default namespace applies only to elements.
+        None if attribute => return Field::Other,
+        None => ("", name),
+    };
+    // Tolerate conventional prefixes in packet fragments with no declarations.
+    // An explicit binding always wins, including one to an unrelated URI.
+    let ns = bindings.get(prefix).copied().unwrap_or(match prefix {
+        "xmp" | "xap" => Namespace::Xmp,
+        "dc" => Namespace::Dc,
+        "rdf" => Namespace::Rdf,
+        _ => Namespace::Other,
+    });
+    match (ns, local) {
+        (Namespace::Xmp, "Rating") => Field::Rating,
+        (Namespace::Xmp, "Label") => Field::Label,
+        (Namespace::Dc, "subject") => Field::Subject,
+        (Namespace::Dc, "description") => Field::Description,
+        (Namespace::Rdf, "li") => Field::Item,
+        _ => Field::Other,
     }
 }
 
-/// Parse attributes from a tag body (after the name). Returns (local name, value).
-fn attrs(s: &str) -> Vec<(String, String)> {
+/// Keep the first 64 properties but check all namespace declarations on the tag.
+fn attrs(s: &str) -> Option<Vec<(&str, String)>> {
     let mut out = Vec::new();
     let mut rest = s;
-    while out.len() < 64 {
+    let mut declarations = 0;
+    while !rest.is_empty() {
         let Some(eq) = rest.find('=') else { break };
         let name = rest.get(..eq).unwrap_or("").trim();
         let after = rest.get(eq + 1..).unwrap_or("").trim_start();
@@ -310,16 +338,26 @@ fn attrs(s: &str) -> Vec<(String, String)> {
         };
         let body = after.get(1..).unwrap_or("");
         let Some(end) = body.find(q) else { break };
-        let value = decode_entities(body.get(..end).unwrap_or(""));
         let name = name.rsplit(char::is_whitespace).next().unwrap_or(name);
-        out.push((qname(name), value));
+        let declaration = name == "xmlns" || name.starts_with("xmlns:");
+        if declaration {
+            declarations += 1;
+            if declarations > 64 {
+                return None;
+            }
+        }
+        if declaration || out.len().saturating_sub(declarations) < 64 {
+            out.push((name, decode_entities(body.get(..end).unwrap_or(""))));
+        }
         rest = body.get(end + 1..).unwrap_or("");
     }
-    out
+    Some(out)
 }
 
 struct Frame {
     name: String,
+    field: Field,
+    restore: Vec<(String, Option<Namespace>)>,
     text: String,
     lang: Option<String>,
 }
@@ -353,6 +391,7 @@ pub fn parse_xmp(xml: &str) -> XmpData {
     };
     let mut acc = Acc::default();
     let mut stack: Vec<Frame> = Vec::new();
+    let mut bindings = Bindings::new();
     let mut rest = xml;
 
     while !rest.is_empty() {
@@ -407,13 +446,11 @@ pub fn parse_xmp(xml: &str) -> XmpData {
         rest = next;
 
         if let Some(name) = tag.strip_prefix('/') {
-            let name = qname(name.trim());
-            let want = local_of(&name);
-            if let Some(pos) = stack.iter().rposition(|f| local_of(&f.name) == want) {
+            if let Some(pos) = stack.iter().rposition(|f| f.name == name.trim()) {
                 // Close any unterminated children, then the element itself.
                 while stack.len() > pos {
                     if let Some(f) = stack.pop() {
-                        finish(&f, &stack, &mut acc);
+                        finish(f, &stack, &mut acc, &mut bindings);
                     }
                 }
             }
@@ -422,26 +459,54 @@ pub fn parse_xmp(xml: &str) -> XmpData {
         let selfclose = tag.ends_with('/');
         let tag = tag.strip_suffix('/').unwrap_or(tag);
         let name_end = tag.find(char::is_whitespace).unwrap_or(tag.len());
-        let name = qname(tag.get(..name_end).unwrap_or(""));
-        let mut lang = None;
-        for (k, v) in attrs(tag.get(name_end..).unwrap_or("")) {
-            if ctx_kind(&k, "rating") {
-                set_rating(&mut acc.data, &v);
-            } else if ctx_kind(&k, "label") {
-                if acc.data.label.is_none() {
-                    acc.data.label = clean(&v);
+        let name = tag.get(..name_end).unwrap_or("");
+        let Some(attributes) = attrs(tag.get(name_end..).unwrap_or("")) else {
+            break;
+        };
+        let mut restore = Vec::new();
+        for (key, uri) in &attributes {
+            let prefix = match *key {
+                "xmlns" => "",
+                _ => {
+                    let Some(prefix) = key.strip_prefix("xmlns:") else {
+                        continue;
+                    };
+                    prefix
                 }
-            } else if local_of(&k) == "lang" {
-                lang = Some(v);
+            };
+            let ns = match uri.as_bytes() {
+                XAP_NS => Namespace::Xmp,
+                b"http://purl.org/dc/elements/1.1/" => Namespace::Dc,
+                b"http://www.w3.org/1999/02/22-rdf-syntax-ns#" => Namespace::Rdf,
+                _ => Namespace::Other,
+            };
+            let old = bindings.insert(prefix.to_owned(), ns);
+            restore.push((prefix.to_owned(), old));
+        }
+        let mut lang = None;
+        for (key, value) in attributes {
+            if key == "xmlns" || key.starts_with("xmlns:") {
+                continue;
+            }
+            if key == "xml:lang" {
+                lang = Some(value);
+                continue;
+            }
+            match field(key, true, &bindings) {
+                Field::Rating => set_rating(&mut acc.data, &value),
+                Field::Label if acc.data.label.is_none() => acc.data.label = clean(&value),
+                _ => {}
             }
         }
         let frame = Frame {
-            name,
+            name: name.to_owned(),
+            field: field(name, false, &bindings),
+            restore,
             text: String::new(),
             lang,
         };
         if selfclose {
-            finish(&frame, &stack, &mut acc);
+            finish(frame, &stack, &mut acc, &mut bindings);
         } else if stack.len() < MAX_DEPTH {
             stack.push(frame);
         } else {
@@ -450,7 +515,7 @@ pub fn parse_xmp(xml: &str) -> XmpData {
     }
     // Close any unterminated elements best-effort.
     while let Some(f) = stack.pop() {
-        finish(&f, &stack, &mut acc);
+        finish(f, &stack, &mut acc, &mut bindings);
     }
     acc.data.description = acc.desc_default.or(acc.desc_first).or(acc.desc_plain);
     acc.data
@@ -467,22 +532,29 @@ fn set_rating(data: &mut XmpData, v: &str) {
     }
 }
 
-fn finish(f: &Frame, stack: &[Frame], acc: &mut Acc) {
-    let in_ctx = |n: &str| stack.iter().any(|s| ctx_kind(&s.name, n));
-    match local_of(&f.name) {
-        "rating" if ctx_kind(&f.name, "rating") => set_rating(&mut acc.data, &f.text),
-        "label" if ctx_kind(&f.name, "label") => {
+fn finish(f: Frame, stack: &[Frame], acc: &mut Acc, bindings: &mut Bindings) {
+    for (prefix, old) in f.restore.into_iter().rev() {
+        if let Some(previous) = old {
+            bindings.insert(prefix, previous);
+        } else {
+            bindings.remove(&prefix);
+        }
+    }
+    let in_ctx = |field| stack.iter().any(|s| s.field == field);
+    match f.field {
+        Field::Rating => set_rating(&mut acc.data, &f.text),
+        Field::Label => {
             if acc.data.label.is_none() {
                 acc.data.label = clean(&f.text);
             }
         }
-        "li" => {
+        Field::Item => {
             let Some(text) = clean(&f.text) else { return };
-            if in_ctx("subject") {
+            if in_ctx(Field::Subject) {
                 if acc.data.keywords.len() < MAX_KEYWORDS {
                     acc.data.keywords.push(text);
                 }
-            } else if in_ctx("description") {
+            } else if in_ctx(Field::Description) {
                 let is_default = f
                     .lang
                     .as_deref()
@@ -494,7 +566,7 @@ fn finish(f: &Frame, stack: &[Frame], acc: &mut Acc) {
                 }
             }
         }
-        "description" if ctx_kind(&f.name, "description") => {
+        Field::Description => {
             // Plain-text form; rdf:Description elements normally have only whitespace.
             if let Some(t) = clean(&f.text) {
                 acc.desc_plain.get_or_insert(t);
@@ -513,11 +585,38 @@ pub fn read_xmp(bytes: &[u8]) -> Option<XmpData> {
 mod tests {
     use super::*;
 
-    const ELEM: &str = r#"<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="r"><rdf:Description xmlns:xmp="x" xmlns:dc="d">
+    const ELEM: &str = r#"<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
 <xmp:Rating>5</xmp:Rating><xmp:Label>Red</xmp:Label>
 <dc:subject><rdf:Bag><rdf:li>cat</rdf:li><rdf:li>dog</rdf:li></rdf:Bag></dc:subject>
 <dc:description><rdf:Alt><rdf:li xml:lang="x-default">Hello</rdf:li></rdf:Alt></dc:description>
 </rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>"#;
+
+    #[test]
+    fn namespaces_apply_to_the_whole_tag_and_restore_after_shadowing() {
+        let d = parse_xmp(
+            r#"<root xmlns:xmp="urn:other" xmlns:d="http://purl.org/dc/elements/1.1/">
+            <xmp:Rating>1</xmp:Rating><xmp:Label>wrong</xmp:Label>
+            <child p:Rating="1" xmlns:p="urn:other"/>
+            <child p:Rating="4" xmlns:p="http://ns.adobe.com/xap/1.0/"/>
+            <p:Label>out of scope</p:Label>
+            <Label xmlns="http://ns.adobe.com/xap/1.0/">Green</Label>
+            <d:subject xmlns:d="urn:other"><rdf:li>wrong</rdf:li></d:subject>
+            <d:subject><xmp:li>other</xmp:li><r:li xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">correct</r:li></d:subject>
+            <xmp:description>wrong</xmp:description><d:description>real</d:description>
+        </root>"#,
+        );
+        assert_eq!(d.rating, Some(4));
+        assert_eq!(d.label.as_deref(), Some("Green"));
+        assert_eq!(d.keywords, ["correct"]);
+        assert_eq!(d.description.as_deref(), Some("real"));
+    }
+
+    #[test]
+    fn a_late_binding_still_applies_to_the_first_attribute() {
+        let padding = (0..70).map(|n| format!(" a{n}='0'")).collect::<String>();
+        let xml = format!("<root xmp:Rating='1'{padding} xmlns:xmp='urn:other'/>");
+        assert_eq!(parse_xmp(&xml).rating, None);
+    }
 
     #[test]
     fn element_form() {

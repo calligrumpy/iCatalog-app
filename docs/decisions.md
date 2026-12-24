@@ -2588,3 +2588,10 @@ Check the catalogue name and all associated sidecar, journal and settings
 names before creating a missing catalogue. Desktop New and Clone repeat
 the check before publication. Existing catalogues keep their normal open
 and recovery behaviour.
+
+## D220 — Resolve XMP fields by namespace (2026-12-24)
+
+Use the declared namespace URI and property name at the point of use.
+Apply declarations before reading attributes and restore outer bindings
+on close. Preserve conventional undeclared prefixes for partial packets.
+First ingest still seeds annotations once, so existing ratings stay intact.

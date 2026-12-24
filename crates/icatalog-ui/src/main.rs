@@ -366,9 +366,15 @@ struct NativeMenu {
 #[cfg(not(target_os = "macos"))]
 type NativeMenu = ();
 
+struct OriginalAsset {
+    id: i64,
+    uid: String,
+    expected_file: Option<icatalog_engine::CatalogueFileIdentity>,
+}
+
 enum OriginalResult {
     Status(String),
-    ChooseApplication(i64, String, PathBuf),
+    ChooseApplication(OriginalAsset, PathBuf),
 }
 
 #[derive(Clone)]
@@ -414,7 +420,7 @@ struct App {
     appearance: appearance::Controller,
     applications: applications::Controller,
     recent: recent::Controller,
-    original_picker_asset: Option<(i64, String)>,
+    original_picker_asset: Option<OriginalAsset>,
     settings_dialog: Option<settings::Dialog>,
     asset_labels: HashMap<i64, i64>,
     list_metadata: HashMap<i64, Option<list_row::Metadata>>,
@@ -431,7 +437,7 @@ struct App {
     preview: preview::Viewer,
     preview_removal: Option<preview_removal::Confirmation>,
     original_open: Option<std::sync::mpsc::Receiver<OriginalResult>>,
-    pending_original_app: Option<(i64, String, PathBuf)>,
+    pending_original_app: Option<(OriginalAsset, PathBuf)>,
     annotation: Option<Annotation>,
     keywords: Vec<String>,
     keyword_input: String,
@@ -1632,7 +1638,13 @@ impl App {
         };
         self.pending_collection_toggle = None;
         let source = self.preview_fetch_source(id, &target.uid);
-        self.preview.start(&self.path, targets, index, source);
+        self.preview.start(
+            &self.path,
+            self.ctx.opened_catalogue_identity(),
+            targets,
+            index,
+            source,
+        );
     }
 
     fn open_original(
@@ -1642,7 +1654,25 @@ impl App {
         target: OriginalTarget,
         egui_ctx: egui::Context,
     ) {
+        let asset = OriginalAsset {
+            id,
+            uid,
+            expected_file: self.ctx.opened_catalogue_identity(),
+        };
+        self.launch_original(asset, target, egui_ctx);
+    }
+
+    fn launch_original(
+        &mut self,
+        asset: OriginalAsset,
+        target: OriginalTarget,
+        egui_ctx: egui::Context,
+    ) {
         if !self.can_open_preview() || self.original_open.is_some() {
+            return;
+        }
+        if let Err(error) = worker::check_opened_file(&self.ctx, asset.expected_file) {
+            self.status = error.to_string();
             return;
         }
         let catalogue = self.path.clone();
@@ -1658,8 +1688,12 @@ impl App {
             .spawn(move || {
                 let result = (|| -> Result<OriginalResult, String> {
                     let mut ctx = Context::open_read_only(&catalogue).map_err(|e| e.to_string())?;
+                    worker::check_opened_file(&ctx, asset.expected_file)
+                        .map_err(|e| e.to_string())?;
                     let mut params = Params::new();
-                    params.set("id", id.to_string()).set("uid", &uid);
+                    params
+                        .set("id", asset.id.to_string())
+                        .set("uid", &asset.uid);
                     let outcome = dispatch_guarded(&mut ctx, "original", &params)
                         .map_err(|e| e.to_string())?;
                     let icatalog_engine::Outcome::Text(path) = outcome else {
@@ -1678,8 +1712,7 @@ impl App {
                         OriginalTarget::Other => {
                             if !applications::system_chooser(path) {
                                 return Ok(OriginalResult::ChooseApplication(
-                                    id,
-                                    uid,
+                                    asset,
                                     catalogue.clone(),
                                 ));
                             }
@@ -1700,24 +1733,24 @@ impl App {
     }
 
     fn preview_fetch_source(&mut self, id: i64, uid: &str) -> Option<preview::FetchSource> {
-        if !self.replica {
+        if !self.replica
+            || !self
+                .assets
+                .iter()
+                .any(|asset| asset.id == id && asset.uid == uid)
+        {
             return None;
         }
-        let reference = match (
-            self.ctx.catalog().preview_mode(),
-            self.ctx.catalog().preview(id),
-        ) {
-            (Ok(mode), Ok(Some(reference))) if mode == "external" => reference,
-            (Err(error), _) | (_, Err(error)) => {
+        let reference = match self.read_displayed(&[id], |catalog| {
+            Ok((catalog.preview_mode()?, catalog.preview(id)?))
+        }) {
+            Ok((mode, Some(reference))) if mode == "external" => reference,
+            Err(error) => {
                 self.status = format!("Cannot inspect preview storage: {error}");
                 return None;
             }
             _ => return None,
         };
-        let current = self.ctx.catalog().asset(id).ok().flatten()?;
-        if current.uid != uid {
-            return None;
-        }
         let url = self.sync_url.trim().to_owned();
         let disabled_reason = if !self.can_edit_catalogue() {
             Some("Preview fetching is unavailable while this catalogue is read-only or awaiting sync recovery. Cached previews remain viewable.".into())
@@ -1729,7 +1762,6 @@ impl App {
         let remembered = self.sync_preferences.url == url;
         Some(preview::FetchSource {
             path: self.path.clone(),
-            expected_file: self.ctx.opened_catalogue_identity(),
             hash: reference.hash,
             url,
             token_file: remembered
@@ -4255,10 +4287,13 @@ impl eframe::App for App {
                     self.original_open = None;
                     match result {
                         OriginalResult::Status(message) => self.status = message,
-                        OriginalResult::ChooseApplication(id, uid, catalogue) => {
-                            if self.path == catalogue && self.can_open_preview() {
+                        OriginalResult::ChooseApplication(asset, catalogue) => {
+                            if self.path == catalogue
+                                && self.ctx.opened_catalogue_identity() == asset.expected_file
+                                && self.can_open_preview()
+                            {
                                 self.status.clear();
-                                self.original_picker_asset = Some((id, uid));
+                                self.original_picker_asset = Some(asset);
                                 self.pickers
                                     .ask(ui.ctx(), pickers::Intent::OtherApplication);
                             } else {
@@ -4274,10 +4309,9 @@ impl eframe::App for App {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        if let Some((id, uid, application)) = self.pending_original_app.take() {
-            self.open_original(
-                id,
-                uid,
+        if let Some((asset, application)) = self.pending_original_app.take() {
+            self.launch_original(
+                asset,
                 OriginalTarget::Application(application),
                 ui.ctx().clone(),
             );

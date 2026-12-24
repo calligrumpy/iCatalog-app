@@ -4264,6 +4264,37 @@ fn original_actions_refuse_a_reused_asset_id() {
 }
 
 #[test]
+#[cfg(unix)]
+fn application_picker_cannot_follow_a_reopened_copy() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    app.original_picker_asset = Some(OriginalAsset {
+        id: 1,
+        uid: "red".into(),
+        expected_file: app.ctx.opened_catalogue_identity(),
+    });
+    app.pickers.override_answer(
+        &ctx,
+        craft_dialogs::Answer::Paths(vec!["/nonexistent/editor".into()]),
+    );
+    app.pickers.ask(&ctx, pickers::Intent::OtherApplication);
+    let copy = fixture.dir.path().join("copy.icatalog");
+    std::fs::copy(fixture.path(), &copy).unwrap();
+    std::fs::rename(&copy, fixture.path()).unwrap();
+    app.ctx = open_catalogue(&fixture.path()).unwrap();
+    settle(&mut h);
+    assert!(h.state().original_picker_asset.is_none());
+    assert!(h.state().pending_original_app.is_none());
+    assert!(
+        h.state().status.contains("catalogue changed"),
+        "{}",
+        h.state().status
+    );
+}
+
+#[test]
 fn open_with_and_picker_result_keep_the_original_asset_uid() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([1100.0, 720.0]);
@@ -4294,7 +4325,12 @@ fn open_with_and_picker_result_keep_the_original_asset_uid() {
             h.state().status
         );
     }
-    h.state_mut().pending_original_app = Some((1, uid, "/nonexistent/editor".into()));
+    let asset = OriginalAsset {
+        id: 1,
+        uid,
+        expected_file: h.state().ctx.opened_catalogue_identity(),
+    };
+    h.state_mut().pending_original_app = Some((asset, "/nonexistent/editor".into()));
     settle(&mut h);
     assert!(
         h.state().status.contains("different asset"),
@@ -4340,4 +4376,38 @@ fn delete_collection_refuses_a_replacement_copy() {
         .as_deref()
         .unwrap()
         .contains("catalogue changed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn open_original_rechecks_copy() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    open_asset_menu(&mut h, "Red.bmp");
+    let copy = fixture.dir.path().join("copy.icatalog");
+    std::fs::copy(fixture.path(), &copy).unwrap();
+    let sentinel = fixture.dir.path().join("missing-from-copy.bmp");
+    let replacement = open_catalogue(&copy).unwrap();
+    replacement
+        .catalog()
+        .connection()
+        .execute(
+            "UPDATE asset SET path=?1 WHERE id=1",
+            [sentinel.to_str().unwrap()],
+        )
+        .unwrap();
+    drop(replacement);
+    std::fs::rename(&copy, fixture.path()).unwrap();
+    h.get_by_label("Open original").click();
+    settle(&mut h);
+    assert!(
+        !h.state().status.contains("missing-from-copy"),
+        "{}",
+        h.state().status
+    );
+    assert!(
+        h.state().status.contains("catalogue changed"),
+        "{}",
+        h.state().status
+    );
 }

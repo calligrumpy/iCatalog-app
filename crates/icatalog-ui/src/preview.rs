@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 #[derive(Default)]
 pub(super) struct Viewer {
     open: bool,
+    expected_file: Option<icatalog_engine::CatalogueFileIdentity>,
     worker: Option<super::worker::Worker>,
     image: Option<Loaded>,
     error: Option<String>,
@@ -42,7 +43,6 @@ pub(super) enum Action {
 
 pub(super) struct FetchSource {
     pub path: PathBuf,
-    pub expected_file: Option<icatalog_engine::CatalogueFileIdentity>,
     pub hash: String,
     pub url: String,
     pub token_file: Option<PathBuf>,
@@ -166,6 +166,7 @@ impl Viewer {
     pub(super) fn start(
         &mut self,
         path: &Path,
+        expected_file: Option<icatalog_engine::CatalogueFileIdentity>,
         targets: Vec<Target>,
         index: usize,
         fetch: Option<FetchSource>,
@@ -176,6 +177,8 @@ impl Viewer {
             return;
         }
         self.open = true;
+        // Navigation, queued loads and retries all belong to this viewer.
+        self.expected_file = expected_file;
         self.targets = targets;
         self.actual_size = false;
         self.navigate(path, index, fetch);
@@ -208,7 +211,13 @@ impl Viewer {
             return;
         };
         let params = preview_params(target.id, &target.uid);
-        match super::worker::Worker::start(path.to_owned(), "preview".into(), params) {
+        match super::worker::Worker::start_with_media_protection(
+            path.to_owned(),
+            "preview".into(),
+            params,
+            false,
+            self.expected_file,
+        ) {
             Ok(worker) => self.worker = Some(worker),
             Err(error) => self.error = Some(format!("Cannot load preview: {error}")),
         }
@@ -563,7 +572,7 @@ impl Viewer {
                 "sync".into(),
                 params,
                 false,
-                source.expected_file,
+                self.expected_file,
             )
             .map_err(|error| error.to_string())
         }) {
@@ -578,6 +587,7 @@ impl Viewer {
 
     fn dismiss(&mut self) {
         self.open = false;
+        self.expected_file = None;
         self.image = None;
         self.error = None;
         self.fetch = None;
@@ -677,7 +687,13 @@ mod tests {
             uid: "other-asset".into(),
             name: "Other.bmp".into(),
         };
-        viewer.start(Path::new("must-not-open.sqlite"), vec![target], 0, None);
+        viewer.start(
+            Path::new("must-not-open.sqlite"),
+            None,
+            vec![target],
+            0,
+            None,
+        );
         assert!(!viewer.is_open());
         assert!(viewer.is_loading());
         release.send(()).unwrap();

@@ -217,6 +217,10 @@ Collection deletion uses `collection delete --id …` for either kind. The nativ
 
 Visual comparisons allow no failed pixels. Selected Linux screenshots use measured per-pixel YIQ tolerances of 1.0 or 3.0 for Mesa/Metal rounding differences of at most two channel levels (D24/D96/D121/D129); other snapshots and platforms retain 0.6. D112 intentionally updated reviewed baselines for the dockable layout. See development.md for the evidence.
 
+Open original, Reveal, Open With and the preview viewer carry the open
+catalogue's file identity through picker completion, navigation and worker
+dispatch. A replacement copy requires reopening the catalogue (D217).
+
 Details, selection summaries, memberships, List metadata and thumbnail loads
 check displayed asset UIDs and hashes in the read transaction. Stale rows
 schedule a refresh once open menus and viewers close (D214).

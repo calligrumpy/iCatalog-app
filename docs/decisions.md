@@ -2567,3 +2567,10 @@ Require matching canonical paths and recheck through the scan root. This
 keeps distinct directory entries separate even when they share an inode.
 Update adopts a confirmed spelling after a successful read. This does not
 repair existing duplicates or infer arbitrary renames.
+
+## D217 — Keep original and preview reads on the opened copy (2026-12-24)
+
+Two copies can share catalogue and asset IDs while referring to different
+files. Carry the opened file identity through deferred launch, read-only
+worker dispatch, preview navigation and retries. Check the displayed asset
+before looking up a reference for preview fetching.

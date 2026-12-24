@@ -528,6 +528,42 @@ fn space_carousel_wraps_in_browser_order_and_keeps_the_selection() {
 }
 
 #[test]
+#[cfg(unix)]
+fn queued_carousel_reads_stay_bound_to_the_read_only_or_recovering_copy() {
+    for recovery in [false, true] {
+        let fixture = Fixture::new();
+        seed(&fixture, false);
+        seed_preview(&fixture, 3, 480, false);
+        let mut h = fixture.harness([1100.0, 720.0]);
+        if recovery {
+            h.state_mut().recovery_pending = true;
+            h.state_mut().recovery_phase = Some("snapshot_ready".into());
+        } else {
+            h.state_mut().ctx = Context::open_read_only(fixture.path()).unwrap();
+        }
+        settle(&mut h);
+        select_asset(&mut h, "Red.bmp", egui::Modifiers::NONE);
+        select_asset(&mut h, "Green.bmp", egui::Modifiers::CTRL);
+        h.key_press(egui::Key::Space);
+        settle(&mut h);
+        assert!(h.query_by_label("480 × 720 pixels").is_some());
+
+        let (release, receiver) = std::sync::mpsc::channel();
+        h.state_mut().preview.block_load_for_test(receiver);
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(4);
+        assert!(h.query_by_label("1 of 2").is_some());
+        let copy = fixture.dir.path().join("copy.icatalog");
+        std::fs::copy(fixture.path(), &copy).unwrap();
+        std::fs::rename(copy, fixture.path()).unwrap();
+        release.send(()).unwrap();
+        settle(&mut h);
+        assert!(h.query_by_label("Preview unavailable").is_some());
+        assert!(h.query_by_label("Stored preview").is_none());
+    }
+}
+
+#[test]
 fn space_carousel_queues_only_the_last_slide_and_discards_it_on_close() {
     use egui::{Key, Modifiers};
     let fixture = Fixture::new();
@@ -1424,4 +1460,21 @@ fn removal_rejects_a_copy_with_the_same_identity_and_generation_at_the_reviewed_
             Some(original_row.generation)
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn preview_rechecks_copy() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let copy = fixture.dir.path().join("copy.icatalog");
+    std::fs::copy(fixture.path(), &copy).unwrap();
+    std::fs::rename(&copy, fixture.path()).unwrap();
+    seed(&fixture, false);
+    assert!(h.state().ctx.catalog().preview(1).unwrap().is_none());
+    open_from_menu(&mut h);
+    assert!(
+        h.query_by_label("Stored preview").is_none(),
+        "Displayed the replacement copy's preview"
+    );
 }

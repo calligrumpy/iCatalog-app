@@ -79,6 +79,19 @@ pub(crate) fn open_initialized_existing(path: &Path) -> Result<Context> {
     Ok(context)
 }
 
+/// A copy can have the same catalogue ID, generation and asset UIDs.
+pub(super) fn check_opened_file(
+    current: &Context,
+    expected_file: Option<icatalog_engine::CatalogueFileIdentity>,
+) -> Result<()> {
+    if expected_file.is_none() || current.opened_catalogue_identity() != expected_file {
+        return Err(EngineError::BadParam(
+            "catalogue changed at this path. Reopen it before continuing.".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl Worker {
     #[cfg(test)]
     pub(crate) fn blocked_for_test(release: std::sync::mpsc::Receiver<()>) -> Self {
@@ -140,7 +153,9 @@ impl Worker {
                 let mut context = match id.as_str() {
                     "clone" => Context::for_destination(path)?,
                     "init" => Context::open(path)?,
-                    _ if read_only && !matches!(id.as_str(), "sync-check" | "sync-resolve") => {
+                    _ if read_only
+                        && !matches!(id.as_str(), "sync-check" | "sync-resolve" | "preview") =>
+                    {
                         Context::open_read_only(&path)?
                     }
                     _ => {
@@ -149,15 +164,7 @@ impl Worker {
                         } else {
                             Context::open_current(&path)?
                         };
-                        // A copy can have the same catalogue ID, generation and asset UIDs.
-                        if expected_file.is_none()
-                            || current.opened_catalogue_identity() != expected_file
-                        {
-                            return Err(EngineError::BadParam(
-                                "catalogue changed at this path. Reopen it before making changes."
-                                    .into(),
-                            ));
-                        }
+                        check_opened_file(&current, expected_file)?;
                         current
                     }
                 };

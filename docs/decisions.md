@@ -2552,3 +2552,10 @@ before creating the recovery journal or changing the filesystem.
 Verify each displayed UID and content hash in the same SQLite snapshot as
 the requested metadata or thumbnail. Drop stale results and refresh the page
 without retargeting an open menu or viewer.
+
+## D215 — Check folder scope before restoring a search (2026-12-24)
+
+A reused folder number can point at an unrelated source. Compare the source
+identity, folder path, parent and source ID when restoring the scope. Keep
+source label changes. Compare the whole row for legacy folders. Identical
+recreation at the same location remains indistinguishable without a folder UID.

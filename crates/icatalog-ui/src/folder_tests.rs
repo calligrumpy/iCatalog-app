@@ -32,6 +32,37 @@ fn folder_menu(h: &mut Harness<'_, App>, label: &str) {
 }
 
 #[test]
+fn search_keeps_a_renamed_source_label_but_drops_a_changed_root() {
+    let fixture = Fixture::new();
+    let (_, asset) = import_original(&fixture);
+    let mut h = fixture.harness([1100.0, 720.0]);
+    click(&mut h, "Studio");
+    let other = open_catalogue(&fixture.path()).unwrap();
+    let folder = other
+        .catalog()
+        .folder(asset.folder_id.unwrap())
+        .unwrap()
+        .unwrap();
+    let source = folder.source_id.unwrap();
+    other.catalog().rename_source(source, "Portraits").unwrap();
+    h.get_by_label("Search name or path").click();
+    h.get_by_label("Search name or path").type_text("bmp");
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().folder_sel, FolderSelection::Folder(folder.id));
+    let moved = fixture.dir.path().join("Elsewhere");
+    other
+        .catalog()
+        .relink_source(source, moved.to_str().unwrap(), "now")
+        .unwrap();
+    h.get_by_label("Search name or path").click();
+    h.get_by_label("Search name or path").type_text("x");
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().folder_sel, FolderSelection::All);
+}
+
+#[test]
 fn folder_actions_create_rename_and_confirm_a_drag_to_move_originals() {
     let fixture = Fixture::new();
     let (root, asset) = import_original(&fixture);
@@ -349,5 +380,28 @@ fn details_reuse() {
         "Showing {} keywords {:?} on Portrait.bmp",
         replacement.name,
         h.state().keywords
+    );
+}
+
+#[test]
+fn folder_reuse() {
+    let fixture = Fixture::new();
+    let (_, asset) = import_original(&fixture);
+    let mut h = fixture.harness([1100.0, 720.0]);
+    click(&mut h, "Studio");
+    assert_eq!(
+        h.state().folder_sel,
+        FolderSelection::Folder(asset.folder_id.unwrap())
+    );
+    replace_studio(&fixture, &asset);
+    h.get_by_label("Search name or path").click();
+    h.get_by_label("Search name or path").type_text("bmp");
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(
+        h.state().folder_sel,
+        FolderSelection::All,
+        "{:?}",
+        h.state().assets.iter().map(|a| &a.name).collect::<Vec<_>>()
     );
 }

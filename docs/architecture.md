@@ -192,6 +192,10 @@ UI verification (D24/D97): `egui_kittest` is a UI-only dev dependency. Headless 
 
 Folders rows (D42) use selectable buttons filling the remaining sidebar width, with left-aligned names, truncation and full-name hover text. All/Unassigned fill the content area; device and folder rows retain separate disclosure arrows and indentation. The device/folder tree scrolls inside its own dock panel below fixed All/Unassigned controls (D112). Selection and collapse behavior remain shell state. The UI-only `navigation` module (D114) paints original monochrome icons and unboxed Craft IconButton chevrons. Selectable rows retain their full remaining width and accessible names; decorative icons share the row hit target. Branches/leaves reserve identical disclosure width, with 14-point nesting and accessibility expanded state on disclosure controls.
 
+On refresh the browser checks the selected folder's source identity, relative
+path and parent in the same snapshot as the query. If the folder disappeared
+or changed, the scope resets to All (D215).
+
 Folder browsing (D43) sets `AssetQuery::folder_recursive` for desktop selections. The catalogue query follows `folder.parent_id` with a recursive CTE using `UNION` to deduplicate visited ids and terminate cycles. It filters the selected folder and descendants before ordering/paging, composing with search and other filters. Expansion state does not affect membership. Exact-folder queries remain the API default; the shell holds only selection/expansion state. No schema, command or dependency change.
 
 Asset name/path substring filters and Smart Collection text/camera/lens rules

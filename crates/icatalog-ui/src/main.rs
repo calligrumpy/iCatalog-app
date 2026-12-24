@@ -1090,12 +1090,42 @@ impl App {
         )
     }
 
-    fn refreshed_scope(&self, collections: &[Collection]) -> FolderSelection {
+    fn same_folder(&self, id: i64, folders: &[Folder], sources: &[Source]) -> bool {
+        let (Some(old), Some(new)) = (
+            self.folders.iter().find(|folder| folder.id == id),
+            folders.iter().find(|folder| folder.id == id),
+        ) else {
+            return false;
+        };
+        let Some(source_id) = old.source_id else {
+            // Legacy folders only have a name and parent.
+            return old == new;
+        };
+        // A source label can change without changing the root it represents.
+        let previous = self.sources.iter().find(|source| source.id == source_id);
+        let current = sources.iter().find(|source| source.id == source_id);
+        old.source_id == new.source_id
+            && old.path == new.path
+            && old.parent_id == new.parent_id
+            && matches!((previous, current), (Some(a), Some(b)) if a.identity == b.identity)
+    }
+
+    fn refreshed_scope(
+        &self,
+        collections: &[Collection],
+        folders: &[Folder],
+        sources: &[Source],
+    ) -> FolderSelection {
         let Some(uids) = self
             .pending_collection_selection
             .clone()
             .or_else(|| self.selected_collection_uids())
         else {
+            if let FolderSelection::Folder(id) = self.folder_sel {
+                if !self.same_folder(id, folders, sources) {
+                    return FolderSelection::All;
+                }
+            }
             return self.folder_sel.clone();
         };
         // Keep selection order when a rename changes the sidebar sort order.
@@ -1134,7 +1164,7 @@ impl App {
         if !cache_matches_edit {
             self.validate_thumbnail_cache()?;
         }
-        // Resolve displayed Collection UIDs and read their members in one
+        // Resolve displayed folders and Collection UIDs and read their members in one
         // snapshot. Another client can delete and reuse an ID between reads.
         let snapshot = self
             .ctx
@@ -1151,7 +1181,7 @@ impl App {
             .collection_asset_counts()?
             .into_iter()
             .collect();
-        let scope = self.refreshed_scope(&collections);
+        let scope = self.refreshed_scope(&collections, &folders, &sources);
         let source_ids = match &scope {
             FolderSelection::Device(device) => Some(
                 sources

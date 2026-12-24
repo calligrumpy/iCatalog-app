@@ -40,6 +40,12 @@ impl Command for Collection {
                 doc: "expected stable Collection UID for a selected Collection",
             },
             ParamSpec {
+                name: "expected-revision",
+                required: false,
+                positional: false,
+                doc: "reviewed local revision for delete, with expected-uid",
+            },
+            ParamSpec {
                 name: "expected-name",
                 required: false,
                 positional: false,
@@ -155,7 +161,7 @@ impl Command for Collection {
             "list" => &[],
             "create" => &["name"],
             "rename" => &["id", "name", "expected-uid", "expected-name"],
-            "delete" => &["id", "expected-uid"],
+            "delete" => &["id", "expected-uid", "expected-revision"],
             "create-smart" => &["name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json"],
             "preview-smart" => super::smart_collection::RULE_KEYS,
             "set-rules" => &["id", "name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json", "expected-uid", "expected-name", "expected-rules-json"],
@@ -175,6 +181,7 @@ impl Command for Collection {
             "assets",
             "output",
             "expected-uid",
+            "expected-revision",
             "expected-name",
             "expected-rules-json",
             "asset-uids",
@@ -248,6 +255,19 @@ impl Command for Collection {
             }
             "delete" => {
                 let id = require_id(ctx, params, "id")?;
+                if let Some(revision) = params.get_i64("expected-revision")? {
+                    let uid = params.require("expected-uid")?;
+                    if ctx
+                        .catalog()
+                        .collection(id)?
+                        .is_none_or(|c| c.uid != uid || c.revision != Some(revision))
+                    {
+                        return Err(EngineError::BadParam(
+                            "Collection changed since confirmation. Refresh and review it again."
+                                .into(),
+                        ));
+                    }
+                }
                 if let Some(uid) = params.get("expected-uid") {
                     ctx.catalog().delete_collection_if_uid(id, uid)?;
                 } else {
@@ -258,14 +278,11 @@ impl Command for Collection {
             "create" => {
                 let name = name(params)?;
                 let id = ctx.catalog().insert_collection(name)?;
-                Ok(collection_table(vec![icatalog_catalog::Collection {
-                    id,
-                    uid: ctx.catalog().collection_uid_by_id(id)?.ok_or_else(|| {
-                        EngineError::Internal("new collection UID is missing".into())
-                    })?,
-                    name: name.into(),
-                    rules: None,
-                }]))
+                let created = ctx
+                    .catalog()
+                    .collection(id)?
+                    .ok_or_else(|| EngineError::Internal("new collection is missing".into()))?;
+                Ok(collection_table(vec![created]))
             }
             "show" => {
                 let id = require_id(ctx, params, "id")?;

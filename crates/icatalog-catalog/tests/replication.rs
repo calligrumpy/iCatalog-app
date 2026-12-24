@@ -200,7 +200,9 @@ fn v10_collection_tombstones_migrate_reopen_and_rollback_atomically() {
     c.connection()
         .execute_batch("BEGIN; DELETE FROM collection WHERE id=1; ROLLBACK;")
         .unwrap();
-    assert!(c.collection(1).unwrap().is_some());
+    let row = c.collection(1).unwrap().unwrap();
+    assert_eq!(row.uid, uid);
+    assert_eq!(row.revision, Some(0));
     assert_eq!(c.collection_tombstone_revision(&uid).unwrap(), None);
     c.delete_collection(1).unwrap();
     assert_eq!(c.collection_tombstone_revision(&uid).unwrap(), Some(0));
@@ -254,7 +256,10 @@ fn missing_revision_aborts_collection_deletion_without_losing_the_row() {
         )
         .unwrap();
     assert!(c.delete_collection(1).is_err());
-    assert!(c.collection(1).unwrap().is_some());
+    let row = c.collection(1).unwrap().unwrap();
+    assert_eq!(row.uid, uid);
+    assert_eq!(row.revision, None);
+    assert_eq!(c.all_collections().unwrap(), vec![row]);
     assert_eq!(c.collection_tombstone_revision(&uid).unwrap(), None);
 }
 #[test]

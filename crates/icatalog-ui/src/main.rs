@@ -540,6 +540,7 @@ struct CreateCollectionDialog {
 
 struct DeleteCollectionDialog {
     id: i64,
+    revision: i64,
     uid: String,
     name: String,
     pending: bool,
@@ -2738,11 +2739,15 @@ impl App {
                                 }
                             }
                             if ui
-                                .add_enabled(enabled, egui::Button::new("Delete…"))
+                                .add_enabled(
+                                    enabled && collection.revision.is_some(),
+                                    egui::Button::new("Delete…"),
+                                )
                                 .clicked()
                             {
                                 delete = Some((
                                     collection.id,
+                                    collection.revision,
                                     collection.uid.clone(),
                                     collection.name.clone(),
                                 ));
@@ -2821,10 +2826,11 @@ impl App {
             });
             self.set_menu_enabled(false);
         }
-        if let Some((id, uid, name)) = delete {
+        if let Some((id, Some(revision), uid, name)) = delete {
             self.pending_collection_toggle = None;
             self.delete_collection = Some(DeleteCollectionDialog {
                 id,
+                revision,
                 uid,
                 name,
                 pending: false,
@@ -3067,7 +3073,8 @@ impl App {
             params
                 .set("action", "delete")
                 .set("id", id.to_string())
-                .set("expected-uid", &dialog.uid);
+                .set("expected-uid", &dialog.uid)
+                .set("expected-revision", dialog.revision.to_string());
             self.run_command("collection", &params);
             if let Some(dialog) = &mut self.delete_collection {
                 dialog.pending = self.worker.is_some();

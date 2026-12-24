@@ -408,3 +408,45 @@ fn batch_membership_validates_every_id_and_rolls_back_failed_adds_and_removes() 
     assert_eq!(ctx.catalog().stats().unwrap().assets, 2);
     assert!(ctx.catalog().connection().is_autocommit());
 }
+
+#[test]
+fn reviewed_replica_delete_checks_members_and_rules_before_writing_a_tombstone() {
+    let mut ctx = Context::open_in_memory().unwrap();
+    init(&mut ctx);
+    run(&mut ctx, &[("action", "create"), ("name", "Album")]);
+    run(
+        &mut ctx,
+        &[
+            ("action", "create-smart"),
+            ("name", "Picks"),
+            ("min-rating", "3"),
+        ],
+    );
+    ctx.catalog().set_replica_base(0, b"{}").unwrap();
+    for (id, change) in [
+        (1, [("action", "add"), ("id", "1"), ("asset", "2")]),
+        (
+            2,
+            [("action", "set-rules"), ("id", "2"), ("min-rating", "4")],
+        ),
+    ] {
+        let before = ctx.catalog().collection(id).unwrap().unwrap();
+        run(&mut ctx, &change);
+        let after = ctx.catalog().collection(id).unwrap().unwrap();
+        let delete = params(&[
+            ("action", "delete"),
+            ("id", &id.to_string()),
+            ("expected-uid", &before.uid),
+            ("expected-revision", &before.revision.unwrap().to_string()),
+        ]);
+        assert!(dispatch(&mut ctx, "collection", &delete).is_err());
+        assert_eq!(ctx.catalog().collection(id).unwrap(), Some(after));
+        assert_eq!(
+            ctx.catalog()
+                .collection_tombstone_revision(&before.uid)
+                .unwrap(),
+            None
+        );
+    }
+    assert_eq!(ctx.catalog().collection_assets(1).unwrap(), vec![2]);
+}

@@ -2514,3 +2514,10 @@ Cargo command as `task ui:run`. Task's built-in watcher left the running
 macOS app unchanged during testing. Keep restarts opt-in because stopping
 the process discards unsaved state. The normal launch and CI do not need
 Watchexec.
+
+## D209 — Check the displayed Collection revision before deletion (2026-12-24)
+
+The desktop reads the local revision alongside the Collection in the browser
+snapshot. Delete checks that revision and UID inside its command transaction
+before removing membership or rules and recording a tombstone. Unrelated
+Collection changes leave the confirmation valid.

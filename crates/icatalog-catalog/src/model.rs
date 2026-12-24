@@ -128,6 +128,9 @@ pub struct AssetMeta {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Collection {
     pub id: i64,
+    /// Local revision of the name, membership and Smart rules.
+    /// Missing revision records keep the row readable but prevent deletion.
+    pub revision: Option<i64>,
     pub uid: String,
     pub name: String,
     /// None for a manual album; otherwise membership is evaluated from rules.

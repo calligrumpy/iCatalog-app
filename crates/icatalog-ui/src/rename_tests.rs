@@ -478,3 +478,45 @@ fn stale_collection_dialogs_keep_the_draft_and_the_other_clients_changes() {
         assert!(dialog.error.is_some());
     }
 }
+
+#[test]
+fn delete_rechecks_collection() {
+    let fixture = setup();
+    let mut h = double_click_harness(&fixture);
+    h.get_by_label("Album").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Delete…").click();
+    settle(&mut h);
+    let second = open_catalogue(&fixture.path()).unwrap();
+    second.catalog().rename_collection(1, "Keeper").unwrap();
+    second.catalog().add_to_collection(1, 3).unwrap();
+    h.get(
+        By::new()
+            .label("Delete Collection")
+            .role(egui::accesskit::Role::Button),
+    )
+    .click();
+    settle(&mut h);
+    assert_eq!(
+        second.catalog().collection(1).unwrap().map(|c| c.name),
+        Some("Keeper".into())
+    );
+    assert!(second.catalog().collection_assets(1).unwrap().contains(&3));
+}
+
+#[test]
+fn missing_revision_keeps_album_visible_with_delete_disabled() {
+    let fixture = setup();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    ctx.catalog()
+        .connection()
+        .execute(
+            "DELETE FROM sync_revision WHERE kind='collection' AND entity_id=1",
+            [],
+        )
+        .unwrap();
+    let mut h = double_click_harness(&fixture);
+    h.get_by_label("Album").click_secondary();
+    settle(&mut h);
+    assert!(h.get_by_label("Delete…").accesskit_node().is_disabled());
+}

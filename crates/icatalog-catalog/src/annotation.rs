@@ -76,12 +76,14 @@ impl Catalog {
     pub fn all_collections(&self) -> Result<Vec<Collection>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT id, uid, name FROM collection ORDER BY name, id")?;
+            .prepare("SELECT id, uid, name, r.revision FROM collection
+             LEFT JOIN sync_revision r ON r.kind='collection' AND r.entity_id=collection.id ORDER BY name, id")?;
         let rows = stmt.query_map([], |r| {
             Ok(Collection {
                 id: r.get(0)?,
                 uid: r.get(1)?,
                 name: r.get(2)?,
+                revision: r.get(3)?,
                 rules: None,
             })
         })?;
@@ -197,13 +199,15 @@ impl Catalog {
         let mut collection = self
             .conn
             .query_row(
-                "SELECT id, uid, name FROM collection WHERE id = ?1",
+                "SELECT id, uid, name, r.revision FROM collection
+             LEFT JOIN sync_revision r ON r.kind='collection' AND r.entity_id=collection.id WHERE id = ?1",
                 params![id],
                 |r| {
                     Ok(Collection {
                         id: r.get(0)?,
                         uid: r.get(1)?,
                         name: r.get(2)?,
+                        revision: r.get(3)?,
                         rules: None,
                     })
                 },

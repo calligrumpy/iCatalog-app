@@ -111,8 +111,13 @@ clone/sync accept token and private-CA files, including desktop file selection.
 Credential-bearing remote connections require HTTPS; literal-loopback HTTP supports
 a local TLS reverse proxy. Certificate verification and redirects stay strict,
 failed credentials preserve local work, and no secret enters catalogue snapshots
-or URL preferences. Certificate issuance/renewal, user accounts and persistent
-desktop credential storage are not included. The vendored HTTP dependency has
+or URL preferences. D226 adds [optional private HTTPS](nas-docker.md#automatic-https-for-a-private-nas)
+with first-run certificate and token generation, a persistent Compose mount
+and a desktop client folder picker. Local CLI restart and rotation tests,
+desktop checks and Podman Compose configuration passed. Secure container
+runtime validation remains open. Automatic renewal, public certificate
+issuance, user accounts and desktop secret storage are not included.
+The vendored HTTP dependency has
 bounded rejected-upload handling and fallible TLS configuration. Native ARM64 Linux
 static build, archive smoke and HTTPS/authentication/sync checks passed at `36bf941`
 on 2026-11-13. Hosted TLS-enabled validation then passed on native x86-64 and ARM64

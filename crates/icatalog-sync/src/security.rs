@@ -2,12 +2,29 @@
 use crate::{Result, SyncError};
 use icatalog_engine::{EngineError, ParamSpec, Params};
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 const MAX_TOKEN_BYTES: usize = 4096;
 const MAX_PEM_BYTES: usize = 1024 * 1024;
+
+mod automatic;
+
+/// Select both paths together. The transport reads and validates the contents
+/// only when a client operation actually uses the selection.
+pub fn client_files(directory: &Path) -> Result<(PathBuf, PathBuf)> {
+    let token = directory.join("sync.token");
+    let ca = directory.join("ca.pem");
+    if !std::fs::symlink_metadata(directory).is_ok_and(|m| m.is_dir())
+        || ![&token, &ca]
+            .into_iter()
+            .all(|path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0))
+    {
+        return Err(invalid("Choose the client folder containing both sync.token and ca.pem as regular, non-empty files."));
+    }
+    Ok((token, ca))
+}
 
 pub(crate) const TOKEN_FILE: ParamSpec = ParamSpec {
     name: "token-file",
@@ -183,6 +200,9 @@ pub struct ServerSecurity {
 }
 impl ServerSecurity {
     pub fn from_params(params: &Params, bind: &str) -> Result<Self> {
+        if params.get("auto-tls-host").is_some() || params.get("security-dir").is_some() {
+            return automatic::load_or_create(params);
+        }
         let token = BearerToken::from_params(params)?;
         let tls = match (params.get("tls-cert"), params.get("tls-key")) {
             (None, None) => None,

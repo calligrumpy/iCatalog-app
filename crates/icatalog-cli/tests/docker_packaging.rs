@@ -93,6 +93,8 @@ mod unix {
     struct Containers {
         engine: String,
         image: String,
+        uid: u32,
+        gid: u32,
         server: String,
         network: String,
         catalogue: PathBuf,
@@ -100,6 +102,7 @@ mod unix {
         media: PathBuf,
         network_created: bool,
         compose_override: Option<PathBuf>,
+        security: Option<PathBuf>,
     }
 
     impl Containers {
@@ -114,7 +117,7 @@ mod unix {
                 "--pull=never",
                 "--read-only",
                 "--user",
-                "1000:1000",
+                &format!("{}:{}", self.uid, self.gid),
                 "--cap-drop=ALL",
                 "--security-opt=no-new-privileges",
                 "--env",
@@ -132,6 +135,14 @@ mod unix {
                 "type=bind,src={},dst=/media,readonly",
                 self.media.display()
             ));
+            if let Some(directory) = &self.security {
+                if catalogue == self.client {
+                    command.arg("--mount").arg(format!(
+                        "type=bind,src={},dst=/credentials,readonly",
+                        directory.join("client").display()
+                    ));
+                }
+            }
             if self.engine == "podman" {
                 // The Fedora Podman VM labels /tmp for host use. Disable label
                 // separation only for these disposable mounts; keep user,
@@ -194,10 +205,18 @@ mod unix {
                 .env("ICATALOG_IMAGE", &self.image)
                 .env("ICATALOG_CATALOGUE_DIR", &self.catalogue)
                 .env("ICATALOG_MEDIA_DIR", &self.media)
-                .env("ICATALOG_UID", "1000")
-                .env("ICATALOG_GID", "1000")
+                .env("ICATALOG_CATALOGUE_FILE", "catalogue.sqlite")
+                .env("ICATALOG_UID", self.uid.to_string())
+                .env("ICATALOG_GID", self.gid.to_string())
                 .env("ICATALOG_BIND", "127.0.0.1")
                 .env("ICATALOG_PORT", "0");
+            if let Some(directory) = &self.security {
+                command
+                    .arg("--file")
+                    .arg(root().join("packaging/docker/compose.secure.yml"))
+                    .env("ICATALOG_TLS_HOST", &self.server)
+                    .env("ICATALOG_SECURITY_DIR", directory.join("server"));
+            }
             if let Some(path) = &self.compose_override {
                 command.arg("--file").arg(path);
             }
@@ -206,8 +225,18 @@ mod unix {
 
         fn clone_when_ready(&self, path: &str) {
             let deadline = Instant::now() + Duration::from_secs(30);
+            let url = self.url();
+            let mut args = vec!["clone", path, "--url", &url];
+            if self.security.is_some() {
+                args.extend([
+                    "--ca-file",
+                    "/credentials/ca.pem",
+                    "--token-file",
+                    "/credentials/sync.token",
+                ]);
+            }
             loop {
-                let output = self.cli(&self.client, &["clone", path, "--url", &self.url()]);
+                let output = self.cli(&self.client, &args);
                 if output.status.success() {
                     return;
                 }
@@ -223,7 +252,75 @@ mod unix {
         }
 
         fn url(&self) -> String {
-            format!("http://{}:8080", self.server)
+            let scheme = if self.security.is_some() {
+                "https"
+            } else {
+                "http"
+            };
+            format!("{scheme}://{}:8080", self.server)
+        }
+
+        fn secure_compose(&mut self, directory: &Path, rules: &str) {
+            use std::os::unix::fs::{chown, DirBuilderExt, MetadataExt};
+            let private_dir = |path: &Path| {
+                std::fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+                if path.metadata().unwrap().uid() != self.uid {
+                    chown(path, Some(self.uid), Some(self.gid)).unwrap();
+                }
+            };
+            let client = directory.join("client");
+            let server = directory.join("server");
+            private_dir(directory);
+            private_dir(&client);
+            private_dir(&server);
+            self.security = Some(directory.to_owned());
+            self.start();
+
+            // Copy only the two client files. Reuse these exact copies after
+            // Compose removes and recreates the service on the same mounts.
+            let identity = server.join("identity");
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !identity.join("ready").is_file() {
+                assert!(
+                    Instant::now() < deadline,
+                    "credential generation timed out: {}",
+                    text(&self.engine(&["logs", &self.server]).stderr)
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            for name in ["ca.pem", "sync.token"] {
+                let file = client.join(name);
+                std::fs::copy(identity.join("client").join(name), &file).unwrap();
+                if file.metadata().unwrap().uid() != self.uid {
+                    chown(&file, Some(self.uid), Some(self.gid)).unwrap();
+                }
+            }
+            self.clone_when_ready("/catalogue/secure.sqlite");
+            let denied = self.cli(
+                &self.client,
+                &[
+                    "clone",
+                    "/catalogue/denied.sqlite",
+                    "--url",
+                    &self.url(),
+                    "--ca-file",
+                    "/credentials/ca.pem",
+                ],
+            );
+            assert!(!denied.status.success());
+            assert!(text(&denied.stderr).contains("authentication failed"));
+            assert!(!self.client.join("denied.sqlite").exists());
+            let certificate = std::fs::read(identity.join("server.pem")).unwrap();
+            self.stop();
+            self.start();
+            let path = "/catalogue/secure-replaced.sqlite";
+            self.clone_when_ready(path);
+            assert_eq!(self.grouped_rules(path, true), rules);
+            assert_eq!(
+                std::fs::read(identity.join("server.pem")).unwrap(),
+                certificate
+            );
+            self.stop();
         }
 
         fn grouped_rules(&self, catalogue: &str, matches: bool) -> String {
@@ -304,7 +401,7 @@ mod unix {
     #[ignore = "requires a built NAS image and Docker/Podman; run task docker:test"]
     fn container_round_trip() {
         let scratch = tempfile::tempdir().unwrap();
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         std::fs::set_permissions(scratch.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
         let unique = format!(
             "icatalog-{}-{}",
@@ -314,13 +411,24 @@ mod unix {
                 .file_name()
                 .unwrap()
                 .to_string_lossy()
-                .replace('.', "")
+                .replace(['.', '_'], "")
                 .to_ascii_lowercase()
         );
+        let compose = std::env::var("ICATALOG_TEST_COMPOSE").as_deref() == Ok("1");
+        // Match the host account for private 0700/0600 bind mounts in Compose.
+        // Keep the image's unprivileged defaults on a root runner.
+        let owner = scratch.path().metadata().unwrap();
+        let (uid, gid) = if compose && owner.uid() != 0 {
+            (owner.uid(), owner.gid())
+        } else {
+            (1000, 1000)
+        };
         let mut containers = Containers {
             engine: std::env::var("ICATALOG_CONTAINER_ENGINE").unwrap_or_else(|_| "docker".into()),
             image: std::env::var("ICATALOG_DOCKER_IMAGE")
                 .unwrap_or_else(|_| "icatalog:local".into()),
+            uid,
+            gid,
             server: format!("{unique}-server"),
             network: unique,
             catalogue: scratch.path().join("catalogue with spaces"),
@@ -328,6 +436,7 @@ mod unix {
             media: scratch.path().join("media with spaces"),
             network_created: false,
             compose_override: None,
+            security: None,
         };
         assert!(matches!(containers.engine.as_str(), "docker" | "podman"));
         for path in [&containers.catalogue, &containers.client, &containers.media] {
@@ -511,7 +620,7 @@ mod unix {
         containers.stop();
 
         // Replace the container, retaining only mounted data; clone a fresh replica.
-        if std::env::var("ICATALOG_TEST_COMPOSE").as_deref() == Ok("1") {
+        if compose {
             assert_eq!(
                 containers.engine, "docker",
                 "Compose checks require Docker Compose v2"
@@ -614,6 +723,11 @@ mod unix {
             assert_eq!(std::fs::read(preview).unwrap(), original_preview);
             containers.stop();
             println!("supplied Compose up/stop/down/replacement checks passed");
+            containers.secure_compose(
+                &scratch.path().join("security with spaces"),
+                &exported_rules,
+            );
+            println!("authenticated HTTPS Compose replacement checks passed");
         }
         success(containers.cli(&containers.catalogue, &["open", catalogue]));
         println!(

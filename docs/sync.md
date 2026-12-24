@@ -297,6 +297,18 @@ releases the cache before creating its snapshot to bound temporary disk use.
 
 ### Authentication and TLS (D98)
 
+`serve --auto-tls-host <DNS-name-or-IP> --security-dir <directory>` (D226)
+requires both options and excludes the manual token, certificate and key
+options. The directory must be dedicated, existing and initially empty.
+Exclusive creation of `identity` reserves setup. The server flushes the
+private key, leaf certificate and client files before writing a final `ready`
+marker. It checks the key pair, CA, hostname and validity before listening on
+each start. Partial sets and mismatches stop startup. The CA signing key is
+never saved. The only token file is `identity/client/sync.token`, alongside
+the public `ca.pem`. The [NAS guide](nas-docker.md#automatic-https-for-a-private-nas)
+covers backup, rotation and redistribution. The same authenticated HTTPS
+protocol and client flags apply to both setup methods.
+
 `serve --tls-cert <chain.pem> --tls-key <key.pem>` enables HTTPS. Both files
 are required together; certificate/key parsing fails normally on invalid input.
 `--token-file <file>` enables shared bearer-token authentication on every route,

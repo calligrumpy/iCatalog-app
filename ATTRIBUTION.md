@@ -5,6 +5,7 @@ Media or Phase One source code or assets are included.
 
 | Component | Origin | Licence | Local use |
 |---|---|---|---|
+| `rcgen` 0.13.2, `getrandom` 0.3.4 and `time` 0.3.55 | [rcgen](https://crates.io/crates/rcgen), [getrandom](https://crates.io/crates/getrandom), [time](https://crates.io/crates/time) | MIT OR Apache-2.0 | Optional private HTTPS certificate issuance, random sync token generation and validity dates (D226). |
 | `tiny_http` 0.12.0 | [tiny-http/tiny-http](https://github.com/tiny-http/tiny-http), crates.io release 0.12.0 | MIT OR Apache-2.0; both licence texts retained in `vendor/tiny_http/` | Vendored HTTP server dependency, patched for bounded rejected-request handling and fallible Rustls TLS configuration. See [patch notes](vendor/tiny_http/ICATALOG-PATCH.md). |
 | `renamore` 0.3.2 | [indianakernick/renamore](https://github.com/indianakernick/renamore), crates.io release 0.3.2 | MIT OR Apache-2.0 | Windows-only exclusive rename API for original media and folders (D146). |
 | Craft media and GUI crates | [storytold/craft-libs](https://github.com/storytold/craft-libs/tree/249a41bd9306a1b34330ac94e596a1a8b881378a), exact revision `249a41bd9306a1b34330ac94e596a1a8b881378a` | MIT OR Apache-2.0; texts and upstream notices retained in `licenses/craft-libs/` | RAW preview/sensor decode and basic development, metadata/TIFF, PSD/KRA/ORA/Affinity/EPS/PDF/Craft document renditions; native docking/workspace components, widget palettes, toolbar fitting/overflow, icon buttons, section layout and queued pickers. See [coverage](docs/media-support.md). |

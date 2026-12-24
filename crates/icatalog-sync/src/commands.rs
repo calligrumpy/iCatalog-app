@@ -1315,6 +1315,18 @@ impl Command for Serve {
                 doc: "unencrypted PEM server private key; requires tls-cert",
             },
             ParamSpec {
+                name: "auto-tls-host",
+                required: false,
+                positional: false,
+                doc: "generate or reuse HTTPS and token credentials for this DNS name or IP address (requires security-dir, replaces manual security flags)",
+            },
+            ParamSpec {
+                name: "security-dir",
+                required: false,
+                positional: false,
+                doc: "existing private directory for automatic HTTPS (requires auto-tls-host)",
+            },
+            ParamSpec {
                 name: "bind",
                 required: false,
                 positional: false,

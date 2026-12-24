@@ -233,6 +233,7 @@ impl App {
                                     changed |= ui.add_enabled(!dialog.url.trim().is_empty(),
                                         egui::Checkbox::new(&mut dialog.check_on_open, "Check for updates when opening")).changed();
                                     ui.small("Checks for updates; does not automatically sync.");
+                                    sync_ui::client_folder(ui, &mut self.pickers, pickers::Intent::SettingsClientFolder);
                                     changed |= sync_ui::security_file(ui, "Choose token file…", "Clear token file",
                                         &mut dialog.token_file, &mut self.pickers, pickers::Intent::SettingsToken);
                                     changed |= sync_ui::security_file(ui, "Choose CA file…", "Clear CA file",

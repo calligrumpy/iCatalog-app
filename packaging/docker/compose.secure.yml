@@ -1,0 +1,22 @@
+# Use together with compose.yml. Keep this override active on every startup.
+# The server generates a private identity only on first use. Transfer only
+# identity/client to trusted clients, never the server key or the whole mount.
+services:
+  icatalog:
+    command:
+      - serve
+      - "/catalogue/${ICATALOG_CATALOGUE_FILE:-catalogue.sqlite}"
+      - --bind
+      - "0.0.0.0"
+      - --port
+      - "8080"
+      - --auto-tls-host
+      - "${ICATALOG_TLS_HOST:?Set ICATALOG_TLS_HOST to the DNS name or IP clients use}"
+      - --security-dir
+      - /security
+    volumes:
+      - type: bind
+        source: ${ICATALOG_SECURITY_DIR:?Set ICATALOG_SECURITY_DIR to an existing private writable absolute directory}
+        target: /security
+        bind:
+          create_host_path: false

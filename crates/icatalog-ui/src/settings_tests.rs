@@ -297,6 +297,7 @@ fn settings_fit_small_windows_in_both_themes_and_native_scales() {
                 "Settings",
                 "Server address",
                 "Check for updates when opening",
+                "Choose client folder…",
                 "Save connection settings",
                 "Close",
             ] {

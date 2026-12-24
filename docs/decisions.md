@@ -2628,3 +2628,14 @@ Keep `reviewer` and `codebase_reviewer` focused on functional behaviour, includi
 crashes, data loss and recovery. Assign security review only on explicit user
 request to the existing `security_reviewer` (D132). For mixed requests, use
 separate passes so functional review can proceed independently.
+
+## D226 — Optional private HTTPS for NAS sync (2026-12-24)
+
+Keep D98 manual credentials and trusted-LAN HTTP compatible. An explicit
+Compose override selects automatic setup in `serve`, so the scratch image
+needs no shell, public CA service or extra process. Issue one certificate
+valid for 1,095 days for a single DNS name or IP. Discard the CA key after
+signing. Renew or change names by provisioning a fresh directory and
+redistributing the client files. Reuse complete identities and stop on
+partial or inconsistent state. A new desktop picker selects both client paths
+with the existing D99 consent rules. No schema or protocol change.

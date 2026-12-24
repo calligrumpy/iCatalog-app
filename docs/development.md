@@ -293,7 +293,7 @@ The global flag protects originals while allowing catalogue edits.
 | `sync` | `icatalog sync photos.sqlite --url http://nas:8080` | Push user edits and pull the catalogue; optional `--preview <sha>` fetch (EXISTS, D20/D44) |
 | `sync-check` | `icatalog sync-check photos.sqlite --url http://nas:8080` | Read-only report of reachability, generations, pending edits and recovery conflicts (EXISTS, D99) |
 | `sync-resolve` | `icatalog sync-resolve photos.sqlite --action list` | Report the recovery phase and page conflicts. Use the session ID for `show`, `choose` and `apply`. Use `recover` to resume a verified staged replacement (D99). |
-| `serve` | `icatalog serve photos.sqlite --port 8080` | Run the NAS-side HTTP sync service (EXISTS, D18) |
+| `serve` | `icatalog serve photos.sqlite --port 8080` | Run the NAS sync service. Add `--auto-tls-host nas.home.arpa --security-dir /private/directory` for private HTTPS (D226). |
 | `status` | `icatalog status photos.sqlite` | Catalogue counts, generation and schema version. Use `sync-check` for sync state. |
 
 Each subcommand is a thin wrapper over a command: the engine registry (including `collection`) or the sync registry in `icatalog-sync` (`check-updates`, `clone`, `sync`, `sync-check`, `sync-resolve`, `serve`); the shell merges both (D18/D99/D142). `check-updates` uses an in-memory context and takes no catalogue argument.
@@ -704,7 +704,8 @@ static CLI into a non-root scratch image. `task docker:test -- [image]` runs the
 ignored real-container regression with generated media and disposable data.
 `ICATALOG_CONTAINER_ENGINE=podman` selects Podman for the container test.
 For Compose stop/down/up and persistence checks, use the Docker CLI with
-Compose v2 and set `ICATALOG_TEST_COMPOSE=1`. The normal workspace
+Compose v2 and set `ICATALOG_TEST_COMPOSE=1`. This also exercises the secure
+override with copied client credentials across service replacement. The normal workspace
 gate includes fast build-input regressions without requiring a container engine.
 
 On PRs and main pushes, each native NAS job uses its checked static CLI for the
@@ -803,6 +804,14 @@ If clone fails with a catalogue-download HTTP 500, inspect the `serve` terminal 
 
 
 ## 11. Authenticated HTTPS sync (D98)
+
+For [automatic private HTTPS](nas-docker.md#automatic-https-for-a-private-nas)
+use `serve --auto-tls-host <name-or-IP> --security-dir <existing-directory>`
+in place of all manual security flags. The **Choose client folder…** picker
+in Connect, Sync and Settings selects both files without copying them.
+`task test:sync` checks generation, reuse and refusals. `task release:test`
+covers authenticated CLI restart, token rotation and offline draft retention.
+`task ui:test` exercises selection, cancellation, invalid folders and path consent.
 
 `serve` accepts optional `--token-file`, plus paired `--tls-cert`/`--tls-key` PEM
 files. `clone` and `sync` (including `sync --preview`) accept `--token-file` and

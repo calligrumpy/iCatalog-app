@@ -8,8 +8,10 @@ pub(super) enum Intent {
     Open,
     New,
     Destination,
+    SyncClientFolder,
     SyncToken,
     SyncCa,
+    SettingsClientFolder,
     SettingsToken,
     SettingsCa,
     ConflictToken,
@@ -55,6 +57,8 @@ impl Pickers {
         let dialogs = self.dialogs(ctx);
         let dialog = match intent {
             Intent::Import => FileDialog::folder(),
+            Intent::SyncClientFolder | Intent::SettingsClientFolder => FileDialog::folder()
+                .title("Choose the client folder containing sync.token and ca.pem"),
             Intent::SourceRoot => FileDialog::folder().title("Choose the source folder"),
             Intent::Open => {
                 FileDialog::open().filter(format!("{APP_NAME} catalogue"), &["icatalog", "sqlite"])
@@ -78,7 +82,7 @@ impl Pickers {
         // Keep egui controls inert while the native panel owns the interaction.
         egui::Modal::new(egui::Id::unique("native_picker_pending")).show(ctx, |ui| {
             ui.spinner();
-            ui.label("Choose a file or cancel in the native dialog.");
+            ui.label("Make a selection or cancel in the native dialog.");
         });
         if let Some(dialogs) = &mut self.dialogs {
             dialogs.show_pending(Some(frame));
@@ -96,6 +100,22 @@ impl Pickers {
         }
         answers
     }
+}
+
+// Update both draft paths together. A missing file must leave the previous pair intact.
+fn select_client_folder(
+    path: &Path,
+    token: &mut Option<PathBuf>,
+    ca: &mut Option<PathBuf>,
+) -> Result<(), String> {
+    let (token_file, ca_file) =
+        icatalog_sync::security::client_files(path).map_err(|error| error.to_string())?;
+    for file in [&token_file, &ca_file] {
+        sync_ui::preference_file_path(Some(file), true)?;
+    }
+    *token = Some(token_file);
+    *ca = Some(ca_file);
+    Ok(())
 }
 
 impl App {
@@ -144,6 +164,30 @@ impl App {
                             action = Some(Action::Import(path));
                         }
                         Intent::SourceRoot => self.relink_source_path(path),
+                        Intent::SyncClientFolder => {
+                            if let Some(dialog) = self.sync_dialog.as_mut().filter(|d| !d.pending) {
+                                dialog.error = select_client_folder(
+                                    &path,
+                                    &mut dialog.token_file,
+                                    &mut dialog.ca_file,
+                                )
+                                .err();
+                                if dialog.error.is_none() {
+                                    dialog.result = None;
+                                }
+                            }
+                        }
+                        Intent::SettingsClientFolder => {
+                            if let Some(dialog) = &mut self.settings_dialog {
+                                dialog.error = select_client_folder(
+                                    &path,
+                                    &mut dialog.token_file,
+                                    &mut dialog.ca_file,
+                                )
+                                .err();
+                                dialog.saved = false;
+                            }
+                        }
                         Intent::Destination | Intent::SyncToken | Intent::SyncCa => {
                             if let Some(dialog) = &mut self.sync_dialog {
                                 if !dialog.pending {
@@ -207,12 +251,16 @@ impl App {
                 Answer::Unavailable(error) => {
                     let message = format!("Cannot show file dialog: {error}");
                     match intent {
-                        Intent::Destination | Intent::SyncToken | Intent::SyncCa => {
+                        Intent::Destination
+                        | Intent::SyncClientFolder
+                        | Intent::SyncToken
+                        | Intent::SyncCa => {
                             if let Some(dialog) = &mut self.sync_dialog {
                                 dialog.error = Some(message.clone());
                             }
                         }
-                        Intent::SettingsToken
+                        Intent::SettingsClientFolder
+                        | Intent::SettingsToken
                         | Intent::SettingsCa
                         | Intent::SettingsApplication => {
                             if let Some(dialog) = &mut self.settings_dialog {

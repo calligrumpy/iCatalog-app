@@ -7,10 +7,10 @@ Clients never open the NAS SQLite file over a network share.
 
 Images can be built for Linux x86-64 (`linux/amd64`) and ARM64 (`linux/arm64`).
 There is no published container registry image yet; build locally or load an image
-built for your NAS architecture. HTTPS and token authentication are available
-(D98). The basic Compose example retains trusted-LAN HTTP and publishes to
-loopback by default; configure TLS and a token before enabling protected remote
-access.
+built for your NAS architecture. For a networked NAS, use
+[automatic HTTPS](#automatic-https-for-a-private-nas) with the secure Compose
+override. The base file alone serves unauthenticated HTTP. It publishes to
+loopback by default, but the example `.env` selects a LAN address.
 
 ## Build the image
 
@@ -47,6 +47,72 @@ docker save --output icatalog-image.tar icatalog:local
 # Copy icatalog-image.tar to the NAS, then run there:
 docker load --input icatalog-image.tar
 ```
+
+## Automatic HTTPS for a private NAS
+
+Use an image built from this checkout and a stable DNS name or IP address
+that your clients can reach. You need no public domain, Let's Encrypt account
+or internet connection for certificate setup. The server issues one private
+certificate for that name or IP and requires a shared token.
+
+1. Start with the [base Compose file](../packaging/docker/compose.yml), your
+   existing catalogue and media mounts, and the same service UID and GID.
+   For a new catalogue, [create and import it](#create-and-import-a-catalogue)
+   before starting the server. Keep the existing catalogue filename when
+   upgrading. Stop any previous HTTP service for that catalogue.
+2. Copy [compose.secure.yml](../packaging/docker/compose.secure.yml) beside
+   `compose.yml` in the same service directory. As the service account, create
+   a dedicated empty directory with `mkdir -m 700 "$HOME/icatalog-security"`.
+   Keep it outside the media and catalogue trees. In the service directory's
+   `.env`, set the following values once, substituting your own address and
+   absolute path. `ICATALOG_BIND` selects the NAS interface. `ICATALOG_TLS_HOST`
+   must match the address clients type, without scheme, port or brackets.
+
+```dotenv
+ICATALOG_BIND=192.168.1.20
+ICATALOG_PORT=8080
+ICATALOG_TLS_HOST=192.168.1.20
+ICATALOG_SECURITY_DIR=/home/YOUR_USER/icatalog-security
+```
+
+3. Run these commands from the service directory. Check that `config` shows
+   `--auto-tls-host`, `--security-dir` and the writable `/security` mount before
+   starting. Keep both `-f` options on every Compose command, including upgrades
+   and maintenance. Using the base file alone with `up` can switch back to HTTP.
+   With Podman Compose use `podman-compose` in place of `docker compose`.
+
+```sh
+docker compose -f compose.yml -f compose.secure.yml config
+docker compose -f compose.yml -f compose.secure.yml up -d
+docker compose -f compose.yml -f compose.secure.yml logs --tail 100 icatalog
+```
+
+4. Confirm the listener reports HTTPS. Allow only intended clients through
+   the NAS firewall. Privately copy **only `identity/client`** from the security
+   directory to a protected local folder on each trusted computer. Keep both
+   `ca.pem` and `sync.token` together. Anyone with the token has catalogue
+   read and edit access. Keep `server-key.pem` on the NAS.
+5. In **Connect to Server** or **Sync catalogue**, enter the URL first
+   (for example `https://192.168.1.20:8080`). Open **Security settings**,
+   select **Choose client folder…** and pick the local copy. Choose whether to
+   remember the paths, then clone or sync. Existing replicas can keep their
+   offline edits. For the CLI, supply `--ca-file client/ca.pem` and
+   `--token-file client/sync.token` with the HTTPS URL.
+
+The bind mount persists across container replacement. Back it up privately
+with the service stopped. On Unix the generated directories use mode 0700
+and files use 0600. Preserve those permissions on restore. If first startup
+was interrupted or files are missing, restore the complete directory or select
+a fresh empty one and distribute its new client folder. Existing files are
+never overwritten by setup.
+
+The certificate lasts 1,095 days. The CA signing key is discarded. Before
+expiry or a change of hostname or IP, stop the service, select a new empty
+security directory, adjust the host if needed and repeat steps 3–5. For a
+token-only rotation, replace `identity/client/sync.token` with a
+[new random token](sync-user-guide.md#secure-server-and-clients), retain private
+permissions, restart and update the trusted clients' copies. No re-clone is
+required. For existing certificates see [manual HTTPS](#enable-https-and-token-authentication).
 
 ## Container Compose on an x86-64 VM
 
@@ -94,6 +160,9 @@ VM's LAN IP address, and the account's numeric UID/GID (`id -u` and `id -g`).
 Keep `ICATALOG_USERNS_MODE=keep-id` for rootless Podman. The example uses
 `Library.icatalog`; keep the filename consistent in every command below.
 
+The following walkthrough uses **unauthenticated HTTP**. For automatic HTTPS,
+run only the one-off `init` and `import` commands here, then follow
+[the secure startup steps](#automatic-https-for-a-private-nas) before `up`.
 Run these from the service directory. `config` checks the resolved paths and
 port; `init` is required only for a new catalogue. Import reads the media bind
 mount.
@@ -200,7 +269,9 @@ using `/media`. Keep those targets stable across container updates.
 
 ## Start, connect and maintain
 
-Choose the NAS's trusted LAN address for publication, for example:
+For [automatic HTTPS](#automatic-https-for-a-private-nas), keep both Compose
+files active as shown above. The following examples use the base HTTP setup
+on a trusted LAN.
 
 ```sh
 export ICATALOG_BIND=192.168.1.20
@@ -305,7 +376,9 @@ loopback port and its isolated network. It checks
 startup failure without file creation, import, external-preview
 generation/fetch, originals protection, read-only mounts, non-root
 configuration, clone/edit/Collection sync, prompt signal handling and
-fresh-clone persistence after replacing the server container.
+fresh-clone persistence after replacing the server container. The secure
+Compose test also copies the two client files, checks that TLS trust alone
+does not grant access and authenticates again after service replacement.
 
 Run runtime checks on Linux-local storage visible to the engine. Local validation
 passed on native ARM64 Linux and with the x86-64 application under emulation.

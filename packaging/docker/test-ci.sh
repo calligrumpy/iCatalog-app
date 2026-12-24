@@ -11,6 +11,8 @@ task docker:build -- "$1" icatalog:test
   docker compose -f packaging/docker/compose.yml config --quiet
   ICATALOG_USERNS_MODE=keep-id ICATALOG_CATALOGUE_FILE=Library.icatalog \
   docker compose -f packaging/docker/compose.yml config --quiet
+  ICATALOG_TLS_HOST=nas.example ICATALOG_SECURITY_DIR=/tmp/icatalog-compose-security \
+  docker compose -f packaging/docker/compose.yml -f packaging/docker/compose.secure.yml config --quiet
 )
 
 ICATALOG_TEST_COMPOSE=1 task docker:test -- icatalog:test

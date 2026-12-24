@@ -374,6 +374,19 @@ pub(super) fn preference_file_path(
     Ok(Some(value.to_owned()))
 }
 
+pub(super) fn client_folder(
+    ui: &mut egui::Ui,
+    pickers: &mut super::pickers::Pickers,
+    intent: super::pickers::Intent,
+) {
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Choose client folder…").clicked() {
+            pickers.ask(ui.ctx(), intent);
+        }
+        ui.small("Use sync.token and ca.pem together.");
+    });
+}
+
 // Native pickers supply paths only; the L3 command reads and validates file contents.
 pub(super) fn security_file(
     ui: &mut egui::Ui,
@@ -533,6 +546,7 @@ impl App {
                 let enter = address.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.small("Use HTTPS for remote credentials. HTTP is available on trusted networks.");
                 egui::CollapsingHeader::new("Security settings").show(ui, |ui| {
+                    client_folder(ui, &mut self.pickers, super::pickers::Intent::SyncClientFolder);
                     let changed = security_file(ui, "Choose token file…", "Clear token file", &mut dialog.token_file, &mut self.pickers, super::pickers::Intent::SyncToken)
                         | security_file(ui, "Choose CA file…", "Clear CA file", &mut dialog.ca_file, &mut self.pickers, super::pickers::Intent::SyncCa);
                     ui.checkbox(&mut dialog.remember_security_files, "Remember token and CA file paths on this computer");

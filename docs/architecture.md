@@ -493,6 +493,13 @@ user accepts deletion, and L4 renders the saved draft and the single choice.
 
 ## 12. Sync transport security (D98)
 
+For opt-in private issuance (D226), L3 `security::automatic` uses `rcgen` to
+issue one server certificate and system randomness for a 32-byte token. The
+dedicated server directory persists separately from the catalogue. Rustls
+checks the issued certificate against the distributed CA and configured host
+on each startup. The desktop stages both paths from a client folder together
+and leaves credential loading to the existing transport.
+
 L3 owns token-file loading, URL validation, TLS configuration and HTTP
 authentication. L4 passes optional token/CA filenames through the existing
 clone/sync commands. The desktop can reuse these paths during the catalogue

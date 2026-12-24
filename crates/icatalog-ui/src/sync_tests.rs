@@ -353,6 +353,96 @@ fn dismissing_opening_consent_with_escape_keeps_catalogue_read_only() {
     assert!(!h.state().can_edit_catalogue());
 }
 
+fn choose_client_folder(h: &mut Harness<'_, App>, answer: craft_dialogs::Answer) {
+    let ctx = h.ctx.clone();
+    h.state_mut().pickers.override_answer(&ctx, answer);
+    h.get_by_label("Choose client folder…").click_accesskit();
+    settle(h);
+    assert!(!h.state().pickers.pending());
+    assert!(h.state().worker.is_none());
+}
+
+fn client_folder(fixture: &Fixture) -> (PathBuf, PathBuf, PathBuf) {
+    let folder = fixture.dir.path().join("client");
+    std::fs::create_dir(&folder).unwrap();
+    let token = folder.join("sync.token");
+    let ca = folder.join("ca.pem");
+    std::fs::write(&token, "synthetic-token").unwrap();
+    std::fs::write(&ca, "synthetic-ca").unwrap();
+    (folder, token, ca)
+}
+
+#[test]
+fn connect_and_sync_select_both_client_files_or_keep_the_previous_draft() {
+    use craft_dialogs::Answer;
+
+    let fixture = Fixture::new();
+    let (folder, token, ca) = client_folder(&fixture);
+    let incomplete = fixture.dir.path().join("incomplete");
+    std::fs::create_dir(&incomplete).unwrap();
+    std::fs::write(incomplete.join("sync.token"), "different-token").unwrap();
+    for clone in [true, false] {
+        let mut h = fixture.harness([800.0, 600.0]);
+        h.state_mut().open_sync_dialog(clone);
+        settle(&mut h);
+        h.get_by_label("Server address")
+            .type_text("https://nas:8443");
+        settle(&mut h);
+        h.get_by_label("Security settings").click();
+        settle(&mut h);
+        choose_client_folder(&mut h, Answer::Paths(vec![folder.clone()]));
+        assert!(h.state().sync_dialog.as_ref().unwrap().error.is_none());
+        choose_client_folder(&mut h, Answer::Cancelled);
+        choose_client_folder(&mut h, Answer::Paths(vec![incomplete.clone()]));
+        let dialog = h.state().sync_dialog.as_ref().unwrap();
+        assert!(dialog.error.as_ref().unwrap().contains("ca.pem"));
+        assert_eq!(dialog.token_file.as_ref(), Some(&token));
+        assert_eq!(dialog.ca_file.as_ref(), Some(&ca));
+        assert!(!dialog.remember_security_files);
+        assert_eq!(dialog.url, "https://nas:8443");
+        assert!(h.state().sync_preferences.token_file.is_none());
+        choose_client_folder(&mut h, Answer::Paths(vec![folder.clone()]));
+        assert!(h.state().sync_dialog.as_ref().unwrap().error.is_none());
+        h.get_by_label("Server address").click();
+        settle(&mut h);
+        h.get_by_label("Server address").type_text(".changed");
+        settle(&mut h);
+        let dialog = h.state().sync_dialog.as_ref().unwrap();
+        assert!(dialog.token_file.is_none() && dialog.ca_file.is_none());
+    }
+}
+
+#[test]
+fn settings_client_folder_stays_session_only_without_consent() {
+    use craft_dialogs::Answer;
+
+    let fixture = Fixture::new();
+    let (folder, token, ca) = client_folder(&fixture);
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().open_connection_settings();
+    settle(&mut h);
+    h.get_by_label("Server address")
+        .type_text("https://nas:8443");
+    settle(&mut h);
+    choose_client_folder(&mut h, Answer::Paths(vec![folder.clone()]));
+    choose_client_folder(&mut h, Answer::Paths(vec![fixture.dir.path().into()]));
+    let dialog = h.state().settings_dialog.as_ref().unwrap();
+    assert!(dialog.error.as_ref().unwrap().contains("ca.pem"));
+    assert_eq!(dialog.token_file.as_ref(), Some(&token));
+    assert_eq!(dialog.ca_file.as_ref(), Some(&ca));
+    assert!(!dialog.remember_security_files);
+    assert!(h.state().sync_preferences.token_file.is_none());
+    choose_client_folder(&mut h, Answer::Paths(vec![folder]));
+    h.get_by_label("Save connection settings").click_accesskit();
+    settle(&mut h);
+    assert!(h.state().settings_dialog.as_ref().unwrap().saved);
+    let session = &h.state().sync_preferences;
+    assert_eq!(session.token_file.as_deref(), token.to_str());
+    assert_eq!(session.ca_file.as_deref(), ca.to_str());
+    let saved = sync_ui::load_preferences(&fixture.path(), &catalogue_id(&fixture.path())).unwrap();
+    assert!(saved.token_file.is_none() && saved.ca_file.is_none());
+}
+
 #[test]
 fn remembered_security_paths_are_opt_in_and_restore_without_storing_contents() {
     let fixture = Fixture::new();
@@ -1322,6 +1412,10 @@ fn pending_sync_disables_controls_and_blocks_escape_and_other_commands() {
     settle(&mut h);
     h.get_by_label("Sync now").click();
     h.run_steps(3);
+    assert!(h
+        .get_by_label("Choose client folder…")
+        .accesskit_node()
+        .is_disabled());
     assert!(h
         .get_by_label("Choose token file…")
         .accesskit_node()

@@ -93,11 +93,28 @@ port 8080 firewall rule. Starting HTTPS on port 8443 leaves any other
 listener running with its own settings. Allow only the intended clients
 through the firewall on the new port.
 
-Obtain a PEM server certificate chain and an unencrypted PEM private key for the
+For a private NAS, [automatic HTTPS in Docker](nas-docker.md#automatic-https-for-a-private-nas)
+generates the certificate and token on first start. The CLI supports the same
+setup with an existing, empty, private directory owned by the service account.
+Replace `nas.home.arpa` with the name or IP clients use.
+
+```sh
+mkdir -m 700 "$HOME/icatalog-security"
+icatalog serve "$HOME/iCatalog/Library.icatalog" --bind 0.0.0.0 --port 8443 \
+  --auto-tls-host nas.home.arpa --security-dir "$HOME/icatalog-security"
+```
+
+Copy only `identity/client` privately to each trusted client. Enter the HTTPS
+URL first, then use **Choose client folder…** under **Security settings** or
+in **Settings → Sync — current catalogue**. Changing the address clears the
+selected files. The CLI uses the same two files as `--ca-file` and `--token-file`.
+Keep the entire security directory on the server for restarts. See the
+[NAS guide](nas-docker.md#automatic-https-for-a-private-nas) for expiry and rotation.
+
+For **manual setup**, obtain a PEM server certificate chain and an unencrypted PEM private key for the
 hostname clients will use. A public CA certificate works with the bundled roots;
 for a private CA, copy its public CA certificate to each client. The certificate
-must cover the hostname or IP in the URL. iCatalog does not issue or renew
-certificates automatically.
+must cover the hostname or IP in the URL. You manage renewal.
 
 Create a random token on the server, for example with OpenSSL:
 

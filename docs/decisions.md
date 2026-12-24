@@ -2534,3 +2534,9 @@ and existing settings intact and reports the settings error.
 Show Copy and Discard on the reopen error screen while a keyword is pending.
 Close still requires an empty draft. A hidden conflict dialog may be closed
 with the failed session because saved conflict choices are durable.
+
+## D212 — Deduplicate additions after refreshing known assets (2026-12-24)
+
+An edited original and a copy can appear in either order in a scan. Defer
+new paths until existing in-scope hashes have been refreshed. Reopen each
+directory against its recorded identity and roll back on a mismatch.

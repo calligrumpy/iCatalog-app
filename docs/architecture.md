@@ -110,6 +110,10 @@ Originals may already have moved. Journal cleanup runs after commit and can
 report an error even when the catalogue and files are already in place.
 [Inspect pending operations](development.md#organise-originals-on-disk-d146) before retrying.
 
+Update refreshes known paths across the scan before comparing additions with
+stored content hashes. It rechecks directory identity when returning to the
+queued paths (D212).
+
 Scoped Update maps alternate source-root paths to the recorded source, preserving asset identity. Where overlapping source roots use different aliases, it refreshes an existing nested-source row when the selected path has no row of its own. Update checks paths beneath imported source roots without following nested links and rolls back if a scanned mount changes during the command. During `update`, catalogue errors propagate to that transaction; media that passes header probing but fails full decode is skipped before asset fields change. The rescan checks thumbnail derivation and streams a bounded content hash before treating matching size and mtime as unchanged (D70). Import and Update also bound the later full-file read to the observed size plus one byte; a source that changes size during scanning is not ingested and does not change its existing asset (D73). Image bytes are decoded when content changes or a thumbnail needs repair. `dispatch_guarded` also catches panics outside command execution. Sync retains its separate file-replacement protocol.
 
 Import uses exact path and current content-hash checks for duplicates (D66).

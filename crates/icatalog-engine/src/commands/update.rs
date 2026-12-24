@@ -11,11 +11,16 @@ use crate::{
 };
 use icatalog_catalog::{Asset, AssetQuery, Source};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 pub(crate) struct Update;
+
+struct Additions {
+    directory: MediaRootIdentity,
+    files: Vec<PathBuf>,
+}
 
 impl Command for Update {
     fn id(&self) -> &'static str {
@@ -117,50 +122,74 @@ impl Command for Update {
         let mut blocked = HashSet::new();
         let mut explicit_blocked = false;
         let mut validated_sources = HashSet::new();
-        for (root, rec) in &scopes {
-            if let Some(source) = source_for(&sources, root) {
-                if let Some(scope) = &explicit {
-                    scope.validate_source(source, &mut validated_sources)?;
+        // Refresh every known asset before comparing new files with the
+        // catalogue's content hashes. A copy in one directory may match the
+        // old or new bytes of an edited original in a later directory.
+        let mut work: VecDeque<_> = scopes
+            .iter()
+            .map(|(root, recursive)| (root.as_path(), *recursive, None::<Additions>))
+            .collect();
+        while let Some((root, recursive, additions)) = work.pop_front() {
+            ctx.check_cancelled()?;
+            let walk_root = explicit.as_ref().map_or(root, |scope| &scope.real);
+            let (media, files, discovering) = if let Some(pending) = additions {
+                // Reopen only the current directory. Holding one descriptor
+                // per directory until the last refresh can exhaust handles.
+                let media = MediaRoot::open(std::fs::canonicalize(walk_root)?)?;
+                if media.identity()? != pending.directory {
+                    return Err(EngineError::Unsupported(
+                        "scan directory changed during update".into(),
+                    ));
                 }
-                // A previously catalogued parent is a scan root in default
-                // mode. The walk's entry checks alone cannot vet that root.
-                let checked = source_roots
-                    .access(
-                        source,
-                        root,
-                        explicit.as_ref().and_then(|s| s.source_identity(source)),
-                    )
-                    .and_then(|(mounted, relative)| mounted.check_directory(relative));
-                if let Err(error) = checked {
-                    errors += 1;
-                    if error.kind() != ErrorKind::NotFound {
-                        explicit_blocked = explicit.is_some();
-                        blocked.insert(root.as_path());
+                (media, pending.files, false)
+            } else {
+                if let Some(source) = source_for(&sources, root) {
+                    if let Some(scope) = &explicit {
+                        scope.validate_source(source, &mut validated_sources)?;
                     }
-                    continue;
+                    // A previously catalogued parent is a scan root in default
+                    // mode. The walk's entry checks alone cannot vet that root.
+                    let checked = source_roots
+                        .access(
+                            source,
+                            root,
+                            explicit.as_ref().and_then(|s| s.source_identity(source)),
+                        )
+                        .and_then(|(mounted, relative)| mounted.check_directory(relative));
+                    if let Err(error) = checked {
+                        errors += 1;
+                        if error.kind() != ErrorKind::NotFound {
+                            explicit_blocked = explicit.is_some();
+                            blocked.insert(root);
+                        }
+                        continue;
+                    }
                 }
-            }
-            let walk_root = explicit
-                .as_ref()
-                .map_or(root.as_path(), |scope| &scope.real);
-            if explicit.is_some() && std::fs::canonicalize(root)? != walk_root {
-                return Err(EngineError::Unsupported(
-                    "selected directory changed during update".into(),
-                ));
-            }
-            let Ok(media) = std::fs::canonicalize(walk_root).and_then(MediaRoot::open) else {
-                errors += 1;
-                continue;
+                if explicit.is_some() && std::fs::canonicalize(root)? != walk_root {
+                    return Err(EngineError::Unsupported(
+                        "selected directory changed during update".into(),
+                    ));
+                }
+                let Ok(media) = std::fs::canonicalize(walk_root).and_then(MediaRoot::open) else {
+                    errors += 1;
+                    continue;
+                };
+                let w = walk(walk_root, &media, recursive, ctx, &preview_directories)?;
+                errors += w.errors;
+                (media, w.files, true)
             };
-            let w = walk(walk_root, &media, *rec, ctx, &preview_directories)?;
-            errors += w.errors;
-            for path in &w.files {
+            let mut new_files = Vec::new();
+            for path in files {
                 ctx.check_cancelled()?;
                 let logical = match &explicit {
-                    Some(scope) => scope.catalogue_path(path, &known_paths),
+                    Some(scope) => scope.catalogue_path(&path, &known_paths),
                     None => Cow::Borrowed(path.as_path()),
                 };
                 let f = logical.as_ref();
+                if discovering && !known_paths.contains(f) && super::scan::has_image_ext(f) {
+                    new_files.push(path);
+                    continue;
+                }
                 if f.to_str().is_none() {
                     // Older imports could store this lossy spelling. Keep it
                     // out of the missing set even though we cannot refresh it.
@@ -236,6 +265,16 @@ impl Command for Update {
             if !media.still_at(walk_root)? {
                 return Err(EngineError::Unsupported(
                     "scan directory changed during update".into(),
+                ));
+            }
+            if !new_files.is_empty() {
+                work.push_back((
+                    root,
+                    false,
+                    Some(Additions {
+                        directory: media.identity()?,
+                        files: new_files,
+                    }),
                 ));
             }
         }

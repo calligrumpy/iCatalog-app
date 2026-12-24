@@ -49,6 +49,31 @@ fn all(ctx: &Context) -> Vec<icatalog_catalog::Asset> {
 }
 
 #[test]
+fn default_update_rechecks_a_directory_before_adding_new_files() {
+    let (mut ctx, dir) = setup("deferred-directory");
+    std::fs::create_dir(dir.join("z")).unwrap();
+    png(&dir.join("z/c.png"), 37, 19, 71);
+    update(&mut ctx, Some(&dir));
+    let before = all(&ctx);
+    png(&dir.join("sub/new.png"), 15, 18, 55);
+    png(&dir.join("z/c.png"), 38, 19, 71);
+    let sub = dir.join("sub");
+    ctx.set_scan_progress_sink(Some(std::sync::Arc::new(move |progress| {
+        // The third known file is in z, after discovery in sub.
+        if progress.phase == ScanPhase::Processing && progress.completed == 3 {
+            std::fs::rename(&sub, sub.with_file_name("parked")).unwrap();
+            std::fs::create_dir(&sub).unwrap();
+            png(&sub.join("new.png"), 17, 20, 80);
+        }
+    })));
+    assert!(matches!(
+        dispatch(&mut ctx, "update", &Params::new()),
+        Err(EngineError::Unsupported(_))
+    ));
+    assert_eq!(all(&ctx), before);
+}
+
+#[test]
 fn added_and_unchanged() {
     let (mut ctx, dir) = setup("add");
     let o = update(&mut ctx, Some(&dir));
@@ -1023,4 +1048,26 @@ fn cancelled_update_rolls_back_changed_assets_after_file_progress() {
     ));
     assert_eq!(all(&ctx), before);
     assert!(ctx.catalog().connection().is_autocommit());
+}
+
+#[test]
+fn rescan_previous_bytes() {
+    let (mut ctx, dir) = setup("old-copy");
+    std::fs::copy(dir.join("sub/b.png"), dir.join("backup.png")).unwrap();
+    png(&dir.join("sub/b.png"), 33, 22, 72);
+    let first = update(&mut ctx, Some(&dir));
+    let second = update(&mut ctx, Some(&dir));
+    assert_eq!((metric(&first, "added"), metric(&second, "added")), (1, 0));
+    assert_eq!(all(&ctx).len(), 3);
+}
+
+#[test]
+fn rescan_new_bytes() {
+    let (mut ctx, dir) = setup("new-copy");
+    png(&dir.join("sub/b.png"), 33, 22, 72);
+    std::fs::copy(dir.join("sub/b.png"), dir.join("backup.png")).unwrap();
+    let first = update(&mut ctx, None);
+    let assets = all(&ctx);
+    assert_eq!(assets.len(), 2, "{first:?} {assets:?}");
+    assert_eq!(metric(&first, "added"), 0);
 }

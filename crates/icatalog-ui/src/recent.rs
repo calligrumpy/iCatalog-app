@@ -66,12 +66,22 @@ impl Controller {
                 .map_err(|error| format!("Cannot locate the current directory: {error}"))?
                 .join(opened)
         };
-        self.paths.retain(|entry| entry != &path);
-        self.paths.insert(0, path);
-        self.paths.truncate(MAX_RECENT);
+        let _lock = self
+            .path
+            .as_deref()
+            .map(super::appearance::SettingsLock::for_settings)
+            .transpose()?;
+        let mut paths = match &self.path {
+            Some(settings) => read(settings)?.unwrap_or_default(),
+            None => self.paths.clone(),
+        };
+        paths.retain(|entry| entry != &path);
+        paths.insert(0, path);
+        paths.truncate(MAX_RECENT);
         if let Some(settings_path) = &self.path {
-            save(settings_path, &self.paths)?;
+            save(settings_path, &paths)?;
         }
+        self.paths = paths;
         self.warning = None;
         Ok(())
     }
@@ -105,8 +115,6 @@ fn read(path: &Path) -> Result<Option<Vec<PathBuf>>, String> {
 }
 
 fn save(path: &Path, paths: &[PathBuf]) -> Result<(), String> {
-    let parent = path.parent().ok_or("recent list path has no parent")?;
-    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let body = serde_json::to_vec(&Saved {
         version: 1,
         paths: paths.to_vec(),
@@ -162,10 +170,25 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let saved = dir.path().join("recent.json");
         std::fs::write(&saved, b"not json")?;
-        let controller = Controller::load(saved.clone());
+        let mut controller = Controller::load(saved.clone());
         assert!(controller.warning().is_some());
+        assert!(controller
+            .record(&dir.path().join("next.icatalog"))
+            .is_err());
         assert!(controller.paths().is_empty());
         assert_eq!(std::fs::read(saved)?, b"not json");
         Ok(())
+    }
+
+    #[test]
+    fn recent_two_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recent.json");
+        let mut first = Controller::load(path.clone());
+        let mut second = Controller::load(path.clone());
+        first.record(&dir.path().join("first.icatalog")).unwrap();
+        second.record(&dir.path().join("second.icatalog")).unwrap();
+        let saved = Controller::load(path);
+        assert_eq!(saved.paths().len(), 2, "{:?}", saved.paths());
     }
 }

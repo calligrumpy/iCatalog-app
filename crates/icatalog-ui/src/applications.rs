@@ -94,7 +94,7 @@ impl Controller {
         self.warning.as_deref()
     }
     fn validate(
-        &self,
+        apps: &[Application],
         name: &str,
         path: &Path,
         editing: Option<usize>,
@@ -106,7 +106,7 @@ impl Controller {
         if !path.is_absolute() || encode_path(path).len() > 4096 {
             return Err("Choose an absolute application path of at most 4096 units.".into());
         }
-        if self.apps.iter().enumerate().any(|(index, app)| {
+        if apps.iter().enumerate().any(|(index, app)| {
             Some(index) != editing && (app.path == path || app.name.eq_ignore_ascii_case(name))
         }) {
             return Err("That application or name is already saved.".into());
@@ -117,45 +117,64 @@ impl Controller {
         })
     }
     pub fn add(&mut self, name: String, path: PathBuf) -> Result<(), String> {
-        if self.apps.len() >= MAX_APPS {
-            return Err("At most 32 applications can be saved.".into());
-        }
-        let app = self.validate(&name, &path, None)?;
-        let mut apps = self.apps.clone();
-        apps.push(app);
-        self.save(apps)
+        self.modify(|_, apps| {
+            if apps.len() >= MAX_APPS {
+                return Err("At most 32 applications can be saved.".into());
+            }
+            apps.push(Self::validate(apps, &name, &path, None)?);
+            Ok(())
+        })
     }
+
     pub fn update(&mut self, index: usize, name: String, path: PathBuf) -> Result<(), String> {
-        let current = self
+        self.modify(|view, apps| {
+            let index = view.current_index(index, apps)?;
+            let app = Self::validate(apps, &name, &path, Some(index))?;
+            *apps.get_mut(index).ok_or("Application no longer exists.")? = app;
+            Ok(())
+        })
+    }
+
+    pub fn remove(&mut self, index: usize) -> Result<(), String> {
+        self.modify(|view, apps| {
+            let index = view.current_index(index, apps)?;
+            apps.remove(index);
+            Ok(())
+        })
+    }
+
+    // Another window can change the application or shift it to a different row.
+    fn current_index(&self, index: usize, apps: &[Application]) -> Result<usize, String> {
+        let selected = self
             .apps
             .get(index)
             .ok_or("Application no longer exists.")?;
-        let app = self.validate(&name, &path, Some(index))?;
-        if &app == current {
-            return Ok(());
-        }
-        let mut apps = self.apps.clone();
-        if let Some(item) = apps.get_mut(index) {
-            *item = app;
-        }
-        self.save(apps)
+        apps.iter().position(|app| app == selected).ok_or_else(|| {
+            "That application changed in another window. Reopen the catalogue to review the list.".into()
+        })
     }
-    pub fn remove(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.apps.len() {
-            return Err("Application no longer exists.".into());
-        }
-        let mut apps = self.apps.clone();
-        apps.remove(index);
-        self.save(apps)
-    }
-    fn save(&mut self, apps: Vec<Application>) -> Result<(), String> {
+
+    fn modify(
+        &mut self,
+        edit: impl FnOnce(&Self, &mut Vec<Application>) -> Result<(), String>,
+    ) -> Result<(), String> {
         if self.unavailable {
             return Err(
                 "Applications settings are unavailable; the existing file was preserved.".into(),
             );
         }
-        if let Some(path) = &self.path {
-            write(path, &apps)?;
+        let _lock = self
+            .path
+            .as_deref()
+            .map(super::appearance::SettingsLock::for_settings)
+            .transpose()?;
+        let latest = self.path.as_deref().map(read).transpose()?;
+        let mut apps = latest.as_ref().unwrap_or(&self.apps).clone();
+        edit(self, &mut apps)?;
+        if let (Some(path), Some(previous)) = (&self.path, latest) {
+            if previous != apps {
+                write(path, &apps)?;
+            }
         }
         self.apps = apps;
         self.warning = None;
@@ -221,8 +240,6 @@ fn write(path: &Path, apps: &[Application]) -> Result<(), String> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err("Applications settings exceed 64 KiB.".into());
     }
-    std::fs::create_dir_all(path.parent().ok_or("settings have no parent")?)
-        .map_err(|e| e.to_string())?;
     let temp =
         icatalog_sync::util::TempPath::reserve(path, "applications").map_err(|e| e.to_string())?;
     let mut file = std::fs::OpenOptions::new()
@@ -525,6 +542,32 @@ mod tests {
     }
 
     #[test]
+    fn stale_application_edits_follow_the_original_entry_or_fail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("apps.json");
+        let mut first = Controller::load(path.clone());
+        let editor = dir.path().join("editor");
+        let viewer = dir.path().join("viewer");
+        first.add("Editor".into(), editor.clone()).unwrap();
+        first.add("Viewer".into(), viewer.clone()).unwrap();
+        let mut second = Controller::load(path.clone());
+        first.remove(0).unwrap();
+        first.add("Replaced".into(), editor.clone()).unwrap();
+
+        // Neither the same path nor the same position is sufficient.
+        assert!(second.remove(0).is_err());
+        assert!(second.update(0, "Wrong".into(), editor).is_err());
+        assert_eq!(Controller::load(path.clone()).apps(), first.apps());
+        second.update(1, "Revised".into(), viewer).unwrap();
+        assert_eq!(second.apps()[0].name, "Revised");
+        assert_eq!(second.apps()[1].name, "Replaced");
+        first.remove(1).unwrap();
+        let saved = Controller::load(path);
+        assert_eq!(saved.apps().len(), 1);
+        assert_eq!(saved.apps()[0].name, "Revised");
+    }
+
+    #[test]
     fn editing_is_atomic_and_rejects_duplicates() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("apps.json");
@@ -603,5 +646,21 @@ mod tests {
             assert_eq!(command.get_program(), app.as_os_str());
             assert_eq!(args, vec![original.as_os_str()]);
         }
+    }
+
+    #[test]
+    fn applications_two_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("apps.json");
+        let mut first = Controller::load(path.clone());
+        let mut second = Controller::load(path.clone());
+        first
+            .add("Editor".into(), dir.path().join("editor"))
+            .unwrap();
+        second
+            .add("Viewer".into(), dir.path().join("viewer"))
+            .unwrap();
+        let saved = Controller::load(path);
+        assert_eq!(saved.apps().len(), 2, "{:?}", saved.apps());
     }
 }

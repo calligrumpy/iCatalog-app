@@ -106,9 +106,7 @@ impl Controller {
             Err("Cannot locate an absolute desktop settings directory.".into())
         } else if let Some(path) = &self.path {
             (|| {
-                let parent = path.parent().ok_or("desktop settings path has no parent")?;
-                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-                let _lock = SettingsLock::acquire(&path.with_extension("lock"))?;
+                let _lock = SettingsLock::for_settings(path)?;
                 match read_settings(path) {
                     Ok(Some(current)) => settings = current,
                     Ok(None) => {}
@@ -163,6 +161,12 @@ impl Controller {
 pub(super) struct SettingsLock(std::fs::File);
 
 impl SettingsLock {
+    pub(super) fn for_settings(path: &Path) -> Result<Self, String> {
+        let parent = path.parent().ok_or("desktop settings path has no parent")?;
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        Self::acquire(&path.with_extension("lock"))
+    }
+
     pub(super) fn acquire(path: &Path) -> Result<Self, String> {
         let file = open_settings_lock(path)?;
         file.try_lock().map_err(|error| error.to_string())?;
@@ -275,8 +279,6 @@ fn read_settings(path: &Path) -> Result<Option<Saved>, String> {
 }
 
 fn save_settings(path: &Path, settings: Saved) -> Result<(), String> {
-    let parent = path.parent().ok_or("desktop settings path has no parent")?;
-    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     let body = serde_json::to_vec(&settings).map_err(|error| error.to_string())?;
     let temporary = icatalog_sync::util::TempPath::reserve(path, "appearance")
         .map_err(|error| error.to_string())?;

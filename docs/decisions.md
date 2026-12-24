@@ -2607,3 +2607,10 @@ Publish legacy settings migrations exclusively.
 
 Compare the resolver address with the previous URL before saving it.
 A changed address clears check-on-open even if applying the choices fails.
+
+## D223 — Preserve shared Open With and recent lists (2026-12-24)
+
+Re-read each list under its settings lock before applying a change. Match
+applications by their displayed name and path after a reorder. Reject stale
+edits or unreadable files. For recent catalogues, move the opened path to the
+front and enforce the existing size limit after merging.

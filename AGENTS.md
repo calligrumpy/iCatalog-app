@@ -208,6 +208,9 @@ unless assigned, shared docs and devlog.
 - Use `codebase_reviewer` for requested broad reviews, `reviewer` for specified
   changes, `tester` for coverage and verification, and `accessibility_reviewer`
   for keyboard and assistive technology reviews. Assign UI fixes to `native_ui`.
+- General reviews exclude security review. Assign a separate `security_reviewer`
+  pass only when the user explicitly requests security review. Keep any required
+  functional review independent.
 - **Obtain an independent read-only `reviewer` pass** for changes to migrations,
   imports, catalogue replacement, sync recovery, deletion of synced entities,
   and commands that move originals or recover interrupted file operations.

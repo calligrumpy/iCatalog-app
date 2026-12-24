@@ -2621,3 +2621,10 @@ Import, Update and Refresh store the start of the containing Unix second,
 including negative timestamps. An unavailable or unrepresentable time
 leaves the asset time and grid thumbnail derivation marker NULL. A missing
 marker prevents reuse of an unverified thumbnail.
+
+## D225 — Separate functional and security reviews (2026-12-24)
+
+Keep `reviewer` and `codebase_reviewer` focused on functional behaviour, including
+crashes, data loss and recovery. Assign security review only on explicit user
+request to the existing `security_reviewer` (D132). For mixed requests, use
+separate passes so functional review can proceed independently.

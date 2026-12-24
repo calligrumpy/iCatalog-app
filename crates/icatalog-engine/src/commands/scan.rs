@@ -269,12 +269,17 @@ pub(super) enum Ingested {
     Failed,
 }
 
-fn mtime_secs(md: &std::fs::Metadata) -> i64 {
-    md.modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
+/// Round down to the start of the containing Unix second, including
+/// fractional times before 1970. Leave unavailable times out of the catalogue.
+fn unix_seconds(time: std::time::SystemTime) -> Option<i64> {
+    let seconds = match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => i128::from(elapsed.as_secs()),
+        Err(error) => {
+            let before = error.duration();
+            -i128::from(before.as_secs()) - i128::from(before.subsec_nanos() != 0)
+        }
+    };
+    i64::try_from(seconds).ok()
 }
 
 /// Write previously decoded EXIF metadata and grid thumbnail.
@@ -282,7 +287,7 @@ fn write_derived(
     ctx: &Context,
     asset_id: i64,
     file_size: i64,
-    mtime: i64,
+    mtime: Option<i64>,
     prepared: icatalog_media::PreparedMedia,
 ) -> Result<u64> {
     capture_color(ctx, asset_id, &prepared.color)?;
@@ -322,7 +327,7 @@ fn write_derived(
         height: t.height,
         orientation_applied: t.orientation_applied,
         bytes: t.bytes,
-        derived_from: Some(format!("{file_size}:{mtime}")),
+        derived_from: mtime.map(|time| format!("{file_size}:{time}")),
         generator_version: icatalog_media::GENERATOR_VERSION,
     })?;
     Ok(errors)
@@ -625,20 +630,16 @@ fn ingest_opened(
         return Ok(Ingested::Skipped(SkipReason::TooLarge));
     }
     let file_size = i64::try_from(md.len()).unwrap_or(i64::MAX);
-    let mtime = mtime_secs(&md);
+    let mtime = md.modified().ok().and_then(unix_seconds);
     let mut reuse_thumbnail = false;
     if let Some(a) = &existing {
-        reuse_thumbnail = reusable_thumbnail(ctx, a)?;
+        reuse_thumbnail = mtime.is_some() && reusable_thumbnail(ctx, a)?;
         let has_color_info = ctx
             .catalog()
             .metadata_raw_for_asset_scheme(a.id, "image_info")?
             .iter()
             .any(|m| m.key == "color_model");
-        if a.file_size == Some(file_size)
-            && a.mtime == Some(mtime)
-            && has_color_info
-            && reuse_thumbnail
-        {
+        if a.file_size == Some(file_size) && a.mtime == mtime && has_color_info && reuse_thumbnail {
             // Size and second-resolution mtime can remain unchanged after
             // replacement. Hash before taking the unchanged fast path.
             let Ok((current_hash, read_len)) =
@@ -697,13 +698,13 @@ fn ingest_opened(
     if let Some(mut a) = existing {
         let same = a.content_hash.as_deref() == Some(hash.as_str());
         if same && reuse_thumbnail {
-            let retag = a.file_size != Some(file_size) || a.mtime != Some(mtime);
+            let retag = a.file_size != Some(file_size) || a.mtime != mtime;
             a.file_size = Some(file_size);
-            a.mtime = Some(mtime);
+            a.mtime = mtime;
             a.missing = false;
             capture_color(ctx, a.id, &prepared.color)?;
             ctx.catalog().update_asset(&a)?;
-            if retag {
+            if let Some(mtime) = mtime.filter(|_| retag) {
                 ctx.catalog().retag_thumbnail(
                     a.id,
                     i64::from(icatalog_media::GRID_LONG_EDGE),
@@ -713,7 +714,7 @@ fn ingest_opened(
             return Ok(Ingested::Unchanged);
         }
         a.file_size = Some(file_size);
-        a.mtime = Some(mtime);
+        a.mtime = mtime;
         a.missing = false;
         a.content_hash = Some(hash);
         a.format = Some(format);
@@ -743,7 +744,7 @@ fn ingest_opened(
         width,
         height,
         color_space: None,
-        mtime: Some(mtime),
+        mtime,
         content_hash: Some(hash),
         missing: false,
     };
@@ -759,6 +760,21 @@ fn ingest_opened(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn signed_unix_seconds_round_towards_the_earlier_second() {
+        use std::time::{Duration, UNIX_EPOCH};
+        assert_eq!(unix_seconds(UNIX_EPOCH), Some(0));
+        assert_eq!(
+            unix_seconds(UNIX_EPOCH + Duration::from_millis(500)),
+            Some(0)
+        );
+        assert_eq!(
+            unix_seconds(UNIX_EPOCH - Duration::from_millis(500)),
+            Some(-1)
+        );
+        assert_eq!(unix_seconds(UNIX_EPOCH - Duration::from_secs(1)), Some(-1));
+    }
 
     #[test]
     fn source_read_stops_when_bytes_grow_past_observed_size_or_cap() {

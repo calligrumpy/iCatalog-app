@@ -2614,3 +2614,10 @@ Re-read each list under its settings lock before applying a change. Match
 applications by their displayed name and path after a reorder. Reject stale
 edits or unreadable files. For recent catalogues, move the opened path to the
 front and enforce the existing size limit after merging.
+
+## D224 — Preserve signed modification times (2026-12-24)
+
+Import, Update and Refresh store the start of the containing Unix second,
+including negative timestamps. An unavailable or unrepresentable time
+leaves the asset time and grid thumbnail derivation marker NULL. A missing
+marker prevents reuse of an unverified thumbnail.

@@ -99,7 +99,7 @@ CREATE TABLE asset (
   width       INTEGER,
   height      INTEGER,
   color_space INTEGER,
-  mtime       INTEGER,                 -- Unix epoch seconds (UTC instant)
+  mtime       INTEGER,                 -- signed Unix seconds, NULL when unavailable (D224)
   content_hash TEXT,
   missing     INTEGER NOT NULL DEFAULT 0  -- v3 (D14/D77): 1 when a rescan confirmed the file absent
 );
@@ -114,7 +114,7 @@ CREATE TABLE thumbnail (
   height      INTEGER NOT NULL,
   orientation_applied INTEGER NOT NULL,
   bytes       BLOB NOT NULL,
-  derived_from TEXT,           -- "<file_size>:<mtime>" (D13)
+  derived_from TEXT,           -- "<file_size>:<mtime>" or NULL if time unavailable (D13, D224)
   generator_version INTEGER NOT NULL,
   PRIMARY KEY (asset_id, size_class)
 );

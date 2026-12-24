@@ -1199,3 +1199,30 @@ fn rescan_case_rename() {
         4
     );
 }
+
+#[test]
+fn pre_epoch_mtime() {
+    let (mut ctx, dir) = setup("old-time");
+    let p = dir.join("a.png");
+    let before = std::time::UNIX_EPOCH - std::time::Duration::from_secs(86400);
+    let file = std::fs::File::options().write(true).open(&p).unwrap();
+    if file.set_modified(before).is_err() || file.metadata().unwrap().modified().unwrap() != before
+    {
+        eprintln!("Pre-epoch timestamp not supported, skipped");
+        return;
+    }
+    drop(file);
+    update(&mut ctx, None);
+    let row = ctx
+        .catalog()
+        .asset_by_path(p.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.mtime, Some(-86400));
+    let thumbnail = ctx.catalog().thumbnail(row.id, 256).unwrap().unwrap();
+    assert_eq!(
+        thumbnail.derived_from,
+        Some(format!("{}:-86400", row.file_size.unwrap()))
+    );
+    assert_eq!(metric(&update(&mut ctx, None), "changed"), 0);
+}

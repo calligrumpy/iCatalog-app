@@ -10,7 +10,7 @@ impl Command for Collection {
     }
 
     fn label(&self) -> &'static str {
-        "Preview, create, rename, delete and browse manual and Smart Collections"
+        "Preview, create, convert, rename, delete and browse manual and Smart Collections"
     }
 
     fn params(&self) -> &'static [ParamSpec] {
@@ -19,7 +19,7 @@ impl Command for Collection {
                 name: "action",
                 required: true,
                 positional: true,
-                doc: "list | create | create-smart | preview-smart | rename | delete | rules | set-rules | show | add | remove; preview-smart counts unsaved rules; set-rules replaces all rules",
+                doc: "list | create | create-smart | preview-smart | convert-smart | convert-manual | rename | delete | rules | set-rules | show | add | remove. convert-smart replaces membership with rules. convert-manual saves all current matches. preview-smart counts unsaved rules. set-rules replaces all rules",
             },
             ParamSpec {
                 name: "name",
@@ -31,7 +31,7 @@ impl Command for Collection {
                 name: "id",
                 required: false,
                 positional: false,
-                doc: "collection id for show/add/remove/rename/delete/rules/set-rules (see collection list)",
+                doc: "collection id for show/add/remove/rename/delete/rules/set-rules/convert-smart/convert-manual (see collection list)",
             },
             ParamSpec {
                 name: "expected-uid",
@@ -43,7 +43,13 @@ impl Command for Collection {
                 name: "expected-revision",
                 required: false,
                 positional: false,
-                doc: "reviewed local revision for delete, with expected-uid",
+                doc: "reviewed local revision for delete or conversion, with expected-uid",
+            },
+            ParamSpec {
+                name: "expected-generation",
+                required: false,
+                positional: false,
+                doc: "reviewed catalogue generation for conversion, with expected-uid and expected-revision",
             },
             ParamSpec {
                 name: "expected-name",
@@ -158,22 +164,25 @@ impl Command for Collection {
         let catalogue = require_catalogue(ctx)?;
         let action = params.require("action")?;
         let allowed: &[&str] = match action {
-            "list" => &[],
-            "create" => &["name"],
+            "list" | "preview-smart" => &[],
+            "create" | "create-smart" => &["name"],
             "rename" => &["id", "name", "expected-uid", "expected-name"],
             "delete" => &["id", "expected-uid", "expected-revision"],
-            "create-smart" => &["name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json"],
-            "preview-smart" => super::smart_collection::RULE_KEYS,
-            "set-rules" => &["id", "name", "format", "captured-from", "captured-to", "camera", "lens", "min-rating", "max-rating", "label", "keyword", "text", "rules-json", "expected-uid", "expected-name", "expected-rules-json"],
+            "convert-smart" | "convert-manual" => &["id", "expected-uid", "expected-revision", "expected-generation"],
+            "set-rules" => &["id", "name", "expected-uid", "expected-name", "expected-rules-json"],
             "rules" => &["id", "output"],
             "show" => &["id"],
             "add" | "remove" => &["id", "asset", "assets", "asset-uids", "expected-uid"],
             _ => {
                 return Err(EngineError::BadParam(
-                    "collection action must be list, create, create-smart, preview-smart, rename, delete, rules, set-rules, show, add or remove".into(),
+                    "collection action must be list, create, create-smart, preview-smart, convert-smart, convert-manual, rename, delete, rules, set-rules, show, add or remove".into(),
                 ))
             }
         };
+        let allow_rules = matches!(
+            action,
+            "create-smart" | "preview-smart" | "set-rules" | "convert-smart"
+        );
         for key in [
             "name",
             "id",
@@ -182,6 +191,7 @@ impl Command for Collection {
             "output",
             "expected-uid",
             "expected-revision",
+            "expected-generation",
             "expected-name",
             "expected-rules-json",
             "asset-uids",
@@ -189,13 +199,25 @@ impl Command for Collection {
         .into_iter()
         .chain(super::smart_collection::RULE_KEYS.iter().copied())
         {
-            if params.get(key).is_some() && !allowed.contains(&key) {
+            if params.get(key).is_some()
+                && !allowed.contains(&key)
+                && !(allow_rules && super::smart_collection::RULE_KEYS.contains(&key))
+            {
                 return Err(EngineError::BadParam(format!(
                     "--{key} is not used by collection {action}"
                 )));
             }
         }
-        if matches!(action, "rename" | "set-rules" | "add" | "remove" | "delete") {
+        if matches!(
+            action,
+            "rename"
+                | "set-rules"
+                | "add"
+                | "remove"
+                | "delete"
+                | "convert-smart"
+                | "convert-manual"
+        ) {
             if let Some(state) = ctx.pending_conflicts(&catalogue.id)? {
                 let id = require_id(ctx, params, "id")?;
                 if let Some(uid) = ctx.catalog().collection_uid_by_id(id)? {
@@ -246,6 +268,9 @@ impl Command for Collection {
         match action {
             "preview-smart" => super::preview_smart::run(ctx, params),
             "create-smart" | "rules" | "set-rules" => super::smart_collection::run(ctx, params),
+            "convert-smart" | "convert-manual" => {
+                convert(ctx, params, action, catalogue.generation)
+            }
             "list" => Ok(collection_table(ctx.catalog().all_collections()?)),
             "rename" => {
                 let id = require_id(ctx, params, "id")?;
@@ -334,6 +359,53 @@ impl Command for Collection {
             }
             _ => Err(EngineError::BadParam("invalid collection action".into())),
         }
+    }
+}
+
+fn convert(ctx: &Context, params: &Params, action: &str, generation: i64) -> Result<Outcome> {
+    let id = positive_id(params, "id")?;
+    let collection = ctx
+        .catalog()
+        .collection(id)?
+        .ok_or_else(|| EngineError::BadParam(format!("no such collection: {id}")))?;
+    let revision = collection.revision.ok_or_else(|| {
+        EngineError::Unsupported(
+            "Collection revision is missing. Repair the catalogue before converting.".into(),
+        )
+    })?;
+    let expected_generation = params.get_i64("expected-generation")?;
+    let expected_revision = params.get_i64("expected-revision")?;
+    if params.get("expected-uid").is_some()
+        || expected_revision.is_some()
+        || expected_generation.is_some()
+    {
+        let uid = params.require("expected-uid")?;
+        let reviewed = expected_revision.ok_or_else(|| {
+            EngineError::BadParam(
+                "Collection conversion requires expected-revision with expected-uid".into(),
+            )
+        })?;
+        if uid != collection.uid
+            || reviewed != revision
+            || expected_generation.is_some_and(|g| g != generation)
+        {
+            return Err(EngineError::BadParam(
+                "Collection or catalogue changed. Refresh and review the conversion again.".into(),
+            ));
+        }
+    }
+    if action == "convert-smart" {
+        let rules = super::smart_collection::parse(params)?;
+        ctx.catalog().convert_to_smart(id, &rules)?;
+        Ok(Outcome::text(format!(
+            "Converted Collection {id} to Smart. Membership now follows the rules."
+        )))
+    } else {
+        let count = ctx.catalog().convert_to_manual(id)?;
+        Ok(Outcome::text(format!(
+            "Converted Collection {id} to manual. Saved {count} matching {}.",
+            if count == 1 { "asset" } else { "assets" }
+        )))
     }
 }
 

@@ -48,7 +48,15 @@ name behind as a stale, separate copy.
 
 Annotation changes carry the stable asset UID, the baseline revision and the complete desired rating/label/keyword-name set. A revision covers that entire set, so two different fields on the same asset can conflict. A new keyword is named directly and created by the server when needed. Existing captions, headlines, creators and copyright fields remain intact when a replica edits a rating or label; those text fields and all media/thumbnail/metadata data are excluded from uploads.
 
-Collection changes carry UID, baseline revision, name, optional typed Smart Collection rules and sorted manual member asset UIDs. New Collections have no baseline revision. Each Collection is one conflict unit: concurrent name/rule/membership edits or deletion of the same Collection can conflict. Edits to separate Collections or assets proceed independently. Smart membership remains computed; it is never uploaded as a member list. D125 adds a deletion record keyed by UID and baseline revision. A matching server revision permits deletion; an intervening edit conflicts and keeps the local draft. Server tombstones recognize an already accepted upload after a lost response and prevent UID reuse from turning a retry into deletion of a different Collection. Changing a Collection between manual and Smart remains unsupported.
+Collection changes carry UID, baseline revision, name, optional typed Smart Collection rules and sorted manual member asset UIDs. New Collections have no baseline revision. Each Collection is one conflict unit: concurrent name/rule/membership edits or deletion of the same Collection can conflict. Edits to separate Collections or assets proceed independently. Smart membership remains computed; it is never uploaded as a member list. D125 adds a deletion record keyed by UID and baseline revision. A matching server revision permits deletion; an intervening edit conflicts and keeps the local draft. Server tombstones recognize an already accepted upload after a lost response and prevent UID reuse from turning a retry into deletion of a different Collection.
+
+**Collection conversion (D231).** Both directions use the existing full
+Collection record, stable UID and baseline revision. Converting to manual
+sends the member UIDs frozen on the originating client. The server checks
+that every member still exists. Later annotation changes on the server do
+not recompute this list. Converting to Smart sends the new rules and no
+manual members. An older server can reject a change of kind, so update the
+server and clients before converting on a replica.
 
 The server validates the whole batch, then checks revisions under a SQLite `BEGIN IMMEDIATE` transaction. Matching entities are applied; stale or missing entities and missing Collection members are reported as conflicts. If a storage operation fails, all writes from that batch roll back. A retry whose desired value is already present is accepted as a no-op, including retries after the server committed but its reply was lost. No silent last-writer-wins occurs.
 
@@ -158,6 +166,16 @@ keyword sets and manual Collection membership also support a combined choice.
 Apply rejects members absent from the downloaded catalogue. If Local and
 Combined both retain an absent asset, choose server membership and restore
 surviving additions from the backup after resolution.
+If the local and server kinds differ, the `type` field selects either the
+complete Smart rules or the complete manual list. The resolver previews the
+member count and up to five UIDs. Name stays independent. Combined is
+unavailable for this choice. A missing member blocks applying the manual
+definition. Review the backup and choose the server definition to continue.
+The companion records the choice as `collection-definition-v1`. A review
+with differing kinds uses a distinct session ID. Legacy `type` or `members`
+choices require a fresh definition choice even if a newer choice was saved
+earlier. Choosing again clears the legacy decisions in the same transaction.
+
 For a replica deletion that conflicts with a server edit, the `existence` field
 shows local `deleted` and server `present`. Choosing local retries deletion
 against the downloaded server revision; choosing server keeps that Collection.
@@ -437,7 +455,7 @@ This performs GET only, verifies SHA-256 before caching and makes no request whe
 
 ## Remaining work
 
-Automatic background sync; manual/Smart Collection conversion; external preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
+Automatic background sync; external preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
 
 The [proposed image analysis workflow](roadmap.md#local-image-descriptions-and-people-d161-proposed)
 starts with generation on the authoritative catalogue and distributes searchable

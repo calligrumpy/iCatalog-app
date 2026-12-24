@@ -286,7 +286,7 @@ The global flag protects originals while allowing catalogue edits.
 | `source` | `icatalog source photos.icatalog list` | List/show, rename, relink and forget imported roots (D143). |
 | `folder` | `icatalog folder photos.icatalog pending` | List, create or rename folders and move within one source. Use the pending operation ID to [recover or cancel](#organise-originals-on-disk-d146) interrupted work (D146/D148). |
 | `edit` | `icatalog edit photos.sqlite --id 3 --rating 5 --keyword sunset` | Set keywords, rating and category (D16/D139/D152). Use `--assets 3,4,5` instead of `--id 3` to apply one atomic edit to several assets. Repeating an unchanged rating/label does not write or advance generation (D82). Use `--keyword-exact` or `--remove-keyword-exact` for one name containing commas. When combined, keyword additions are applied first, removals next, and `--clear-keywords true` clears the resulting set. Pass `--expected-generation` with the reviewed generation to reject a stale edit (D192). |
-| `collection` | `icatalog collection photos.sqlite create --name "Favourites"` | Manual and Smart Collections: create, browse, rename, delete, edit rules and manual membership (D25/D35/D125) |
+| `collection` | `icatalog collection photos.sqlite create --name "Favourites"` | Manual and Smart Collections: create, browse, rename, convert, delete, edit rules and manual membership (D25/D35/D125/D231) |
 | `previews` | `icatalog previews photos.sqlite generate` | Generate or remove all or selected previews and convert storage (EXISTS, D20/D44/D167/D168) |
 | `preview` | `icatalog preview photos.icatalog --id 3` | Verify and decode a stored preview, then print its details without reading the original (D101). |
 | `clone` | `icatalog clone photos.sqlite --url http://nas:8080` | Create a new verified local replica; no prior init/copy needed (EXISTS, D45) |
@@ -431,7 +431,37 @@ or `--label 0` to clear its category. Category IDs map to a fixed palette.
 | 4 | Green | 9 | Brown |
 | 5 | Blue | 10 | Gray |
 
-Names are trimmed, limited to 1024 UTF-8 bytes and cannot contain control characters. Names may repeat. Check the Collection ID in the target catalogue before renaming or deleting. Add/remove are idempotent. Membership does not move or delete assets, folders or media. Smart Collections are implemented (D35); see below.
+Names are trimmed, limited to 1024 UTF-8 bytes and cannot contain control characters. Names may repeat. Check the Collection ID in the target catalogue before renaming, converting or deleting. Add/remove are idempotent. Membership does not move or delete assets, folders or media. Smart Collections are implemented (D35); see below.
+
+**Convert a Collection (D231).** Right-click a Collection or focus its row
+and press Shift+F10. The name and ID stay the same. Conversion replaces the
+previous membership or rules. Save a separate copy first if you need both.
+
+- **Convert to Smart Collection…** opens the rule editor. Set at least one
+  rule and check the live preview. **Convert** replaces the manual list.
+  Assets stay in the catalogue and future matches update automatically.
+- **Convert to Manual Collection…** shows how many assets match across
+  the whole catalogue, including those outside the current search or folder.
+  **Convert** removes the rules and fixes membership at those matches.
+  You can then add or remove members by hand.
+
+For example, preview a rating rule, convert an existing manual Collection,
+export the rules, then freeze its current matches.
+
+```sh
+icatalog collection photos.icatalog preview-smart --min-rating 4
+icatalog collection photos.icatalog convert-smart --id COLLECTION_ID --min-rating 4
+icatalog collection photos.icatalog rules --id COLLECTION_ID --output json
+icatalog collection photos.icatalog convert-manual --id COLLECTION_ID
+```
+
+The CLI converts immediately. The two actions require the opposite starting
+kind. Callers acting on an earlier selection can supply `--expected-uid`
+and `--expected-revision` together and optionally `--expected-generation`.
+The desktop checks the displayed revision and UID and also checks the
+catalogue generation before freezing matches. If a check fails, refresh
+and review the Collection again. On replicas, [sync the conversion](sync-user-guide.md#working-offline)
+explicitly.
 
 Delete either kind with `task cli:run -- collection photos.sqlite delete --id COLLECTION_ID`. In the desktop, choose **Delete…** from a Collection's context menu, then confirm **Delete Collection**. The desktop sends the displayed UID and local revision. If another session changes the name, membership or rules, reopen the confirmation after refreshing. A missing revision leaves the Collection readable with Delete disabled. CLI callers with a reviewed identity can supply both `--expected-uid` and `--expected-revision` (D209). This removes the Collection, its membership or rules, and keeps the assets and other Collections. On a replica, the deletion stays pending until explicit sync; a concurrent server edit is reported as a conflict for an explicit local or server choice (D125).
 
@@ -478,7 +508,7 @@ task cli:run -- collection paintings.icatalog preview-smart --rules-json '{"all"
 task cli:run -- collection paintings.icatalog rules --id PAINTINGS_ID --output json
 ```
 
-JSON groups use `{"all":[...]}` or `{"any":[...]}`. Leaves use `{"field":"keyword","value":"painting"}`; field names match the individual CLI options above, and rating/label values are JSON integers. Repeated fields are supported. The exported JSON can be passed to `create-smart`, `preview-smart`, or `set-rules` through `--rules-json`. Mixing JSON with individual rule options is an error. Trees are limited to 128 nodes, eight group levels, and 64 KiB of JSON; empty groups, incomplete rules, unknown fields, and invalid values are rejected. Date/rating bounds in separate alternatives are independent.
+JSON groups use `{"all":[...]}` or `{"any":[...]}`. Leaves use `{"field":"keyword","value":"painting"}`; field names match the individual CLI options above, and rating/label values are JSON integers. Repeated fields are supported. The exported JSON can be passed to `create-smart`, `convert-smart`, `preview-smart`, or `set-rules` through `--rules-json`. Mixing JSON with individual rule options is an error. Trees are limited to 128 nodes, eight group levels, and 64 KiB of JSON; empty groups, incomplete rules, unknown fields, and invalid values are rejected. Date/rating bounds in separate alternatives are independent.
 
 In the desktop's **New Collection…** modal, select **Smart Collection**. Choose **All (AND)** or **Any (OR)** for the root group, then use **Add Rule** to choose a field and value. **Add Group** nests another All/Any group. Remove unwanted rows or groups with their removal controls. The same field can appear more than once, for example Keyword is painting OR Keyword is drawing. New groups default to All. Older flat rules migrate to equivalent All groups. The editor preserves existing All/Any groups and nesting. The rule area scrolls while Name, preview, and actions remain outside it. A monochrome **sparkle icon** identifies Smart Collection rows and a **briefcase icon** identifies manual Collections (D116); tooltips and screen readers retain the Smart Collection type. Double-click a Smart Collection or right-click it and choose **Edit Rules…** to edit its name and rules together. **Save**, or Enter from Name, saves both atomically; Cancel/Escape dismisses without changes. Blank names disable Save, and validation or write failures preserve both inputs for retry. On macOS, double-click timing follows the system preference (D39), with a 500 ms fallback when unavailable. An already selected Smart Collection stays selected between the two clicks (D40). A single plain click deselects it after the double-click interval; new selections and modifier gestures stay immediate. Another pointer/keyboard/scroll action cancels a pending deselection. Double-click selects the targeted Smart Collection; normal Collections open Rename on double-click (D41), and dialogs cannot open during a pending command (D38). Rules use the normal background command worker with disabled pending controls and inline errors that preserve inputs for retry. Membership and counts update after import/update/annotation edits. Smart and manual collections can be selected together using the existing modifiers, and search further narrows the result. Smart rows accept no membership drops and are omitted from the asset membership-checkbox menu.
 
@@ -618,6 +648,7 @@ Use these cases when a change touches the behaviour in the first column. Use a d
 |---|---|---|
 | Asset deletion, import or sync identity | Leave an annotation edit on an offline replica. On the server, forget the source, reimport the same bytes and edit the new asset until its revision matches the old baseline. Sync the replica. | The new asset keeps its server annotation. The user can recover the old pending edit. |
 | Interrupted uploads (D172) | Drop the reply after the server commits a rating, reopen the replica and undo the change. Retry with another pending edit. Repeat with a newly uploaded Collection deleted locally before retry. | The backup preserves the local state. Review the undo as a conflict and apply the local choice. Other edits survive. |
+| Collection conversion (D231) | Change manual members after opening the rule editor. For a Smart Collection, switch which assets match while keeping the count unchanged. | Saving refuses the stale conversion. The rule draft remains available and the changed members or rules remain intact. |
 | Absent Collections (D230) | Edit a Collection offline. Delete it on the server and reuse its numeric ID. Repeat with a new offline Collection whose member disappears. Change the backup membership between review and Apply. | Apply refuses a changed draft. With the original backup restored, accepting the absence preserves the draft in the backup and leaves the replacement untouched. |
 | Staged sync recovery | Substitute a different local draft with the same catalogue ID and generation before recovery. Separately, finish a staged replacement in another session and start a new upload before the old session finishes. | The different draft stays in place. Stale completion cannot clear the new upload record. |
 | Actions on a selected asset or source | Keep the selection or Rename dialog open while a second session deletes the row and creates a different one with the same numeric ID. Exercise each affected route, including Open Original, Open With and the application picker callback. | A stale action requests a new selection. The replacement source keeps its name and the launcher receives no path. Exercise the matching-identity success case too. |

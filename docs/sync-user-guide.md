@@ -324,11 +324,11 @@ initialise a replacement file (D75).
 | Change | Where to make it |
 |---|---|
 | Rating, category, keywords | Any established client copy or the server, including photos with captions or credits; those text fields are preserved |
-| Collection creation, rename, Smart rules, manual membership | Any established client copy or the server |
+| Collection creation, rename, conversion, Smart rules, manual membership | Any established client copy or the server |
 | Import new media, rescan files, refresh extracted metadata | Server |
 | Generate or remove larger previews or change their storage mode | Server |
 
-Import and Update are disabled on client copies. Original media is not copied by sync. Collection deletion is available on client copies (D125); conversion between manual and Smart Collections is not supported.
+Import and Update are disabled on client copies. Original media is not copied by sync. Client copies support Collection deletion (D125) and [conversion between manual and Smart Collections](development.md#manual-and-smart-collections) (D231). Update the server and clients together before converting.
 
 You can also make user edits through the CLI. First inspect your local asset and Collection IDs:
 
@@ -389,6 +389,12 @@ Pending edits survive closing and reopening the app.
 
 Two clients can work independently offline. Edits to different assets or Collections normally both succeed. Changes to the same asset's rating, category or keyword set can conflict, even when the two people changed different fields. Name, rules and membership changes within one Collection are also treated as one unit for conflict detection.
 
+When you convert a Smart Collection to manual, the client saves every
+asset matching the rules on that copy at that time. Sync sends that list
+even if ratings or keywords on another computer have since changed.
+Converting a manual Collection to Smart sends the new rules. Each copy
+then shows matches from its own catalogue.
+
 You can delete a Collection while offline. Its assets and other Collections
 remain. On the next explicit sync, deletion succeeds if the server Collection
 still has the revision you started from. If it changed, recovery shows an
@@ -440,6 +446,15 @@ from a keyword or member set and can shorten long values. Matching previews
 can hide differences. Before choosing, compare the active replica for the
 server version with your local draft using **Open recovery backup read-only**
 in the desktop. For Smart rules, use **Full rules**.
+
+If one copy is Smart and the other is manual, choose which complete
+definition to keep. You can choose the name separately. For example, to
+keep your local rules and a server rename, choose **Keep your Smart rules**
+and the server name. In the CLI choose `--field type --choice local`
+and then `--field name --choice server` with the updated session ID.
+If a member of your frozen list is missing, choose the server definition
+and use the backup to recover any surviving additions. Recheck the type
+choice if you previously reviewed it with an older client.
 
 If the server removed an asset belonging to an existing manual Collection,
 **Local** and **Combined** can include the missing asset. If Apply reports

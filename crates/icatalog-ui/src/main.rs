@@ -380,6 +380,8 @@ struct App {
     protect_launch: bool,
     collections: Vec<Collection>,
     collection_counts: HashMap<i64, i64>,
+    collection_generation: Option<i64>,
+    keyboard_collection_menu: Option<egui::Id>,
     create_collection: Option<CreateCollectionDialog>,
     delete_collection: Option<DeleteCollectionDialog>,
     asset_collections: HashSet<i64>,
@@ -514,11 +516,114 @@ struct CreateCollectionDialog {
     editing_id: Option<i64>,
     rename_id: Option<i64>,
     reviewed: Option<Collection>,
+    conversion: Option<CollectionConversion>,
     rules: smart_collection::RuleInputs,
     preview: smart_collection::RulePreview,
     error: Option<String>,
     pending: bool,
     focus_name: bool,
+}
+
+struct CollectionConversion {
+    params: Params,
+    count: i64,
+    focus_cancel: bool,
+}
+
+impl CreateCollectionDialog {
+    fn for_conversion(collection: &Collection, revision: i64, generation: i64, count: i64) -> Self {
+        let smart = collection.rules.is_none();
+        let mut params = Params::new();
+        params
+            .set(
+                "action",
+                if smart {
+                    "convert-smart"
+                } else {
+                    "convert-manual"
+                },
+            )
+            .set("id", collection.id.to_string())
+            .set("expected-uid", &collection.uid)
+            .set("expected-revision", revision.to_string());
+        if !smart {
+            params.set("expected-generation", generation.to_string());
+        }
+        Self {
+            name: collection.name.clone(),
+            smart,
+            conversion: Some(CollectionConversion {
+                params,
+                count,
+                focus_cancel: true,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn show_name_or_confirmation(&mut self, ui: &mut egui::Ui) -> bool {
+        if let Some(conversion) = &self.conversion {
+            ui.add(egui::Label::new(egui::RichText::new(&self.name).strong()).truncate())
+                .on_hover_text(&self.name);
+            if self.smart {
+                ui.label("These rules will replace the manual membership. All assets stay in the catalogue.");
+            } else {
+                let count = conversion.count;
+                let noun = if count == 1 { "match" } else { "matches" };
+                ui.label(format!("Replace the rules with {count} current {noun} from the whole catalogue, regardless of search or filters?"));
+                ui.label("Membership will no longer update automatically.");
+            }
+            return false;
+        }
+        let name = if self.rename_id.is_some() || self.editing_id.is_some() {
+            egui::Grid::new("collection_name")
+                .num_columns(2)
+                .min_col_width(0.0)
+                .spacing(egui::vec2(16.0, 6.0))
+                .show(ui, |ui| {
+                    let label = ui.label("Name");
+                    let name = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.name)
+                                .desired_width(240.0)
+                                .char_limit(1024),
+                        )
+                        .labelled_by(label.id);
+                    ui.end_row();
+                    name
+                })
+                .inner
+        } else {
+            let label = ui.label("Name");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.name)
+                    .desired_width(f32::INFINITY)
+                    .char_limit(1024),
+            )
+            .labelled_by(label.id)
+        };
+        if self.focus_name {
+            name.request_focus();
+            if self.rename_id.is_some() {
+                if let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), name.id) {
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::two(
+                            egui::text::CCursor::new(0),
+                            egui::text::CCursor::new(self.name.chars().count()),
+                        )));
+                    state.store(ui.ctx(), name.id);
+                }
+            }
+            self.focus_name = false;
+        }
+        let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if self.editing_id.is_none() && self.rename_id.is_none() {
+            ui.checkbox(&mut self.smart, "Smart Collection");
+        }
+
+        enter
+    }
 }
 
 struct DeleteCollectionDialog {
@@ -875,6 +980,8 @@ impl App {
             sources: Vec::new(),
             collections: Vec::new(),
             collection_counts: HashMap::new(),
+            collection_generation: None,
+            keyboard_collection_menu: None,
             create_collection: None,
             delete_collection: None,
             asset_collections: HashSet::new(),
@@ -1156,6 +1263,9 @@ impl App {
             .map_err(icatalog_catalog::CatalogError::from)?;
         let folders = self.ctx.catalog().all_folders()?;
         let sources = self.ctx.catalog().all_sources()?;
+        // The manual conversion confirmation must describe the exact set
+        // of matches we counted, even if another client edits an asset.
+        let collection_generation = self.ctx.catalog().generation()?;
         let collections = self.ctx.catalog().all_collections()?;
         let collection_counts = self
             .ctx
@@ -1268,6 +1378,7 @@ impl App {
         self.sources = sources;
         self.collections = collections;
         self.collection_counts = collection_counts;
+        self.collection_generation = collection_generation;
         self.assets = result.assets;
         self.stale_assets = false;
         self.asset_labels = result.labels;
@@ -2732,6 +2843,8 @@ impl App {
         let mut clicked = None;
         let mut double_clicked = None;
         let mut edit_rules = None;
+        let mut convert = None;
+        let mut keyboard_menu = self.keyboard_collection_menu;
         let mut rename = None;
         let mut delete = None;
         let selected_ids: HashSet<i64> = match &self.folder_sel {
@@ -2754,17 +2867,13 @@ impl App {
             .max_height(ui.available_height())
             .show(ui, |ui| {
                 for collection in &self.collections {
-                    ui.push_id(collection.id, |ui| {
+                    ui.push_id(&collection.uid, |ui| {
                         let selected = selected_ids.contains(&collection.id);
-                        let count = self
-                            .collection_counts
-                            .get(&collection.id)
-                            .copied()
-                            .unwrap_or(0);
+                        let count = self.collection_counts.get(&collection.id).copied();
                         let row = collection_row(
                             ui,
                             &collection.name,
-                            count,
+                            count.unwrap_or(0),
                             selected,
                             collection.rules.is_some(),
                         )
@@ -2792,12 +2901,26 @@ impl App {
                         } else if row.clicked() {
                             clicked = Some((collection.id, ui.input(|input| input.modifiers)));
                         }
-                        row.context_menu(|ui| {
+                        let keyboard_open = context_menu_requested(ui, &row);
+                        if row.secondary_clicked() {
+                            keyboard_menu = None;
+                        }
+                        if keyboard_open {
+                            keyboard_menu = Some(row.id);
+                            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&row));
+                        }
+                        let mut popup = egui::Popup::context_menu(&row);
+                        if keyboard_menu == Some(row.id) {
+                            popup = popup.anchor(&row);
+                        }
+                        popup.show(|ui| {
                             let enabled = self.can_edit();
-                            if ui
-                                .add_enabled(enabled, egui::Button::new("Rename…"))
-                                .clicked()
-                            {
+                            let rename_button =
+                                ui.add_enabled(enabled, egui::Button::new("Rename…"));
+                            if keyboard_open {
+                                rename_button.request_focus();
+                            }
+                            if rename_button.clicked() {
                                 rename = Some(collection.clone());
                                 ui.close();
                             }
@@ -2812,6 +2935,27 @@ impl App {
                                     ));
                                     ui.close();
                                 }
+                            }
+                            let to_smart = collection.rules.is_none();
+                            let button = if to_smart {
+                                "Convert to Smart Collection…"
+                            } else {
+                                "Convert to Manual Collection…"
+                            };
+                            let review = collection
+                                .revision
+                                .zip(self.collection_generation)
+                                .zip(count);
+                            if ui
+                                .add_enabled(enabled && review.is_some(), egui::Button::new(button))
+                                .clicked()
+                            {
+                                if let Some(((revision, generation), count)) = review {
+                                    convert = Some(CreateCollectionDialog::for_conversion(
+                                        collection, revision, generation, count,
+                                    ));
+                                }
+                                ui.close();
                             }
                             if ui
                                 .add_enabled(
@@ -2851,6 +2995,7 @@ impl App {
                     });
                 }
             });
+        self.keyboard_collection_menu = keyboard_menu;
         if let Some(id) = double_clicked {
             self.pending_collection_toggle = None;
             self.folder_sel = FolderSelection::Collections(vec![id]);
@@ -2879,6 +3024,11 @@ impl App {
                 self.pending_collection_toggle = None;
                 self.select_collection(id, modifiers);
             }
+        }
+        if let Some(dialog) = convert {
+            self.pending_collection_toggle = None;
+            self.create_collection = Some(dialog);
+            self.set_menu_enabled(false);
         }
         if let Some((collection, rules)) = edit_rules {
             self.create_collection = Some(CreateCollectionDialog {
@@ -2947,14 +3097,22 @@ impl App {
             .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(12))
             .show(ctx, |ui| {
                 spacing::dialog(ui);
-                ui.set_width(if dialog.editing_id.is_some() || dialog.smart {
+                ui.set_width(if dialog.smart {
                     580.0
+                } else if dialog.conversion.is_some() {
+                    400.0
                 } else {
                     300.0
                 });
                 cancel = dialog::header(
                     ui,
-                    if dialog.rename_id.is_some() {
+                    if dialog.conversion.is_some() {
+                        if dialog.smart {
+                            "Convert to Smart Collection"
+                        } else {
+                            "Convert to Manual Collection"
+                        }
+                    } else if dialog.rename_id.is_some() {
                         "Rename Collection"
                     } else if dialog.editing_id.is_some() {
                         "Edit Smart Collection"
@@ -2964,56 +3122,9 @@ impl App {
                     !dialog.pending,
                 );
                 ui.add_enabled_ui(!dialog.pending, |ui| {
-                    let name = if dialog.rename_id.is_some() || dialog.editing_id.is_some() {
-                        egui::Grid::new("collection_name")
-                            .num_columns(2)
-                            .min_col_width(0.0)
-                            .spacing(egui::vec2(16.0, 6.0))
-                            .show(ui, |ui| {
-                                let label = ui.label("Name");
-                                let name = ui
-                                    .add(
-                                        egui::TextEdit::singleline(&mut dialog.name)
-                                            .desired_width(240.0)
-                                            .char_limit(1024),
-                                    )
-                                    .labelled_by(label.id);
-                                ui.end_row();
-                                name
-                            })
-                            .inner
-                    } else {
-                        let label = ui.label("Name");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut dialog.name)
-                                .desired_width(f32::INFINITY)
-                                .char_limit(1024),
-                        )
-                        .labelled_by(label.id)
-                    };
-                    if dialog.focus_name {
-                        name.request_focus();
-                        if dialog.rename_id.is_some() {
-                            if let Some(mut state) =
-                                egui::text_edit::TextEditState::load(ui.ctx(), name.id)
-                            {
-                                state
-                                    .cursor
-                                    .set_char_range(Some(egui::text::CCursorRange::two(
-                                        egui::text::CCursor::new(0),
-                                        egui::text::CCursor::new(dialog.name.chars().count()),
-                                    )));
-                                state.store(ui.ctx(), name.id);
-                            }
-                        }
-                        dialog.focus_name = false;
-                    }
-                    let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if dialog.editing_id.is_none() && dialog.rename_id.is_none() {
-                        ui.checkbox(&mut dialog.smart, "Smart Collection");
-                    }
+                    let enter = dialog.show_name_or_confirmation(ui);
                     if dialog.smart {
-                        if dialog.editing_id.is_some() {
+                        if dialog.editing_id.is_some() || dialog.conversion.is_some() {
                             fieldset::show(ui, "Rules", |ui| dialog.rules.show(ui));
                         } else {
                             dialog.rules.show(ui);
@@ -3025,12 +3136,21 @@ impl App {
                     }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        cancel |= ui.button("Cancel").clicked();
-                        let valid = !dialog.name.trim().is_empty();
+                        let cancel_button = ui.button("Cancel");
+                        if let Some(conversion) = &mut dialog.conversion {
+                            if conversion.focus_cancel {
+                                cancel_button.request_focus();
+                                conversion.focus_cancel = false;
+                            }
+                        }
+                        cancel |= cancel_button.clicked();
+                        let valid = dialog.conversion.is_some() || !dialog.name.trim().is_empty();
                         submit = ui
                             .add_enabled(
                                 valid,
-                                egui::Button::new(if dialog.rename_id.is_some() {
+                                egui::Button::new(if dialog.conversion.is_some() {
+                                    "Convert"
+                                } else if dialog.rename_id.is_some() {
                                     "Rename"
                                 } else if dialog.editing_id.is_some() {
                                     "Save"
@@ -3045,7 +3165,9 @@ impl App {
                 if dialog.pending {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(if dialog.rename_id.is_some() {
+                        ui.label(if dialog.conversion.is_some() {
+                            "Converting Collection…"
+                        } else if dialog.rename_id.is_some() {
                             "Renaming collection…"
                         } else if dialog.editing_id.is_some() {
                             "Saving collection…"
@@ -3060,7 +3182,9 @@ impl App {
             self.set_menu_enabled(self.worker.is_none());
         } else if submit && !dialog.pending {
             let mut params = Params::new();
-            if let Some(id) = dialog.rename_id {
+            if let Some(conversion) = &dialog.conversion {
+                params = conversion.params.clone();
+            } else if let Some(id) = dialog.rename_id {
                 params
                     .set("action", "rename")
                     .set("id", id.to_string())
@@ -3172,7 +3296,7 @@ impl App {
             self.open_preview(id);
         }
         let ctx = &response.ctx;
-        let keyboard_open = asset_menu_requested(ui, response);
+        let keyboard_open = context_menu_requested(ui, response);
         let open_menu = keyboard_open || response.secondary_clicked();
         // egui may pick the nearest widget when a press lands in a narrow gap.
         // An asset drag must start inside its cell; gaps belong to rectangle selection.
@@ -4142,8 +4266,8 @@ fn draw_tile(
     img_rect
 }
 
-/// Advertise the asset menu and handle non-pointer requests at the asset itself.
-fn asset_menu_requested(ui: &egui::Ui, response: &egui::Response) -> bool {
+/// Advertise context menus and handle non-pointer requests at the focused row or tile.
+fn context_menu_requested(ui: &egui::Ui, response: &egui::Response) -> bool {
     let ctx = &response.ctx;
     ctx.accesskit_node_builder(response.id, |node| {
         node.set_has_popup(egui::accesskit::HasPopup::Menu);

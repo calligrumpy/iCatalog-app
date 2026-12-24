@@ -521,3 +521,165 @@ fn migration_from_v5_preserves_manual_membership_and_asset_identity() {
     drop(c);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn conversion_keeps_identity_and_freezes_the_complete_grouped_match_set() {
+    let c = fixture();
+    let id = c.insert_collection("Album").unwrap();
+    let other = c.insert_collection("Album").unwrap();
+    c.add_to_collection(id, 2).unwrap();
+    c.add_to_collection(other, 2).unwrap();
+    let before = c.collection(id).unwrap().unwrap();
+    let generation = c.generation().unwrap();
+    let rules = SmartRules::from_json(r#"{"any":[{"all":[{"field":"keyword","value":"Keep"},{"field":"min-rating","value":5}]},{"field":"text","value":"Three"}]}"#).unwrap();
+    c.convert_to_smart(id, &rules).unwrap();
+    let smart = c.collection(id).unwrap().unwrap();
+    assert_eq!(smart.uid, before.uid);
+    assert_eq!(smart.name, before.name);
+    assert!(smart.revision > before.revision);
+    assert!(c.generation().unwrap() > generation);
+    assert_eq!(smart.rules.as_ref(), Some(&rules));
+    assert_eq!(c.collection_assets(id).unwrap(), [1, 3]);
+    assert!(c.add_to_collection(id, 2).is_err());
+    assert_eq!(c.asset_collection_ids(2).unwrap(), [other]);
+    c.connection()
+        .execute("UPDATE annotation SET rating=5 WHERE asset_id=2", [])
+        .unwrap();
+    assert_eq!(c.count_smart_matches(&rules).unwrap(), 3);
+    let generation = c.generation().unwrap();
+    assert_eq!(c.convert_to_manual(id).unwrap(), 3);
+    let manual = c.collection(id).unwrap().unwrap();
+    assert_eq!(manual.uid, before.uid);
+    assert_eq!(manual.name, before.name);
+    assert!(manual.revision > smart.revision);
+    assert!(c.generation().unwrap() > generation);
+    assert!(manual.rules.is_none());
+    assert_eq!(c.collection_tombstone_revision(&manual.uid).unwrap(), None);
+    c.connection()
+        .execute("UPDATE annotation SET rating=0", [])
+        .unwrap();
+    assert_eq!(c.collection_assets(id).unwrap(), [1, 2, 3]);
+    c.remove_from_collection(id, 2).unwrap();
+    assert_eq!(c.collection_assets(id).unwrap(), [1, 3]);
+    assert_eq!(c.collection_assets(other).unwrap(), [2]);
+    assert_eq!(c.asset(2).unwrap().unwrap().name, "Two.nef");
+}
+
+#[test]
+fn conversions_roll_back_removed_members_rules_and_counters_on_write_failure() {
+    let c = fixture();
+    let id = c.insert_collection("Draft").unwrap();
+    c.add_to_collection(id, 2).unwrap();
+    let rules = SmartRules {
+        format: Some("jpeg".into()),
+        ..Default::default()
+    };
+    let before = c.collection_states().unwrap();
+    let generation = c.generation().unwrap();
+    c.connection()
+        .execute_batch(
+            "CREATE TRIGGER stop_rule BEFORE INSERT ON smart_rule_node
+        WHEN NEW.ordinal=1 BEGIN SELECT RAISE(ABORT,'stop rule'); END;",
+        )
+        .unwrap();
+    assert!(c.convert_to_smart(id, &rules).is_err());
+    assert_eq!(c.collection_states().unwrap(), before);
+    assert_eq!(c.generation().unwrap(), generation);
+    assert!(c.connection().is_autocommit());
+    c.connection()
+        .execute_batch("DROP TRIGGER stop_rule")
+        .unwrap();
+    c.convert_to_smart(id, &rules).unwrap();
+    let before = c.collection_states().unwrap();
+    let generation = c.generation().unwrap();
+    c.connection()
+        .execute_batch(
+            "CREATE TRIGGER stop_member BEFORE INSERT ON collection_asset
+        WHEN NEW.asset_id=3 BEGIN SELECT RAISE(FAIL,'stop member'); END;",
+        )
+        .unwrap();
+    assert!(c.convert_to_manual(id).is_err());
+    assert_eq!(c.collection_states().unwrap(), before);
+    assert_eq!(c.generation().unwrap(), generation);
+    assert_eq!(c.collection_assets(id).unwrap(), [1, 3]);
+    assert!(c.connection().is_autocommit());
+}
+
+#[test]
+fn conversion_handles_empty_sets_and_more_than_one_desktop_page() {
+    let c = fixture();
+    let id = c.insert_collection("Large").unwrap();
+    let rules = SmartRules {
+        format: Some("PNG".into()),
+        ..Default::default()
+    };
+    c.convert_to_smart(id, &rules).unwrap();
+    assert_eq!(c.convert_to_manual(id).unwrap(), 0);
+    assert!(c.collection_assets(id).unwrap().is_empty());
+    c.convert_to_smart(id, &rules).unwrap();
+    c.connection().execute_batch("WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<1025)
+        INSERT INTO asset(uid,name,path,format) SELECT 'png-'||i,i||'.png','/synthetic/'||i,'PNG' FROM seq").unwrap();
+    let expected = c.collection_assets(id).unwrap();
+    assert_eq!(c.convert_to_manual(id).unwrap(), 1025);
+    assert_eq!(c.collection_assets(id).unwrap(), expected);
+}
+
+#[test]
+fn conversion_refuses_hidden_manual_members_in_a_damaged_smart_collection() {
+    let c = fixture();
+    let id = smart(
+        &c,
+        SmartRules {
+            format: Some("JPEG".into()),
+            ..Default::default()
+        },
+    );
+    c.connection()
+        .execute_batch("DROP TRIGGER smart_no_manual_members")
+        .unwrap();
+    c.connection()
+        .execute("INSERT INTO collection_asset VALUES(?1,2)", [id])
+        .unwrap();
+    let before = c.collection(id).unwrap();
+    let generation = c.generation().unwrap();
+    assert_eq!(c.collection_assets(id).unwrap(), [1, 3]);
+    let mut incoming = c.collection_states().unwrap().remove(0);
+    incoming.rules = None;
+    incoming.name = "Remote".into();
+    assert!(c.apply_collection_state(&incoming).is_err());
+    assert!(c.convert_to_manual(id).is_err());
+    assert_eq!(c.collection(id).unwrap(), before);
+    assert_eq!(c.generation().unwrap(), generation);
+    let member = c
+        .connection()
+        .query_row(
+            "SELECT asset_id FROM collection_asset WHERE collection_id=?1",
+            [id],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap();
+    assert_eq!(member, 2);
+}
+
+#[test]
+fn conversion_preserves_orphaned_rule_nodes_for_repair() {
+    let c = fixture();
+    let id = c.insert_collection("Manual").unwrap();
+    c.add_to_collection(id, 1).unwrap();
+    c.connection()
+        .execute_batch(
+            "PRAGMA foreign_keys=OFF;
+        INSERT INTO smart_rule_node(collection_id,ordinal,kind) VALUES(1,0,0);
+        PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+    let generation = c.generation().unwrap();
+    let rules = SmartRules {
+        text: Some("Two".into()),
+        ..Default::default()
+    };
+    assert!(c.convert_to_smart(id, &rules).is_err());
+    assert_eq!(c.collection_assets(id).unwrap(), [1]);
+    assert_eq!(c.generation().unwrap(), generation);
+    assert!(c.smart_rules(id).unwrap().is_none());
+}

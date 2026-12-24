@@ -2208,3 +2208,59 @@ fn conflict_server_changed() {
     assert_eq!(stored.url, "http://127.0.0.1:1");
     assert!(!stored.check_on_open);
 }
+
+#[test]
+fn conversion_conflicts_offer_complete_rules_or_membership() {
+    for local_smart in [false, true] {
+        let fixture = Fixture::new();
+        let mut server_ctx = Context::open_existing(fixture.path()).unwrap();
+        let id = server_ctx.catalog().insert_collection("Trip").unwrap();
+        let url = server(fixture.path());
+        let mut h = fixture.harness([800.0, 600.0]);
+        connect(&mut h, &url, fixture.dir.path().join("conversion.sqlite"));
+        h.get_by_label("Close").click();
+        settle(&mut h);
+        let mut convert = Params::new();
+        convert
+            .set("action", "convert-smart")
+            .set("id", id.to_string())
+            .set("min-rating", "4");
+        let mut add = Params::new();
+        add.set("action", "add")
+            .set("id", id.to_string())
+            .set("asset", "1");
+        let (local, remote) = if local_smart {
+            (&convert, &add)
+        } else {
+            (&add, &convert)
+        };
+        h.state_mut().run_command("collection", local);
+        settle(&mut h);
+        dispatch_guarded(&mut server_ctx, "collection", remote).unwrap();
+        sync_now(&mut h);
+        let (local_label, server_label) = if local_smart {
+            ("Keep your Smart rules", "Keep server manual membership")
+        } else {
+            ("Keep your manual membership", "Keep server Smart rules")
+        };
+        assert!(h.get_by_label(server_label).rect().is_positive());
+        assert!(h.query_by_label("Combine both lists for type").is_none());
+        assert!(h.query_by_label("Combine both lists for members").is_none());
+        h.get_by_label(local_label).focus();
+        settle(&mut h);
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        h.get_by_label("Apply choices and sync").focus();
+        settle(&mut h);
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert!(h.state().conflict_dialog.is_none(), "{}", h.state().status);
+        for catalog in [server_ctx.catalog(), h.state().ctx.catalog()] {
+            assert_eq!(catalog.smart_rules(id).unwrap().is_some(), local_smart);
+            assert_eq!(
+                catalog.collection_assets(id).unwrap(),
+                if local_smart { vec![] } else { vec![1] }
+            );
+        }
+    }
+}

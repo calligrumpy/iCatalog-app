@@ -3589,6 +3589,23 @@ fn visual_snapshots() {
     collections_light
         .snapshot_options("catalogue-collections-light", &linux_pixel_rounding_options);
     results.extend(collections_light.take_snapshot_results());
+    collections_light
+        .get_by_label("Favourites")
+        .click_secondary();
+    settle(&mut collections_light);
+    collections_light
+        .get_by_label("Convert to Smart Collection…")
+        .click();
+    settle(&mut collections_light);
+    ensure_smart_rule(&mut collections_light, "Format");
+    collections_light.get_by_label("Format").click();
+    collections_light.run_steps(2);
+    collections_light.get_by_label("Format").type_text("BMP");
+    settle(&mut collections_light);
+    collections_light.event(egui::Event::PointerGone);
+    collections_light.run();
+    collections_light.snapshot("catalogue-convert-smart");
+    results.extend(collections_light.take_snapshot_results());
     collections.get_by_label("New Collection…").click();
     settle(&mut collections);
     collections.get_by_label("Name").type_text("Summer holiday");
@@ -3921,6 +3938,18 @@ fn visual_snapshots() {
     smart.run();
     smart.snapshot("catalogue-rename-collection");
     results.extend(smart.take_snapshot_results());
+
+    let mut manual = smart_fixture.harness([800.0, 600.0]);
+    manual
+        .get_by_label("Highly rated (Smart)")
+        .click_secondary();
+    settle(&mut manual);
+    manual.get_by_label("Convert to Manual Collection…").click();
+    settle(&mut manual);
+    manual.event(egui::Event::PointerGone);
+    manual.run();
+    manual.snapshot("catalogue-convert-manual");
+    results.extend(manual.take_snapshot_results());
 
     let grouped_fixture = Fixture::new();
     let grouped_ctx = open_catalogue(&grouped_fixture.path()).unwrap();

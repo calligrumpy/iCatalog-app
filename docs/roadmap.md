@@ -42,7 +42,13 @@ Desktop asset context menus can open an accessible original in the system defaul
 - **D99 sync safety workflow** — *landed:* catalogue-ID-bound `.sync.toml` preferences with opt-in check-on-open and optional token/CA path remembering; local recovery inspection before server checks; explicit Sync now/Browse read-only choice; durable required-sync latch; byte-counted progress; typed `sync-check`/`sync-resolve`; and field-level conflict choices with transactional Apply and immediate retry. Companion SQLite journal records conflict drafts/choices and staged replacement identity/digest so interrupted recovery can verify before install. Resolver sessions return bounded pages (maximum 200), readable names, changed local/server fields and shared fields; `show`/`choose`/`apply` require the current session ID. Each changed choice returns a new ID covering all pages (D184). `list` reports interrupted recovery phase; `recover` explicitly resumes a verified `snapshot_ready` stage without retrying the network transfer. Desktop routes phases to Resume interrupted sync, Sync now, or Apply saved choices and sync. Token contents are never persisted; no schema/protocol change or deployment. `task ci`, `task ui:visual`, native macOS `task ui:smoke` and independent recovery review passed. D151 adds recovery for offline annotation drafts on server-deleted assets. The resolver requires an explicit server deletion choice, and the backup retains the draft. Details: `docs/sync.md`.
 - **Media breadth (D8/D17/D104/D105)** — *landed:* EXIF-oriented raster/RAW thumbnails, XMP first-ingest seeding, extraction-first Craft media adapters and basic RAW conversion fallback. PSD/PSB, KRA/ORA, Affinity, PDF/Illustrator/EPS and saved PhotoCraft/VectorCraft renditions share Import/Update/Generate. [Coverage and limits](media-support.md). *Open:* other D103 families/variants; sidecar `.xmp`; HEIC/AVIF; video; broader camera fixtures; browser qualification and representative media-library benchmarks. Interactive RAW editing remains out of scope.
 
-Smart Collections (D35/D117) are implemented in the catalogue, engine/CLI and desktop: bounded All (AND)/Any (OR) groups across format, capture dates, camera/lens, rating/category, keyword and filename/path text. Rules and groups can be added, removed and nested; repeated fields are supported. Format lists (D109) remain alternatives within one rule. Schema v9 migrates existing rules to equivalent All groups. Live previews, membership/counts and mixed collection unions use one matcher. CLI `--rules-json` and `rules --output json` provide grouped input/export; legacy field flags retain AND behavior. Sync uses a distinct grouped-rule record and preserves old baselines. Manual-to-Smart conversion and NOT are not included.
+Smart Collections (D35/D117) are implemented in the catalogue, engine/CLI and desktop: bounded All (AND)/Any (OR) groups across format, capture dates, camera/lens, rating/category, keyword and filename/path text. Rules and groups can be added, removed and nested; repeated fields are supported. Format lists (D109) remain alternatives within one rule. Schema v9 migrates existing rules to equivalent All groups. Live previews, membership/counts and mixed collection unions use one matcher. CLI `--rules-json` and `rules --output json` provide grouped input/export; legacy field flags retain AND behavior. Sync uses a distinct grouped-rule record and preserves old baselines. NOT remains outside the rule editor.
+
+**Collection conversion (D231)** works in the CLI and desktop. Manual
+Collections can adopt live rules. Smart Collections can save their current
+catalogue-wide matches as manual members. Both actions keep the name and UID.
+Sync resolves differences in kind by choosing one complete definition.
+See [Collection workflows](development.md#manual-and-smart-collections).
 
 Smart Collection previews (D37) show a live catalogue-wide match count and readable grouped AND/OR summary in Create/Edit Rules before saving. The CLI opens the catalogue read-only for `collection preview-smart`, leaving pending migrations and generation untouched. Background previews debounce typing, discard stale results and report invalid rules/read errors; long summaries scroll while fields and buttons remain visible in 800×600 windows. D117 adds the grouped storage and sync representation.
 
@@ -173,7 +179,7 @@ margin; panel content insets and docking resize handles remain.
 
 ## 4. Next
 
-Close the remaining M2/M3 gaps, including manual/Smart Collection conversion. Legacy
+Close the remaining M2/M3 gaps listed below. Legacy
 catalogue import remains deprioritised. Install `wasm32-unknown-unknown` if
 needed and run the first wasm check before claiming browser compatibility.
 
@@ -191,7 +197,7 @@ these remaining tasks.
 - Media: sidecar XMP, HEIC/AVIF, video and broader D105 coverage/fixtures. Remaining creative-document families are listed below.
 - Validation: representative media-library benchmarks, native Windows/Linux GUI interaction and self-hosted native workflow execution. D121 native build/package qualification is complete.
 - Distribution: container registry publication, macOS Developer ID signing/notarization and Windows publisher signing.
-- Sync: automatic background sync; manual/Smart Collection conversion; automatic GUI preview fetching and external preview garbage collection; share-file mode vs a mandatory service. D125 completes replica-originated Collection deletion.
+- Sync: automatic background sync; automatic GUI preview fetching and external preview garbage collection; share-file mode vs a mandatory service. D125 completes replica-originated Collection deletion.
 - cargo-deny. `ATTRIBUTION.md` records the patched HTTP dependency (D98), Craft libraries/forks and embedded font/profile notices (D105).
 - `xtask` (`layers`, `ci`).
 - Browser: install `wasm32-unknown-unknown` if needed, run the first wasm check, decide local SQLite storage and build/qualify the shared egui browser client.

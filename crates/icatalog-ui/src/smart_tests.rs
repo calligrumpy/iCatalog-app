@@ -932,3 +932,201 @@ fn nested_groups_repeated_keywords_and_removal_use_real_controls() {
     settle(&mut h);
     assert_eq!(c.catalog().collection_assets(1).unwrap(), vec![1, 2]);
 }
+
+#[test]
+fn conversion_reuses_the_editor_and_freezes_unfiltered_matches() {
+    for (theme, scale) in [
+        (egui::Theme::Dark, 1.0),
+        (egui::Theme::Light, 1.5),
+        (egui::Theme::Dark, 2.0),
+    ] {
+        let fixture = Fixture::new();
+        let c = open_catalogue(&fixture.path()).unwrap();
+        let catalog = c.catalog();
+        let id = catalog.insert_collection("Trip").unwrap();
+        catalog.add_to_collection(id, 3).unwrap();
+        let uid = catalog.collection(id).unwrap().unwrap().uid;
+        let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
+        h.get_by_label("Trip").click();
+        settle(&mut h);
+        h.get_by_label("Trip").focus();
+        h.run_steps(3);
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
+        h.run_steps(4);
+        navigate_to(
+            &mut h,
+            egui::Key::ArrowDown,
+            "Convert to Smart Collection…",
+            egui::Role::Button,
+        );
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert!(h.get_by_label("Cancel").is_focused());
+        assert!(h.query_by_label("Name").is_none());
+        assert!(h.query_by_label("Smart Collection").is_none());
+        replace_rule(&mut h, "Filename or Path Contains", "Photos");
+        settle(&mut h);
+        assert!(h.query_by_label("2 matching items").is_some());
+        assert_eq!(catalog.collection_assets(id).unwrap(), vec![3]);
+        let button = h.get_by_label("Convert");
+        assert!(button.rect().bottom() < 600.0);
+        button.click();
+        settle(&mut h);
+        assert!(
+            h.state().create_collection.is_none(),
+            "{}",
+            h.state().status
+        );
+        assert_eq!(h.state().folder_sel, FolderSelection::Collections(vec![id]));
+        assert_eq!(h.state().collection_counts.get(&id), Some(&2));
+        assert_eq!(catalog.collection_assets(id).unwrap(), vec![1, 2]);
+        assert_eq!(catalog.collection(id).unwrap().unwrap().uid, uid);
+
+        h.get_by_label("Search name or path").click();
+        h.run_steps(2);
+        h.get_by_label("Search name or path").type_text("Blue");
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert_eq!(h.state().assets.len(), 1);
+        h.get_by_label("Trip (Smart)").click_secondary();
+        settle(&mut h);
+        h.get_by_label("Convert to Manual Collection…").click();
+        settle(&mut h);
+        assert!(h.get_by_label("Cancel").is_focused());
+        assert!(h.query_by_label("Replace the rules with 2 current matches from the whole catalogue, regardless of search or filters?").is_some());
+        h.get_by_label("Convert").focus();
+        h.run_steps(3);
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert!(
+            h.state().create_collection.is_none(),
+            "{}",
+            h.state().status
+        );
+        assert_eq!(h.state().folder_sel, FolderSelection::Collections(vec![id]));
+        assert_eq!(h.state().assets.len(), 1);
+        let manual = catalog.collection(id).unwrap().unwrap();
+        assert_eq!(manual.uid, uid);
+        assert_eq!(manual.name, "Trip");
+        assert!(manual.rules.is_none());
+        assert_eq!(catalog.collection_assets(id).unwrap(), vec![1, 2]);
+    }
+}
+
+#[test]
+fn conversion_preserves_a_rule_draft_after_changed_manual_membership_or_id_reuse() {
+    for replace in [false, true] {
+        let fixture = Fixture::new();
+        let c = open_catalogue(&fixture.path()).unwrap();
+        let catalog = c.catalog();
+        let id = catalog.insert_collection("Trip").unwrap();
+        let mut h = fixture.harness([800.0, 600.0]);
+        h.get_by_label("Trip").click_secondary();
+        settle(&mut h);
+        h.get_by_label("Convert to Smart Collection…").click();
+        settle(&mut h);
+        replace_rule(&mut h, "Format", "BMP");
+        settle(&mut h);
+        if replace {
+            catalog.delete_collection(id).unwrap();
+            assert_eq!(catalog.insert_collection("Trip").unwrap(), id);
+        } else {
+            catalog.add_to_collection(id, 3).unwrap();
+        }
+        let before = catalog.collection_states().unwrap();
+        h.get_by_label("Convert").click();
+        settle(&mut h);
+        assert_eq!(catalog.collection_states().unwrap(), before);
+        assert!(h
+            .state()
+            .create_collection
+            .as_ref()
+            .unwrap()
+            .error
+            .is_some());
+        assert_eq!(h.get_by_label("Format").value().as_deref(), Some("BMP"));
+        h.key_press(egui::Key::Escape);
+        settle(&mut h);
+        assert!(h.state().create_collection.is_none());
+    }
+}
+
+#[test]
+fn manual_conversion_rejects_different_matches_with_the_same_count() {
+    let fixture = Fixture::new();
+    let c = open_catalogue(&fixture.path()).unwrap();
+    let catalog = c.catalog();
+    let id = catalog.insert_collection("Trip").unwrap();
+    catalog
+        .set_smart_rules(
+            id,
+            &icatalog_catalog::SmartRules {
+                min_rating: Some(4),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    catalog
+        .connection()
+        .execute_batch("INSERT INTO annotation(asset_id,rating) VALUES (1,5),(2,1)")
+        .unwrap();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.get_by_label("Trip (Smart)").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Convert to Manual Collection…").click();
+    settle(&mut h);
+    assert_eq!(catalog.collection_assets(id).unwrap(), vec![1]);
+    catalog
+        .connection()
+        .execute_batch("UPDATE annotation SET rating = 6 - rating")
+        .unwrap();
+    h.get_by_label("Convert").click();
+    settle(&mut h);
+    assert!(h
+        .state()
+        .create_collection
+        .as_ref()
+        .unwrap()
+        .error
+        .is_some());
+    assert!(catalog.smart_rules(id).unwrap().is_some());
+    assert_eq!(catalog.collection_assets(id).unwrap(), vec![2]);
+    h.get_by_label("Cancel").click();
+    settle(&mut h);
+    h.get_by_label("Trip (Smart)").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Convert to Manual Collection…").click();
+    settle(&mut h);
+    h.get_by_label("Convert").click();
+    settle(&mut h);
+    assert!(catalog.smart_rules(id).unwrap().is_none());
+    assert_eq!(catalog.collection_assets(id).unwrap(), vec![2]);
+}
+
+#[test]
+fn conversion_is_disabled_while_read_only_or_busy() {
+    let fixture = Fixture::new();
+    let c = open_catalogue(&fixture.path()).unwrap();
+    c.catalog().insert_collection("Album").unwrap();
+    for busy in [false, true] {
+        let mut h = fixture.harness([800.0, 600.0]);
+        settle(&mut h);
+        let (release, receiver) = std::sync::mpsc::channel();
+        if busy {
+            h.state_mut().worker = Some(worker::Worker::blocked_for_test(receiver));
+        } else {
+            h.state_mut().set_read_only(true);
+        }
+        h.get_by_label("Album").click_secondary();
+        h.run_steps(5);
+        let button = h.get_by_label("Convert to Smart Collection…");
+        assert!(button.accesskit_node().is_disabled());
+        button.click();
+        h.run_steps(3);
+        assert!(h.state().create_collection.is_none());
+        if busy {
+            release.send(()).unwrap();
+            settle(&mut h);
+        }
+    }
+}

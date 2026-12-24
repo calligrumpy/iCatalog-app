@@ -301,37 +301,109 @@ pub(crate) fn legacy_read_view(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+// Bind the same bounded rule tree for a live preview and for materialising
+// manual membership after the stored rules have been removed.
+fn smart_match_cte(rules: &SmartRules) -> Result<(String, Vec<Value>)> {
+    let expr = rules.canonical_expr()?;
+    let nodes = flatten(&expr)?;
+    let mut values = Vec::<Value>::new();
+    for n in &nodes {
+        values.extend([
+            Value::Integer(0),
+            Value::Integer(n.ordinal as i64),
+            n.parent
+                .map(|v| Value::Integer(v as i64))
+                .unwrap_or(Value::Null),
+            Value::Integer(n.kind),
+            n.predicate
+                .as_ref()
+                .map(|p| Value::Text(p.field().into()))
+                .unwrap_or(Value::Null),
+            n.predicate
+                .as_ref()
+                .and_then(SmartPredicate::text)
+                .map(|v| Value::Text(v.into()))
+                .unwrap_or(Value::Null),
+            n.predicate
+                .as_ref()
+                .and_then(SmartPredicate::number)
+                .map(Value::Integer)
+                .unwrap_or(Value::Null),
+        ]);
+    }
+    let marks = vec!["(?,?,?,?,?,?,?)"; nodes.len()].join(",");
+    Ok((format!("WITH smart_rule_node(collection_id,ordinal,parent,kind,field,text_value,int_value) AS (VALUES {marks}), sc(collection_id) AS (VALUES (0))"), values))
+}
+
 impl Catalog {
     pub fn count_smart_matches(&self, rules: &SmartRules) -> Result<i64> {
-        let expr = rules.canonical_expr()?;
-        let nodes = flatten(&expr)?;
-        let mut values = Vec::<Value>::new();
-        for n in &nodes {
-            values.extend([
-                Value::Integer(0),
-                Value::Integer(n.ordinal as i64),
-                n.parent
-                    .map(|v| Value::Integer(v as i64))
-                    .unwrap_or(Value::Null),
-                Value::Integer(n.kind),
-                n.predicate
-                    .as_ref()
-                    .map(|p| Value::Text(p.field().into()))
-                    .unwrap_or(Value::Null),
-                n.predicate
-                    .as_ref()
-                    .and_then(SmartPredicate::text)
-                    .map(|v| Value::Text(v.into()))
-                    .unwrap_or(Value::Null),
-                n.predicate
-                    .as_ref()
-                    .and_then(SmartPredicate::number)
-                    .map(Value::Integer)
-                    .unwrap_or(Value::Null),
-            ]);
+        let (cte, values) = smart_match_cte(rules)?;
+        Ok(self.conn.query_row(
+            &format!("{cte} SELECT count(*) FROM asset CROSS JOIN sc WHERE {SMART_MATCH}"),
+            rusqlite::params_from_iter(values),
+            |row| row.get(0),
+        )?)
+    }
+
+    // Never expose or discard hidden rows from a damaged catalogue. Apply
+    // the same check before accepting a complete definition during sync.
+    pub(crate) fn check_collection_storage(&self, id: i64) -> Result<()> {
+        let inconsistent = self.conn.query_row(
+            "SELECT CASE WHEN EXISTS(SELECT 1 FROM smart_collection WHERE collection_id=?1)
+             THEN EXISTS(SELECT 1 FROM collection_asset WHERE collection_id=?1)
+             ELSE EXISTS(SELECT 1 FROM smart_rule_node WHERE collection_id=?1) END",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if inconsistent {
+            return Err(CatalogError::InvalidQuery(
+                "Collection contains conflicting membership or rule data. Repair it before converting.",
+            ));
         }
-        let marks = vec!["(?,?,?,?,?,?,?)"; nodes.len()].join(",");
-        Ok(self.conn.query_row(&format!("WITH smart_rule_node(collection_id,ordinal,parent,kind,field,text_value,int_value) AS (VALUES {marks}), sc(collection_id) AS (VALUES (0)) SELECT count(*) FROM asset CROSS JOIN sc WHERE {SMART_MATCH}"), rusqlite::params_from_iter(values), |row| row.get(0))?)
+        Ok(())
+    }
+
+    /// Replace explicit membership with validated rules without changing the
+    /// Collection row. Never silently replace an existing Smart definition.
+    pub fn convert_to_smart(&self, id: i64, rules: &SmartRules) -> Result<()> {
+        let nodes = flatten(&rules.canonical_expr()?)?;
+        self.with_smart_savepoint(|| {
+            let collection = self
+                .collection(id)?
+                .ok_or(CatalogError::InvalidQuery("no such Collection"))?;
+            if collection.rules.is_some() {
+                return Err(CatalogError::InvalidQuery(
+                    "this Collection is already Smart",
+                ));
+            }
+            self.check_collection_storage(id)?;
+            self.conn
+                .execute("DELETE FROM collection_asset WHERE collection_id=?1", [id])?;
+            self.write_smart_nodes(id, nodes)
+        })
+    }
+
+    /// Freeze the current catalogue-wide match set. SQLite streams the result
+    /// into the membership table without building a list of asset IDs in Rust.
+    pub fn convert_to_manual(&self, id: i64) -> Result<usize> {
+        self.with_smart_savepoint(|| {
+            let rules = self
+                .smart_rules(id)?
+                .ok_or(CatalogError::InvalidQuery("expected a Smart Collection"))?;
+            self.check_collection_storage(id)?;
+            let (cte, mut values) = smart_match_cte(&rules)?;
+            values.push(Value::Integer(id));
+            // The mutual exclusion triggers require removing the Smart row first.
+            self.conn
+                .execute("DELETE FROM smart_collection WHERE collection_id=?1", [id])?;
+            Ok(self.conn.execute(
+                &format!(
+                    "{cte} INSERT INTO collection_asset(collection_id,asset_id)
+                    SELECT ?, asset.id FROM asset CROSS JOIN sc WHERE {SMART_MATCH}"
+                ),
+                rusqlite::params_from_iter(values),
+            )?)
+        })
     }
 
     pub fn smart_rules(&self, id: i64) -> Result<Option<SmartRules>> {
@@ -375,39 +447,41 @@ impl Catalog {
             }
         }
         let nodes = flatten(&expr)?;
+        self.with_smart_savepoint(|| self.write_smart_nodes(id, nodes))
+    }
+
+    fn write_smart_nodes(&self, id: i64, nodes: Vec<Node>) -> Result<()> {
+        self.conn.execute("INSERT INTO smart_collection(collection_id) VALUES(?1) ON CONFLICT(collection_id) DO NOTHING", [id])?;
+        self.conn
+            .execute("DELETE FROM smart_rule_node WHERE collection_id=?1", [id])?;
+        let mut statement = self.conn.prepare("INSERT INTO smart_rule_node(collection_id,ordinal,parent,kind,field,text_value,int_value) VALUES(?1,?2,?3,?4,?5,?6,?7)")?;
+        for n in nodes {
+            statement.execute(params![
+                id,
+                n.ordinal as i64,
+                n.parent.map(|v| v as i64),
+                n.kind,
+                n.predicate.as_ref().map(SmartPredicate::field),
+                n.predicate.as_ref().and_then(SmartPredicate::text),
+                n.predicate.as_ref().and_then(SmartPredicate::number)
+            ])?;
+        }
+        Ok(())
+    }
+
+    fn with_smart_savepoint<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
         self.conn
             .execute_batch("SAVEPOINT icatalog_set_smart_rules")?;
-        let result = (|| -> Result<()> {
-            self.conn.execute("INSERT INTO smart_collection(collection_id) VALUES(?1) ON CONFLICT(collection_id) DO NOTHING", [id])?;
+        let result = run().and_then(|value| {
             self.conn
-                .execute("DELETE FROM smart_rule_node WHERE collection_id=?1", [id])?;
-            let mut statement = self.conn.prepare("INSERT INTO smart_rule_node(collection_id,ordinal,parent,kind,field,text_value,int_value) VALUES(?1,?2,?3,?4,?5,?6,?7)")?;
-            for n in nodes {
-                statement.execute(params![
-                    id,
-                    n.ordinal as i64,
-                    n.parent.map(|v| v as i64),
-                    n.kind,
-                    n.predicate.as_ref().map(SmartPredicate::field),
-                    n.predicate.as_ref().and_then(SmartPredicate::text),
-                    n.predicate.as_ref().and_then(SmartPredicate::number)
-                ])?;
-            }
-            Ok(())
-        })();
-        if let Err(error) = result {
+                .execute_batch("RELEASE icatalog_set_smart_rules")?;
+            Ok(value)
+        });
+        if result.is_err() && !self.conn.is_autocommit() {
             self.conn.execute_batch(
                 "ROLLBACK TO icatalog_set_smart_rules; RELEASE icatalog_set_smart_rules",
             )?;
-            return Err(error);
         }
-        // RELEASE can fail (for example on a full disk); retain rollback ability.
-        if let Err(error) = self.conn.execute_batch("RELEASE icatalog_set_smart_rules") {
-            let _ = self.conn.execute_batch(
-                "ROLLBACK TO icatalog_set_smart_rules; RELEASE icatalog_set_smart_rules",
-            );
-            return Err(error.into());
-        }
-        Ok(())
+        result
     }
 }

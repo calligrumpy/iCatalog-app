@@ -431,7 +431,7 @@ This extends the existing read-only browsing query; the shell holds selection/ex
 
 The owner requested D20 and explicitly chose to sync Collection edits as well as annotations. Schema v7 implements server-authoritative media/metadata with user-edit deltas keyed by stable asset/Collection UIDs. Existing Collection UIDs derive deterministically from catalogue ID and numeric ID; new Collections use random 128-bit UIDs. Local numeric IDs are never wire identities.
 
-Choose whole-asset rating/label/keyword revisions and whole-Collection name/rule/manual-membership revisions. Compare-and-swap rejects stale entities while applying independent entities in the same atomic batch. Missing assets/members conflict. Already-present desired values are successful no-ops, making lost-response retries idempotent. Collection creation, rename, rules and membership sync; deletion and manual/Smart conversion remain unsupported. New keyword names are sent directly. Captions and other annotation text fields are not part of this upload surface.
+Choose whole-asset rating/label/keyword revisions and whole-Collection name/rule/manual-membership revisions. Compare-and-swap rejects stale entities while applying independent entities in the same atomic batch. Missing assets/members conflict. Already-present desired values are successful no-ops, making lost-response retries idempotent. The initial sync scope covered Collection creation, rename, rules and membership. D125 added deletion and D231 added conversion. New keyword names are sent directly. Captions and other annotation text fields are not part of this upload surface.
 
 A bounded user-state baseline lives inside the replica database. First v2 sync (including upgrade from D18/D19) downloads the server state and backs up the previous local copy without uploading unknown edits. Subsequent sync pushes pending edits before pulling; conflicts print stable keys and preserve drafts in a timestamped backup. Idle sync makes no upload or generation change. Baseline bookkeeping replaces the old best-effort fingerprint sidecar. Triggers advance generation on catalogue-data writes and track revisions transactionally; overflow aborts writes. Established replicas reject media-derived writes, while Collection and annotation editing remains available. `set_annotation` updates existing rows before trying an insert, so replica rating/label edits preserve server-owned annotation text without firing the insert guard. Desktop Import/Update controls follow those restrictions.
 
@@ -1784,9 +1784,9 @@ format remain; older peers reject the new schema or record. Conflict recovery
 offers an explicit choice between the local deletion and the server Collection,
 with the server type, complete bounded Smart rules or a labelled member preview
 visible before deciding. Recovery uses the existing durable journal and backup
-policy. Update server and clients together. Manual-to-Smart conversion,
-automatic background sync and incremental
-catalogue pulls remain separate work.
+policy. Update server and clients together. Incremental catalogue pulls
+(D162) and Collection conversion (D231) followed separately. Automatic
+background sync remains open.
 
 Validation: synthetic v9→v10 migration, rollback, missing-revision and cascade
 tests; malformed-wire/baseline tests; real HTTP deletion, lost-response retry,
@@ -2687,3 +2687,23 @@ could undo a deliberate deletion or drop unavailable members. When both
 sides already lack the UID, no draft needs resolution. Keep server revision
 checks, tombstones, the HTTP protocol and the catalogue schema unchanged.
 See [conflict recovery](sync.md#conflict-policy-and-retries).
+
+## D231 — Convert between manual and Smart Collections (2026-12-24)
+
+Keep the Collection row, name and UID. Converting to Smart replaces manual
+membership with explicit rules. Converting to manual replaces the rules
+with every match in the local catalogue at conversion time. The current
+search, folder and page never restrict the result. An empty result is valid.
+Each conversion is one transaction. Converting back cannot recover a prior
+list or rule definition.
+
+The desktop shows the effect before dispatch and binds both actions to the
+displayed UID and revision. Freezing a match set also checks the catalogue
+generation because a change to asset metadata can change the matches without
+changing the Collection revision or count.
+
+Use the existing revision-checked Collection upload. Send frozen asset UIDs
+even if the server would now evaluate the rules differently. When the two
+kinds differ, resolve the entire membership or rule tree together and allow
+the name to be chosen separately. Require a fresh review of older choices
+that treated kind and membership separately. See [sync](sync.md#conflict-policy-and-retries).

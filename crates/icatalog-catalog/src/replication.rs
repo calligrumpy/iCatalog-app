@@ -212,6 +212,7 @@ impl Catalog {
     pub fn apply_collection_state(&self, state: &CollectionState) -> Result<()> {
         let id = match self.collection_id_by_uid(&state.uid)? {
             Some(id) => {
+                self.check_collection_storage(id)?;
                 self.rename_collection(id, &state.name)?;
                 id
             }

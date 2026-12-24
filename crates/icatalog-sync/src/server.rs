@@ -579,8 +579,10 @@ pub fn apply_edits(ctx: &Context, id: &str, changes: &[Change]) -> Result<(i64, 
                     }
                 }
             }
-            let converted = matches!((&change.value, previous.map(|p| &p.value)), (Value::Collection(new), Some(Value::Collection(old))) if new.rules.is_some()!=old.rules.is_some());
-            if !matches || missing_member || converted {
+            // A conversion uses the same complete, revision-checked state as
+            // other Collection edits. Manual members are the replica's frozen
+            // selection, even if server annotations have changed since.
+            if !matches || missing_member {
                 conflicts.push(key);
                 continue;
             }

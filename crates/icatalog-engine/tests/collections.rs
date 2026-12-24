@@ -450,3 +450,104 @@ fn reviewed_replica_delete_checks_members_and_rules_before_writing_a_tombstone()
     }
     assert_eq!(ctx.catalog().collection_assets(1).unwrap(), vec![2]);
 }
+
+#[test]
+fn conversion_rechecks_the_selected_collection_and_the_reviewed_match_set() {
+    let mut ctx = Context::open_in_memory().unwrap();
+    init(&mut ctx);
+    run(&mut ctx, &[("action", "create"), ("name", "Album")]);
+    let original = ctx.catalog().collection(1).unwrap().unwrap();
+    let mut request = params(&[
+        ("action", "convert-smart"),
+        ("id", "1"),
+        ("text", "Two"),
+        ("expected-uid", &original.uid),
+        ("expected-revision", &original.revision.unwrap().to_string()),
+    ]);
+    // A second session could recreate the same name, row id and revision.
+    ctx.catalog().delete_collection(1).unwrap();
+    run(&mut ctx, &[("action", "create"), ("name", "Album")]);
+    let replacement = ctx.catalog().collection(1).unwrap().unwrap();
+    assert_eq!(replacement.revision, original.revision);
+    assert_ne!(replacement.uid, original.uid);
+    assert!(dispatch(&mut ctx, "collection", &request).is_err());
+    assert_eq!(ctx.catalog().collection(1).unwrap().unwrap(), replacement);
+    request.set("expected-uid", &replacement.uid);
+    run(&mut ctx, &[("action", "add"), ("id", "1"), ("asset", "1")]);
+    assert!(dispatch(&mut ctx, "collection", &request).is_err());
+    assert_eq!(ctx.catalog().collection_assets(1).unwrap(), [1]);
+    let manual = ctx.catalog().collection(1).unwrap().unwrap();
+    request.set("expected-revision", manual.revision.unwrap().to_string());
+    dispatch(&mut ctx, "collection", &request).unwrap();
+    let smart = ctx.catalog().collection(1).unwrap().unwrap();
+    let mut freeze = params(&[
+        ("action", "convert-manual"),
+        ("id", "1"),
+        ("expected-uid", &smart.uid),
+        ("expected-revision", &smart.revision.unwrap().to_string()),
+        (
+            "expected-generation",
+            &ctx.catalog().generation().unwrap().unwrap().to_string(),
+        ),
+    ]);
+    // The match count stays one but the matching asset changes.
+    ctx.catalog()
+        .connection()
+        .execute_batch(
+            "UPDATE asset SET name='Other.jpg',path='/other.jpg' WHERE id=2;
+         UPDATE asset SET name='Two.jpg' WHERE id=1;",
+        )
+        .unwrap();
+    let generation = ctx.catalog().generation().unwrap().unwrap();
+    assert!(dispatch(&mut ctx, "collection", &freeze).is_err());
+    assert_eq!(ctx.catalog().collection(1).unwrap(), Some(smart));
+    assert_eq!(ctx.catalog().generation().unwrap(), Some(generation));
+    freeze.set("expected-generation", generation.to_string());
+    dispatch(&mut ctx, "collection", &freeze).unwrap();
+    assert_eq!(ctx.catalog().collection_assets(1).unwrap(), [1]);
+    assert!(ctx.catalog().smart_rules(1).unwrap().is_none());
+}
+
+#[test]
+fn invalid_conversions_leave_members_and_rules_unchanged() {
+    let mut ctx = Context::open_in_memory().unwrap();
+    init(&mut ctx);
+    run(&mut ctx, &[("action", "create"), ("name", "Album")]);
+    run(&mut ctx, &[("action", "add"), ("id", "1"), ("asset", "1")]);
+    run(
+        &mut ctx,
+        &[
+            ("action", "create-smart"),
+            ("name", "Rated"),
+            ("min-rating", "3"),
+        ],
+    );
+    let before = ctx.catalog().collection_states().unwrap();
+    let generation = ctx.catalog().generation().unwrap();
+    for (action, id, extra) in [
+        ("convert-manual", "1", vec![]),
+        ("convert-manual", "2", vec![("text", "Two")]),
+        ("convert-manual", "2", vec![("expected-generation", "0")]),
+        ("convert-manual", "2", vec![("expected-revision", "-1")]),
+        ("convert-smart", "2", vec![("text", "One")]),
+        ("convert-smart", "1", vec![("min-rating", "6")]),
+        ("convert-smart", "1", vec![("rules-json", "{}")]),
+        ("convert-smart", "1", vec![]),
+        ("convert-smart", "1", vec![("name", "New"), ("text", "One")]),
+        (
+            "convert-smart",
+            "1",
+            vec![("text", "One"), ("expected-uid", "wrong")],
+        ),
+        ("convert-smart", "999", vec![("text", "One")]),
+    ] {
+        let mut request = params(&extra);
+        request.set("action", action).set("id", id);
+        assert!(
+            dispatch(&mut ctx, "collection", &request).is_err(),
+            "{request:?}"
+        );
+        assert_eq!(ctx.catalog().collection_states().unwrap(), before);
+        assert_eq!(ctx.catalog().generation().unwrap(), generation);
+    }
+}

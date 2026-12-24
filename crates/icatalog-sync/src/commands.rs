@@ -229,7 +229,7 @@ impl Command for SyncResolve {
                 name: "field",
                 required: false,
                 positional: false,
-                doc: "conflicting field name",
+                doc: "conflicting field name (type selects the complete Smart rules or manual membership)",
             },
             ParamSpec {
                 name: "choice",
@@ -329,7 +329,7 @@ impl Command for SyncResolve {
                         "combined is available only for keyword or manual membership sets".into(),
                     ));
                 }
-                let saved = crate::journal::choose(ctx, session, key, field, choice)?;
+                let saved = crate::journal::choose(ctx, session, key, choice_field(field), choice)?;
                 Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
                     ctx,
                     Some(&saved),
@@ -495,17 +495,12 @@ fn apply_reviewed_conflicts(
                 )
             })?;
             for conflict in changed_fields {
-                let choice = item
-                    .choices
-                    .iter()
-                    .find(|(field, _)| field == &conflict.field)
-                    .map(|(_, choice)| choice.as_str())
-                    .ok_or_else(|| {
-                        EngineError::Unsupported(format!(
-                            "choose a value for {} in {} before applying",
-                            conflict.field, item.key
-                        ))
-                    })?;
+                let choice = reviewed_choice(&item.choices, &conflict.field).ok_or_else(|| {
+                    EngineError::Unsupported(format!(
+                        "choose a value for {} in {} before applying",
+                        conflict.field, item.key
+                    ))
+                })?;
                 match &mut value {
                     RecoveryValue::Change(value) => {
                         apply_field_choice(value, &item.local, &conflict.field, choice)?;
@@ -575,8 +570,13 @@ fn apply_reviewed_conflicts(
                 .iter()
                 .any(|uid| !active.contains_key(&format!("asset:{uid}")))
             {
+                let field = if item.different_collection_types() {
+                    "type"
+                } else {
+                    "membership"
+                };
                 return Err(EngineError::Unsupported(format!(
-                    "the chosen members for {} include an asset absent from the catalogue; choose the server membership before applying",
+                    "the chosen members for {} include an asset absent from the catalogue. Choose the server {field} before applying",
                     collection.name
                 )));
             }
@@ -704,10 +704,9 @@ fn apply_field_choice(
             "type",
             "local",
         ) if server.rules.is_some() != local.rules.is_some() => {
-            return Err(EngineError::Unsupported(
-                "manual-to-Smart Collection conversion conflicts cannot be resolved on a replica"
-                    .into(),
-            ));
+            // Keep the independently selected name and server revision.
+            server.rules = local.rules.clone();
+            server.members = local.members.clone();
         }
         (
             crate::delta::Value::Collection(server),
@@ -834,6 +833,33 @@ fn collection_summary(collection: &icatalog_catalog::CollectionState) -> Vec<Syn
     shared
 }
 
+fn collection_definition(collection: &icatalog_catalog::CollectionState) -> SyncValue {
+    if let Some(rules) = &collection.rules {
+        return SyncValue::Rules(SyncRules {
+            summary: format!("Smart (complete rules) — {}", rules.summary()),
+        });
+    }
+    let count = collection.members.len();
+    let noun = if count == 1 { "member" } else { "members" };
+    let mut preview = format!("Manual (complete list of {count} {noun})");
+    if count > 0 {
+        preview.push_str(" — ");
+        for (i, uid) in collection.members.iter().take(5).enumerate() {
+            if i > 0 {
+                preview.push_str(", ");
+            }
+            preview.extend(uid.chars().take(48));
+            if uid.chars().nth(48).is_some() {
+                preview.push('…');
+            }
+        }
+        if count > 5 {
+            preview.push_str(" …");
+        }
+    }
+    SyncValue::Text(preview)
+}
+
 fn display_conflicts(
     ctx: &Context,
     stored: Vec<journal::StoredConflict>,
@@ -948,22 +974,8 @@ fn display_conflicts(
                 if local.rules.is_some() != server.rules.is_some() {
                     fields.push(SyncFieldConflict {
                         field: "type".into(),
-                        local: SyncValue::Text(
-                            if local.rules.is_some() {
-                                "smart"
-                            } else {
-                                "manual"
-                            }
-                            .into(),
-                        ),
-                        server: SyncValue::Text(
-                            if server.rules.is_some() {
-                                "smart"
-                            } else {
-                                "manual"
-                            }
-                            .into(),
-                        ),
+                        local: collection_definition(local),
+                        server: collection_definition(server),
                         choice: choice_for(&item.choices, "type"),
                     });
                 } else {
@@ -1145,18 +1157,21 @@ fn display_conflicts(
                         }
                     }
                 }
-                if local.members != server.members {
-                    fields.push(SyncFieldConflict {
-                        field: "members".into(),
-                        local: SyncValue::Set(local.members.clone()),
-                        server: SyncValue::Set(server.members.clone()),
-                        choice: choice_for(&item.choices, "members"),
-                    });
-                } else {
-                    shared.push(SyncSharedField {
-                        field: "members".into(),
-                        value: SyncValue::Set(local.members.clone()),
-                    });
+                // Across types the definition decision includes all membership.
+                if local.rules.is_some() == server.rules.is_some() {
+                    if local.members != server.members {
+                        fields.push(SyncFieldConflict {
+                            field: "members".into(),
+                            local: SyncValue::Set(local.members.clone()),
+                            server: SyncValue::Set(server.members.clone()),
+                            choice: choice_for(&item.choices, "members"),
+                        });
+                    } else {
+                        shared.push(SyncSharedField {
+                            field: "members".into(),
+                            value: SyncValue::Set(local.members.clone()),
+                        });
+                    }
                 }
             }
             (
@@ -1208,16 +1223,36 @@ fn bounded_display_name(value: &str) -> String {
     value.chars().take(MAX_CHARS).collect()
 }
 
+fn choice_field(field: &str) -> &str {
+    match field {
+        "type" => journal::COLLECTION_DEFINITION,
+        _ => field,
+    }
+}
+
 fn choice_for(choices: &[(String, String)], field: &str) -> Option<SyncChoice> {
+    match reviewed_choice(choices, field)? {
+        "local" => Some(SyncChoice::Local),
+        "server" => Some(SyncChoice::Server),
+        "combined" => Some(SyncChoice::Combined),
+        _ => None,
+    }
+}
+
+fn reviewed_choice<'a>(choices: &'a [(String, String)], field: &str) -> Option<&'a str> {
+    // Another client may have saved a legacy choice after we chose the
+    // complete definition. Require a fresh decision for both display and Apply.
+    if field == "type"
+        && choices
+            .iter()
+            .any(|(name, _)| matches!(name.as_str(), "type" | "members"))
+    {
+        return None;
+    }
     choices
         .iter()
-        .find(|(name, _)| name == field)
-        .and_then(|(_, value)| match value.as_str() {
-            "local" => Some(SyncChoice::Local),
-            "server" => Some(SyncChoice::Server),
-            "combined" => Some(SyncChoice::Combined),
-            _ => None,
-        })
+        .find(|(name, _)| name == choice_field(field))
+        .map(|(_, value)| value.as_str())
 }
 
 impl Command for Sync {

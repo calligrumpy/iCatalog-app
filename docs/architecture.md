@@ -218,6 +218,13 @@ The Collections scroll area fills its own dock panel below New Collection (D112)
 
 Collection renaming (D36) uses `collection rename --id … --name …` for both manual and Smart Collections. Every sidebar row offers Rename…; the shared collection modal and worker submit the same engine action as the CLI. Catalogue CRUD updates only `collection.name`; collection ids, membership and rules remain stable. No migration or dependency is needed.
 
+For conversion (D231), the desktop menu and CLI dispatch `collection`
+with `convert-smart` or `convert-manual`. The desktop reuses the grouped
+rule editor or confirms the catalogue-wide count. L2 checks the reviewed
+identity and pending recovery state in the command transaction. L1 replaces
+the definition in place. L3 transfers the complete definition with the
+existing Collection record and checks the server revision.
+
 Collection deletion uses `collection delete --id …` for either kind. The native sidebar context menu opens a confirmation before dispatch. The catalogue's foreign keys cascade membership and Smart rules, while assets remain. D125 allows replica deletion as a revision-checked Collection delta; v10 tombstones retain deleted UIDs for safe retry and conflict detection. Server catalogue deletion reaches clients through normal catalogue pulls.
 
 Visual comparisons allow no failed pixels. Selected Linux screenshots use measured per-pixel YIQ tolerances of 1.0, 1.5 or 3.0 for Mesa/Metal rounding differences of at most two channel levels (D24/D96/D121/D129/D227). Other snapshots and platforms retain 0.6. D112 intentionally updated reviewed baselines for the dockable layout. See development.md for the evidence.

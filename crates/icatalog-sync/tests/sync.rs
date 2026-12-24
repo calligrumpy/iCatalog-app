@@ -257,6 +257,352 @@ fn replica_deletes_manual_and_smart_collections_with_lost_reply_retry() {
 }
 
 #[test]
+fn replica_conversions_preserve_uid_and_frozen_members_after_a_lost_reply() {
+    let dir = temp_dir("convert-retry");
+    let (server, url) = seed(&dir);
+    let mut nas = Context::open_existing(&server).unwrap();
+    command(&mut nas, "edit", &[("id", "1"), ("rating", "5")]);
+    nas.catalog().add_to_collection(1, 1).unwrap();
+    let mut local = replica(&server, "converting.sqlite", &url);
+    let mut other = replica(&server, "observer.sqlite", &url);
+    let before = local.catalog().all_collections().unwrap();
+    let rules =
+        r#"{"any":[{"field":"min-rating","value":4},{"field":"keyword","value":"painting"}]}"#;
+    command(
+        &mut local,
+        "collection",
+        &[
+            ("action", "convert-smart"),
+            ("id", "1"),
+            ("rules-json", rules),
+        ],
+    );
+    command(
+        &mut local,
+        "collection",
+        &[("action", "convert-manual"), ("id", "2")],
+    );
+    // Rule matches now differ on the server. The frozen list still names
+    // the actual assets selected at conversion on the replica.
+    command(&mut nas, "edit", &[("id", "1"), ("rating", "1")]);
+    command(&mut nas, "edit", &[("id", "2"), ("rating", "5")]);
+    let lost = LostReply {
+        lost: Cell::new(false),
+    };
+    assert!(client::sync_once(&mut local, &lost, &url).is_err());
+    let committed = generation(&server);
+    assert!(sync(&mut local, &url).conflicts.is_empty());
+    assert_eq!(generation(&server), committed);
+    assert!(sync(&mut other, &url).conflicts.is_empty());
+    for ctx in [&local, &other, &nas] {
+        for original in &before {
+            let current = ctx.catalog().collection(original.id).unwrap().unwrap();
+            assert_eq!(original.uid, current.uid);
+            assert_eq!(original.name, current.name);
+            assert!(current.revision > original.revision);
+            assert_eq!(current.rules.is_some(), original.id == 1);
+        }
+        assert_eq!(ctx.catalog().collection_assets(1).unwrap(), vec![2]);
+        assert_eq!(ctx.catalog().collection_assets(2).unwrap(), vec![1]);
+    }
+    assert_eq!(sync(&mut local, &url).action, SyncAction::UpToDate);
+}
+
+#[test]
+fn type_choice_replaces_the_complete_definition_but_keeps_the_reviewed_name() {
+    let dir = temp_dir("convert-conflict");
+    let (server, url) = seed(&dir);
+    let mut nas = Context::open_existing(&server).unwrap();
+    command(&mut nas, "edit", &[("id", "1"), ("rating", "5")]);
+    let mut local = replica(&server, "draft.sqlite", &url);
+    command(
+        &mut local,
+        "collection",
+        &[
+            ("action", "convert-smart"),
+            ("id", "1"),
+            ("keyword", "local"),
+        ],
+    );
+    command(
+        &mut local,
+        "collection",
+        &[("action", "convert-manual"), ("id", "2")],
+    );
+    for id in ["1", "2"] {
+        let name = format!("Renamed {id}");
+        command(
+            &mut nas,
+            "collection",
+            &[("action", "rename"), ("id", id), ("name", &name)],
+        );
+    }
+    nas.catalog().add_to_collection(1, 2).unwrap();
+    let draft = local.catalog().collection_states().unwrap();
+    let report = sync(&mut local, &url);
+    assert_eq!(report.conflicts.len(), 2);
+    let backup = Context::open_read_only(report.backup.unwrap()).unwrap();
+    assert_eq!(backup.catalog().collection_states().unwrap(), draft);
+    let listed = resolve(&mut local, &[("action", "list")]).unwrap();
+    for item in &listed.conflicts {
+        assert_eq!(item.fields.len(), 2);
+        let field = item.fields.iter().find(|f| f.field == "type").unwrap();
+        let (manual, smart) = if item.display_name == "Manual" {
+            (&field.server, &field.local)
+        } else {
+            (&field.local, &field.server)
+        };
+        assert!(
+            matches!(manual,SyncValue::Text(text) if text.contains("Manual") && (text.contains("one") || text.contains("two")))
+        );
+        assert!(matches!(smart,SyncValue::Rules(r) if r.summary.contains("Smart")));
+        let (action, id) = if item.display_name == "Manual" {
+            ("convert-smart", "1")
+        } else {
+            ("convert-manual", "2")
+        };
+        let mut params = Params::new();
+        params.set("action", action).set("id", id);
+        if id == "1" {
+            params.set("min-rating", "2");
+        }
+        let error =
+            icatalog_engine::dispatch_guarded(&mut local, "collection", &params).unwrap_err();
+        assert!(
+            error.to_string().contains("finish sync recovery"),
+            "{error}"
+        );
+    }
+    // Legacy type and membership decisions did not cover the complete
+    // definition. A new review must leave them unselected.
+    let journal = rusqlite::Connection::open(local.sync_state_path().unwrap()).unwrap();
+    journal
+        .execute_batch(
+            "INSERT INTO sync_choice SELECT key,'type','server' FROM sync_conflict;
+         INSERT INTO sync_choice SELECT key,'members','local' FROM sync_conflict;",
+        )
+        .unwrap();
+    drop(journal);
+    let listed = resolve(&mut local, &[("action", "list")]).unwrap();
+    for item in &listed.conflicts {
+        assert!(item.fields.iter().all(|f| f.choice.is_none()));
+        sync_command(
+            &mut local,
+            "sync-resolve",
+            &[
+                ("action", "choose"),
+                ("key", &item.key),
+                ("field", "name"),
+                ("choice", "server"),
+            ],
+        );
+    }
+    let current = resolve(&mut local, &[("action", "list")]).unwrap();
+    let session = current.session_id.unwrap();
+    assert!(!current.all_choices_made);
+    assert!(resolve(
+        &mut local,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)]
+    )
+    .is_err());
+    for (field, choice) in [("members", "local"), ("type", "combined")] {
+        assert!(resolve(
+            &mut local,
+            &[
+                ("action", "choose"),
+                ("session-id", &session),
+                ("key", &listed.conflicts[0].key),
+                ("field", field),
+                ("choice", choice)
+            ]
+        )
+        .is_err());
+    }
+    for item in &listed.conflicts {
+        sync_command(
+            &mut local,
+            "sync-resolve",
+            &[
+                ("action", "choose"),
+                ("key", &item.key),
+                ("field", "type"),
+                ("choice", "local"),
+            ],
+        );
+    }
+    let path = local.path().to_owned();
+    drop(local);
+    let mut local = Context::open_existing(path).unwrap();
+    let reviewed = resolve(&mut local, &[("action", "list")]).unwrap();
+    assert!(reviewed.all_choices_made);
+    assert!(resolve(
+        &mut local,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)]
+    )
+    .is_err());
+    let saved = reviewed.session_id.unwrap();
+    assert!(
+        resolve(
+            &mut local,
+            &[("action", "apply"), ("session-id", &saved), ("url", &url)]
+        )
+        .unwrap()
+        .applied
+    );
+    for ctx in [&local, &nas] {
+        for original in &draft {
+            let id = ctx
+                .catalog()
+                .collection_id_by_uid(&original.uid)
+                .unwrap()
+                .unwrap();
+            let current = ctx.catalog().collection(id).unwrap().unwrap();
+            assert_eq!(current.name, format!("Renamed {id}"));
+            assert_eq!(current.rules, original.rules);
+        }
+        assert_eq!(ctx.catalog().collection_assets(2).unwrap(), vec![1]);
+    }
+}
+
+#[test]
+fn a_later_legacy_choice_requires_reviewing_the_whole_definition_again() {
+    let dir = temp_dir("convert-interleaved");
+    let (server, url) = seed(&dir);
+    let nas = Context::open_existing(&server).unwrap();
+    let mut local = replica(&server, "review.sqlite", &url);
+    command(
+        &mut local,
+        "collection",
+        &[
+            ("action", "convert-smart"),
+            ("id", "1"),
+            ("min-rating", "3"),
+        ],
+    );
+    nas.catalog().add_to_collection(1, 2).unwrap();
+    let report = sync(&mut local, &url);
+    let key = &report.conflicts[0];
+    let choose = |ctx: &mut Context, session: &str| {
+        resolve(
+            ctx,
+            &[
+                ("action", "choose"),
+                ("session-id", session),
+                ("key", key),
+                ("field", "type"),
+                ("choice", "local"),
+            ],
+        )
+        .unwrap()
+    };
+    let initial = resolve(&mut local, &[("action", "list")]).unwrap();
+    let mut saved = choose(&mut local, initial.session_id.as_deref().unwrap());
+    let state = local.sync_state_path().unwrap();
+    for legacy in ["type", "members"] {
+        // Simulate the old resolver writing to the same companion.
+        rusqlite::Connection::open(&state)
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_choice(key,field,choice) VALUES(?1,?2,'server')",
+                [key.as_str(), legacy],
+            )
+            .unwrap();
+        let current = resolve(&mut local, &[("action", "list")]).unwrap();
+        assert_ne!(current.session_id, saved.session_id);
+        assert!(!current.all_choices_made);
+        assert_eq!(current.conflicts[0].fields[0].choice, None);
+        let session = current.session_id.unwrap();
+        let error = resolve(
+            &mut local,
+            &[("action", "apply"), ("session-id", &session), ("url", &url)],
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("choose a value for type"),
+            "{error}"
+        );
+        for ctx in [&local, &nas] {
+            assert!(ctx.catalog().smart_rules(1).unwrap().is_none());
+            assert_eq!(ctx.catalog().collection_assets(1).unwrap(), vec![2]);
+        }
+        // Reselect the same value. Removing the legacy row is a durable change.
+        saved = choose(&mut local, &session);
+        assert!(saved.all_choices_made);
+        assert_ne!(saved.session_id.as_deref(), Some(session.as_str()));
+        let reloaded = resolve(&mut local, &[("action", "list")]).unwrap();
+        assert_eq!(reloaded.session_id, saved.session_id);
+        assert_eq!(
+            reloaded.conflicts[0].fields[0].choice,
+            Some(SyncChoice::Local)
+        );
+    }
+    assert!(
+        resolve(
+            &mut local,
+            &[
+                ("action", "apply"),
+                ("session-id", saved.session_id.as_deref().unwrap()),
+                ("url", &url)
+            ]
+        )
+        .unwrap()
+        .applied
+    );
+    assert!(nas.catalog().smart_rules(1).unwrap().is_some());
+}
+
+#[test]
+fn conversion_with_a_missing_member_can_keep_the_server_definition() {
+    let dir = temp_dir("convert-missing-member");
+    let (server, url) = seed(&dir);
+    let mut nas = Context::open_existing(&server).unwrap();
+    command(&mut nas, "edit", &[("id", "1"), ("rating", "5")]);
+    let mut local = replica(&server, "manual.sqlite", &url);
+    command(
+        &mut local,
+        "collection",
+        &[("action", "convert-manual"), ("id", "2")],
+    );
+    nas.catalog().delete_asset(1).unwrap();
+    let before = generation(&server);
+    let report = sync(&mut local, &url);
+    let key = &report.conflicts[0];
+    let mut session = resolve(&mut local, &[("action", "list")])
+        .unwrap()
+        .session_id
+        .unwrap();
+    for choice in ["local", "server"] {
+        session = resolve(
+            &mut local,
+            &[
+                ("action", "choose"),
+                ("session-id", &session),
+                ("key", key),
+                ("field", "type"),
+                ("choice", choice),
+            ],
+        )
+        .unwrap()
+        .session_id
+        .unwrap();
+        let result = resolve(
+            &mut local,
+            &[("action", "apply"), ("session-id", &session), ("url", &url)],
+        );
+        if choice == "local" {
+            assert!(result.unwrap_err().to_string().contains("server type"));
+        } else {
+            assert!(result.unwrap().applied);
+        }
+        assert!(local.catalog().smart_rules(2).unwrap().is_some());
+        assert_eq!(generation(&server), before);
+    }
+    let backup = Context::open_read_only(report.backup.unwrap()).unwrap();
+    assert!(backup.catalog().smart_rules(2).unwrap().is_none());
+    assert_eq!(backup.catalog().collection_assets(2).unwrap(), vec![1]);
+}
+
+#[test]
 fn concurrent_collection_edit_and_deletion_offer_durable_existence_choice() {
     let dir = temp_dir("deletion-conflict");
     let (server, url) = seed(&dir);

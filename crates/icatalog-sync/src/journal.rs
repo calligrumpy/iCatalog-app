@@ -150,6 +150,21 @@ pub(crate) struct StoredConflict {
     pub choices: Vec<(String, String)>,
 }
 
+impl StoredConflict {
+    pub(crate) fn different_collection_types(&self) -> bool {
+        matches!(
+            (&self.local.value, &self.server),
+            (delta::Value::Collection(local), RecoveryValue::Change(delta::Change {
+                value: delta::Value::Collection(server), ..
+            })) if local.rules.is_some() != server.rules.is_some()
+        )
+    }
+}
+
+// Older clients asked separately about the type label and the member list.
+// Neither choice authorises replacing the complete definition.
+pub(crate) const COLLECTION_DEFINITION: &str = "collection-definition-v1";
+
 /// Absences exist only in the companion. The conflict key and local draft
 /// identify the missing entity. A Collection draft already includes its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -675,14 +690,22 @@ pub(crate) fn choose(
             "an absent server record requires the server choice for existence".into(),
         ));
     }
+    let removed_legacy = field == COLLECTION_DEFINITION
+        && tx.execute(
+            "DELETE FROM sync_choice WHERE key=?1 AND field IN ('type','members')",
+            [key],
+        )? > 0;
     if conflict
         .choices
         .iter()
         .any(|(name, value)| name == field && value == choice)
     {
-        return Ok(session.to_owned());
+        if !removed_legacy {
+            return Ok(session.to_owned());
+        }
+    } else {
+        tx.execute("INSERT INTO sync_choice(key,field,choice) VALUES(?1,?2,?3) ON CONFLICT(key,field) DO UPDATE SET choice=excluded.choice", params![key,field,choice])?;
     }
-    tx.execute("INSERT INTO sync_choice(key,field,choice) VALUES(?1,?2,?3) ON CONFLICT(key,field) DO UPDATE SET choice=excluded.choice", params![key,field,choice])?;
     // Return only the review we just saved, even if another process commits
     // a different choice as soon as this writer releases its lock.
     drop(current);
@@ -742,13 +765,20 @@ fn session_id_from(
     let Some(id) = session.as_deref() else {
         return Ok(None);
     };
-    if conflicts.iter().all(|conflict| conflict.choices.is_empty()) {
+    // Require a fresh review even if an old client had no choices yet.
+    let has_conversion = conflicts
+        .iter()
+        .any(StoredConflict::different_collection_types);
+    if !has_conversion && conflicts.iter().all(|conflict| conflict.choices.is_empty()) {
         return Ok(session);
     }
     // Bind the durable session to the choices on every page, including
     // choices saved by older clients. conflicts_from orders by key and field.
     let mut digest = Sha256::new();
     digest.update(b"icatalog-conflict-review-v1");
+    if has_conversion {
+        digest.update(COLLECTION_DEFINITION.as_bytes());
+    }
     let mut add = |text: &str| {
         digest.update((text.len() as u64).to_le_bytes());
         digest.update(text.as_bytes());

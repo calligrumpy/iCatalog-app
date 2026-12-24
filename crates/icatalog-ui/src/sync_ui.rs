@@ -744,11 +744,10 @@ impl App {
                                     conflict_value(ui, &field.field, &field.server, (&conflict.key, &field.field, "server"), "server version");
                                     let current = field.choice;
                                     ui.horizontal_wrapped(|ui| {
-                                        let is_collection_deletion = conflict.kind == SyncEntityKind::Collection
-                                            && field.field == "existence";
+                                        let (local, server) = conflict_choice_labels(conflict.kind, field);
                                         for (label, choice) in [
-                                            (if is_collection_deletion { "Delete Collection and server changes".to_owned() } else { format!("Keep your saved edits for {caption}") }, icatalog_engine::SyncChoice::Local),
-                                            (if is_collection_deletion { "Keep server Collection".to_owned() } else { format!("Keep server version for {caption}") }, icatalog_engine::SyncChoice::Server),
+                                            (local, icatalog_engine::SyncChoice::Local),
+                                            (server, icatalog_engine::SyncChoice::Server),
                                         ] {
                                             if ui.add_enabled(self.worker.is_none(), egui::Button::selectable(current == Some(choice), label)).clicked() {
                                                 choice_action = Some((conflict.key.clone(), field.field.clone(), choice));
@@ -1633,6 +1632,41 @@ fn conflict_field_caption(field: &str) -> &str {
         "label" => "category",
         _ => field,
     }
+}
+
+fn conflict_choice_labels(
+    kind: SyncEntityKind,
+    field: &icatalog_engine::SyncFieldConflict,
+) -> (String, String) {
+    use icatalog_engine::SyncValue;
+    if kind == SyncEntityKind::Collection {
+        match (field.field.as_str(), &field.local, &field.server) {
+            ("existence", _, _) => {
+                return (
+                    "Delete Collection and server changes".into(),
+                    "Keep server Collection".into(),
+                )
+            }
+            ("type", SyncValue::Rules(_), SyncValue::Text(_)) => {
+                return (
+                    "Keep your Smart rules".into(),
+                    "Keep server manual membership".into(),
+                )
+            }
+            ("type", SyncValue::Text(_), SyncValue::Rules(_)) => {
+                return (
+                    "Keep your manual membership".into(),
+                    "Keep server Smart rules".into(),
+                )
+            }
+            _ => {}
+        }
+    }
+    let caption = conflict_field_caption(&field.field);
+    (
+        format!("Keep your saved edits for {caption}"),
+        format!("Keep server version for {caption}"),
+    )
 }
 
 fn conflict_value(

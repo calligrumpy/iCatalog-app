@@ -301,6 +301,14 @@ Expressions require a nonempty group root and are bounded to 128 total nodes, ei
 
 Trusted SQL evaluates node predicates against an asset; the catalogue-owned `icatalog_smart_match` aggregate validates and evaluates their All/Any structure. Empty, disconnected, cyclic or otherwise malformed stored trees return an error. Saved membership, collection counts, mixed unions and filtered queries share this matcher. The fixed SQL shape preserves bounded parameter use for up to 32,000 selected collection IDs. `Catalog::count_smart_matches` validates the draft and binds its nodes as a VALUES CTE using the same matcher, writing no catalogue rows or asset result set.
 
+Collection conversion (D231) uses the existing tables and triggers.
+`convert_to_smart` validates the new rules before removing explicit members.
+`convert_to_manual` reads the bounded tree, removes the Smart row and inserts
+matches with a single SQL query using the preview matcher. A savepoint
+protects both changes, including the revision and generation increments.
+The Collection row stays in place and no deletion tombstone is created.
+Conflicting hidden rows block conversion to preserve them for repair.
+
 Schema v9 migrates each old rule row into an All root with a leaf for every populated field. Format lists remain one predicate. Migration copies without firing edit-tracking triggers, preserves Collection IDs/UIDs/revisions, manual memberships and baseline bytes, and advances generation through the schema-version update. Failure rolls back the migration; reopen is idempotent. Node changes track revision/generation, while identical complete-rule saves write nothing. Rule replacement and optional rename remain one engine transaction.
 
 Read-only v6–v8 catalogues (including recovery backups) use a connection-local TEMP view projecting the old flat columns into equivalent node rows. Their on-disk bytes, schema and revisions remain unchanged. The adapter is enabled only for recorded legacy versions; missing rule tables in v9 are corruption, not a reason to fall back.

@@ -125,3 +125,74 @@ fn grouped_rules_round_trip_through_cli_and_reopen() {
     let help = success(&["--help"]);
     assert!(help.contains("--rules-json") && help.contains("--output"));
 }
+
+#[test]
+fn convert_manual_and_smart_in_place_across_cli_invocations() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("convert.icatalog");
+    let path = path.to_str().unwrap();
+    success(&["init", path]);
+    success(&["collection", path, "create", "--name", "Album"]);
+    let ctx = icatalog_engine::Context::open_existing(path).unwrap();
+    ctx.catalog().connection().execute_batch(
+        "INSERT INTO asset(uid,name,path,format) VALUES('a','a.jpg','/a.jpg','JPEG'),('b','b.png','/b.png','PNG')"
+    ).unwrap();
+    let original = ctx.catalog().collection(1).unwrap().unwrap();
+    drop(ctx);
+    success(&["collection", path, "add", "--id", "1", "--asset", "1"]);
+    let rules = r#"{"any":[{"field":"format","value":"PNG"},{"field":"min-rating","value":5}]}"#;
+    success(&[
+        "collection",
+        path,
+        "convert-smart",
+        "--id",
+        "1",
+        "--rules-json",
+        rules,
+    ]);
+    let show = || success(&["collection", path, "show", "--id", "1"]);
+    assert!(show().contains("b.png"));
+    assert!(!show().contains("a.jpg"));
+    success(&["edit", path, "--id", "1", "--rating", "5"]);
+    assert!(show().contains("a.jpg"));
+    let result = success(&["collection", path, "convert-manual", "--id", "1"]);
+    assert!(result.contains("2 matching assets"), "{result}");
+    success(&["edit", path, "--id", "1", "--rating", "1"]);
+    assert!(show().contains("a.jpg"));
+    success(&["collection", path, "remove", "--id", "1", "--asset", "2"]);
+    assert!(!show().contains("b.png"));
+    let ctx = icatalog_engine::Context::open_existing(path).unwrap();
+    let after = ctx.catalog().collection(1).unwrap().unwrap();
+    assert_eq!(after.uid, original.uid);
+    assert_eq!(after.name, original.name);
+    assert!(after.rules.is_none());
+    drop(ctx);
+    for args in [
+        vec!["convert-smart", "--id", "1"],
+        vec![
+            "convert-smart",
+            "--id",
+            "1",
+            "--rules-json",
+            rules,
+            "--text",
+            "jpg",
+        ],
+        vec!["convert-manual", "--id", "1"],
+    ] {
+        let mut command = vec!["collection", path];
+        command.extend(args);
+        assert!(!cli(&command).status.success());
+    }
+    success(&[
+        "collection",
+        path,
+        "convert-smart",
+        "--id",
+        "1",
+        "--format",
+        "PNG",
+    ]);
+    assert!(show().contains("b.png"));
+    assert!(!show().contains("a.jpg"));
+}

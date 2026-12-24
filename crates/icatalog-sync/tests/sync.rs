@@ -338,6 +338,240 @@ fn concurrent_collection_edit_and_deletion_offer_durable_existence_choice() {
 }
 
 #[test]
+fn rejected_offline_collection_requires_a_verified_draft_and_explicit_acceptance() {
+    let dir = temp_dir("offline-missing-member");
+    let (server, url) = seed(&dir);
+    let nas = Context::open_existing(&server).unwrap();
+    let mut local = replica(&server, "offline.sqlite", &url);
+    command(
+        &mut local,
+        "collection",
+        &[("action", "create"), ("name", "Trip")],
+    );
+    for asset in ["1", "2"] {
+        command(
+            &mut local,
+            "collection",
+            &[("action", "add"), ("id", "3"), ("asset", asset)],
+        );
+    }
+    let draft = local
+        .catalog()
+        .collection_states()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "Trip")
+        .unwrap();
+    let key = format!("collection:{}", draft.uid);
+    let path = local.path().to_owned();
+    let original = std::fs::read(&path).unwrap();
+    nas.catalog().delete_asset(1).unwrap();
+    let before = generation(&server);
+    let report = sync(&mut local, &url);
+    assert_eq!(report.conflicts, [key.as_str()]);
+    let backup = report.backup.unwrap();
+    assert_eq!(std::fs::read(&backup).unwrap(), original);
+    drop(local);
+
+    let mut local = Context::open_existing(&path).unwrap();
+    assert!(local.sync_required().unwrap());
+    let list = resolve(&mut local, &[("action", "list")]).unwrap();
+    let item = &list.conflicts[0];
+    assert_eq!(item.key, key);
+    assert_eq!(item.display_name, "Trip");
+    assert_eq!(item.fields.len(), 1);
+    assert_eq!(item.fields[0].field, "existence");
+    assert_eq!(item.fields[0].server, SyncValue::Text("absent".into()));
+    assert!(item
+        .absent_server_draft
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|field| field.field == "members"
+            && field.value == SyncValue::Set(draft.members.clone())));
+    let session = list.session_id.unwrap();
+    let choose = |choice| {
+        [
+            ("action", "choose"),
+            ("session-id", &session),
+            ("key", &key),
+            ("field", "existence"),
+            ("choice", choice),
+        ]
+    };
+    let apply = |id| [("action", "apply"), ("session-id", id), ("url", &url)];
+    assert!(resolve(&mut local, &apply(&session)).is_err());
+    for choice in ["local", "combined"] {
+        assert!(resolve(&mut local, &choose(choice)).is_err());
+    }
+    let chosen = resolve(&mut local, &choose("server")).unwrap();
+    assert!(chosen.all_choices_made);
+    assert!(resolve(&mut local, &apply(&session)).is_err());
+    let args = apply(chosen.session_id.as_deref().unwrap());
+
+    // Same catalogue and UID, wrong contents. Losing just one member must
+    // prevent Apply from clearing the journal.
+    Context::open_existing(&backup)
+        .unwrap()
+        .catalog()
+        .remove_from_collection(3, 2)
+        .unwrap();
+    let error = resolve(&mut local, &args).unwrap_err();
+    assert!(error.to_string().contains("saved draft"), "{error}");
+    assert!(local.sync_required().unwrap());
+    std::fs::write(&backup, &original).unwrap();
+
+    // Another writer introduced this exact UID after review. The baseline
+    // still matches, so the check against the active catalogue matters.
+    local
+        .catalog()
+        .connection()
+        .execute(
+            "INSERT INTO collection(name,uid) VALUES('Unexpected',?1)",
+            [&draft.uid],
+        )
+        .unwrap();
+    assert!(resolve(&mut local, &args).is_err());
+    assert_eq!(
+        local.catalog().collection(3).unwrap().unwrap().name,
+        "Unexpected"
+    );
+    assert!(nas
+        .catalog()
+        .collection_id_by_uid(&draft.uid)
+        .unwrap()
+        .is_none());
+    local.catalog().delete_collection(3).unwrap();
+    let applied = resolve(&mut local, &args).unwrap();
+    assert!(applied.applied);
+    assert_eq!(applied.recovery_backup, Some(backup.clone()));
+    assert_eq!(std::fs::read(backup).unwrap(), original);
+    assert_eq!(generation(&server), before);
+    assert!(!local.sync_required().unwrap());
+    assert_eq!(sync(&mut local, &url).action, SyncAction::UpToDate);
+}
+
+#[test]
+fn smart_collection_removed_after_accepted_post_is_reviewed_before_sync_finishes() {
+    struct DeleteAfterPost(Context);
+    impl Transport for DeleteAfterPost {
+        fn get(&self, url: &str) -> icatalog_sync::Result<HttpResponse> {
+            UreqTransport::new().get(url)
+        }
+        fn post(&self, url: &str, body: &[u8]) -> icatalog_sync::Result<HttpResponse> {
+            let reply = UreqTransport::new().post(url, body)?;
+            if !url.ends_with("/annotations") {
+                return Ok(reply);
+            }
+            assert!(self
+                .0
+                .catalog()
+                .smart_rules(2)
+                .unwrap()
+                .unwrap()
+                .summary()
+                .contains("painting"));
+            self.0.catalog().delete_collection(2).unwrap();
+            Ok(reply)
+        }
+    }
+    let dir = temp_dir("removed-after-post");
+    let (server, url) = seed(&dir);
+    let mut local = replica(&server, "smart.sqlite", &url);
+    let rules =
+        r#"{"any":[{"field":"format","value":"JPEG"},{"field":"keyword","value":"painting"}]}"#;
+    command(
+        &mut local,
+        "collection",
+        &[("action", "set-rules"), ("id", "2"), ("rules-json", rules)],
+    );
+    let expected = local.catalog().smart_rules(2).unwrap().unwrap();
+    let transport = DeleteAfterPost(Context::open_existing(&server).unwrap());
+    let report = client::sync_once(&mut local, &transport, &url).unwrap();
+    assert_eq!(report.conflicts.len(), 1);
+    let listed = resolve(&mut local, &[("action", "list")]).unwrap();
+    let item = &listed.conflicts[0];
+    assert_eq!(item.display_name, "Smart");
+    assert!(item.absent_server_draft.as_ref().unwrap().iter().any(
+        |field| matches!(&field.value, SyncValue::Rules(r) if r.summary == expected.summary())
+    ));
+    sync_command(
+        &mut local,
+        "sync-resolve",
+        &[
+            ("action", "choose"),
+            ("key", &item.key),
+            ("field", "existence"),
+            ("choice", "server"),
+        ],
+    );
+    let path = local.path().to_owned();
+    drop(local);
+    let mut local = Context::open_existing(path).unwrap();
+    let listed = resolve(&mut local, &[("action", "list")]).unwrap();
+    assert!(listed.all_choices_made);
+    let applied = resolve(
+        &mut local,
+        &[
+            ("action", "apply"),
+            ("session-id", listed.session_id.as_deref().unwrap()),
+            ("url", &url),
+        ],
+    )
+    .unwrap();
+    assert!(applied.applied);
+    for ctx in [&local, &transport.0] {
+        assert!(ctx.catalog().collection(2).unwrap().is_none());
+    }
+    assert_eq!(
+        Context::open_read_only(report.backup.unwrap())
+            .unwrap()
+            .catalog()
+            .smart_rules(2)
+            .unwrap(),
+        Some(expected)
+    );
+}
+
+#[test]
+fn both_clients_deleted_different_revisions_of_the_same_collection() {
+    let dir = temp_dir("both-delete");
+    let (server, url) = seed(&dir);
+    let mut local = replica(&server, "delete.sqlite", &url);
+    let mut nas = Context::open_existing(&server).unwrap();
+    command(
+        &mut local,
+        "collection",
+        &[("action", "delete"), ("id", "2")],
+    );
+    command(
+        &mut nas,
+        "collection",
+        &[("action", "rename"), ("id", "2"), ("name", "Changed")],
+    );
+    command(&mut nas, "collection", &[("action", "delete"), ("id", "2")]);
+    command(
+        &mut nas,
+        "collection",
+        &[("action", "create"), ("name", "Replacement")],
+    );
+    let before = generation(&server);
+    let report = sync(&mut local, &url);
+    assert!(report.conflicts.is_empty());
+    assert!(matches!(report.action, SyncAction::Pulled { .. }));
+    assert_eq!(generation(&server), before);
+    assert_eq!(
+        local.catalog().collection(2).unwrap().unwrap().name,
+        "Replacement"
+    );
+    assert_eq!(
+        local.catalog().collection_states().unwrap(),
+        nas.catalog().collection_states().unwrap()
+    );
+    assert_eq!(sync(&mut local, &url).action, SyncAction::UpToDate);
+}
+
+#[test]
 fn deletion_conflicts_show_complete_smart_rules_and_label_member_preview() {
     let dir = temp_dir("deletion-conflict-details");
     let (server, url) = seed(&dir);
@@ -2848,7 +3082,7 @@ fn canonical_source_changes_replicate_and_removal_preserves_a_conflicting_edit()
     assert_eq!(conflict.fields[0].field, "existence");
     assert_eq!(conflict.fields[0].choice, None);
     let values: Vec<_> = conflict
-        .deleted_asset_draft
+        .absent_server_draft
         .as_ref()
         .unwrap()
         .iter()
@@ -4000,19 +4234,24 @@ fn conflict_prevents_local_deletion_and_remains_resolvable() {
 }
 
 #[test]
-fn failed_swap_protects_a_deleted_asset_draft_until_sync_retries() {
+fn failed_swap_protects_asset_and_collection_drafts_until_sync_retries() {
     let dir = temp_dir("retry-deleted-asset-draft");
     let (server, url) = seed(&dir);
     let mut c = replica(&server, "draft.sqlite", &url);
     command(&mut c, "edit", &[("id", "1"), ("rating", "4")]);
-    Context::open_existing(&server)
-        .unwrap()
-        .catalog()
-        .delete_asset(1)
-        .unwrap();
+    command(
+        &mut c,
+        "collection",
+        &[("action", "add"), ("id", "1"), ("asset", "1")],
+    );
+    let nas = Context::open_existing(&server).unwrap();
+    nas.catalog().delete_collection(1).unwrap();
+    nas.catalog().delete_asset(1).unwrap();
     let path = c.path().to_owned();
     let companion = c.sync_state_path().unwrap();
-    let backup = sync(&mut c, &url).backup.unwrap();
+    let report = sync(&mut c, &url);
+    assert_eq!(report.conflicts.len(), 2);
+    let backup = report.backup.unwrap();
     drop(c);
     // Recreate the state after a failed replacement. The old local file
     // is still active and the journal holds its exact revision.
@@ -4030,18 +4269,20 @@ fn failed_swap_protects_a_deleted_asset_draft_until_sync_retries() {
     .unwrap_err();
     assert!(error.to_string().contains("finish sync recovery"));
     assert_eq!(c.catalog().annotation(1).unwrap().unwrap().rating, 4);
-    assert_eq!(sync(&mut c, &url).conflicts, ["asset:one"]);
+    let error = icatalog_engine::dispatch_guarded(
+        &mut c,
+        "collection",
+        Params::new().set("action", "delete").set("id", "1"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("finish sync recovery"));
+    assert_eq!(c.catalog().collection_assets(1).unwrap(), vec![1]);
+    assert_eq!(sync(&mut c, &url).conflicts, report.conflicts);
     assert!(c.catalog().asset(1).unwrap().is_none());
-    assert_eq!(
-        Context::open_read_only(backup)
-            .unwrap()
-            .catalog()
-            .annotation(1)
-            .unwrap()
-            .unwrap()
-            .rating,
-        4
-    );
+    assert!(c.catalog().collection(1).unwrap().is_none());
+    let saved = Context::open_read_only(backup).unwrap();
+    assert_eq!(saved.catalog().annotation(1).unwrap().unwrap().rating, 4);
+    assert_eq!(saved.catalog().collection_assets(1).unwrap(), vec![1]);
 }
 
 #[cfg(unix)]

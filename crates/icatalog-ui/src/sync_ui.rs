@@ -2,7 +2,7 @@
 //! L3 commands own all transfer, validation, conflict and backup behaviour.
 use super::{worker, App, Context, FolderSelection, Params};
 use eframe::egui;
-use icatalog_engine::{EngineError, Outcome};
+use icatalog_engine::{EngineError, Outcome, SyncEntityKind};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -650,8 +650,11 @@ impl App {
                 ui.set_width(650.0);
                 close = super::dialog::header(ui, "Resolve sync conflicts", self.worker.is_none());
                 let selected_conflict = dialog.conflicts.get(dialog.selected_conflict);
-                if selected_conflict.is_some_and(|conflict| conflict.deleted_asset_draft.is_some()) {
-                    ui.label("Review the asset's saved annotations before accepting the server deletion.");
+                if let Some(conflict) = selected_conflict.filter(|c| c.absent_server_draft.is_some()) {
+                    ui.label(match conflict.kind {
+                        SyncEntityKind::Asset => "Review the asset's saved annotations before accepting the server deletion.",
+                        SyncEntityKind::Collection => "Review the saved Collection. Accepting leaves it in the backup without uploading it.",
+                    });
                 } else {
                     ui.label("Review each conflict and choose the value to keep. Apply choices and sync sends them to the server.");
                 }
@@ -694,22 +697,32 @@ impl App {
                         columns[1].strong(format!("{} · {}", conflict_kind(conflict.kind), conflict.display_name));
                         columns[1].label(format!("Stable ID: {}", conflict.key));
                         egui::ScrollArea::vertical().max_height(220.0).show(&mut columns[1], |ui| {
-                            if let Some(draft) = &conflict.deleted_asset_draft {
-                                ui.label("The server removed this asset from the catalogue. The original media file may still exist.");
-                                ui.strong("Your saved annotations in the recovery backup");
+                            if let Some(draft) = &conflict.absent_server_draft {
+                                let (source, accept) = match conflict.kind {
+                                    SyncEntityKind::Asset => {
+                                        ui.label("The server removed this asset from the catalogue. The original media file may still exist.");
+                                        ui.strong("Your saved annotations in the recovery backup");
+                                        ("saved annotation", "Accept server deletion")
+                                    }
+                                    SyncEntityKind::Collection => {
+                                        ui.label("This Collection is absent from the server.");
+                                        ui.strong("Your saved Collection in the recovery backup");
+                                        ("saved Collection", "Accept server absence")
+                                    }
+                                };
                                 for field in draft {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.label(conflict_field_caption(&field.field));
                                         if matches!(&field.value, icatalog_engine::SyncValue::Set(items) if items.is_empty()) {
                                             ui.label("None");
                                         } else {
-                                            conflict_value(ui, &field.field, &field.value, (&conflict.key, &field.field, "draft"), "saved annotation");
+                                            conflict_value(ui, &field.field, &field.value, (&conflict.key, &field.field, "draft"), source);
                                         }
                                     });
                                 }
                                 if let Some(field) = conflict.fields.iter().find(|field| field.field == "existence") {
                                     let choice = icatalog_engine::SyncChoice::Server;
-                                    if ui.add_enabled(self.worker.is_none(), egui::Button::selectable(field.choice == Some(choice), "Accept server deletion")).clicked() {
+                                    if ui.add_enabled(self.worker.is_none(), egui::Button::selectable(field.choice == Some(choice), accept)).clicked() {
                                         choice_action = Some((conflict.key.clone(), field.field.clone(), choice));
                                     }
                                 }
@@ -731,7 +744,7 @@ impl App {
                                     conflict_value(ui, &field.field, &field.server, (&conflict.key, &field.field, "server"), "server version");
                                     let current = field.choice;
                                     ui.horizontal_wrapped(|ui| {
-                                        let is_collection_deletion = conflict.kind == icatalog_engine::SyncEntityKind::Collection
+                                        let is_collection_deletion = conflict.kind == SyncEntityKind::Collection
                                             && field.field == "existence";
                                         for (label, choice) in [
                                             (if is_collection_deletion { "Delete Collection and server changes".to_owned() } else { format!("Keep your saved edits for {caption}") }, icatalog_engine::SyncChoice::Local),
@@ -1566,10 +1579,10 @@ fn choice_key(choice: icatalog_engine::SyncChoice) -> &'static str {
     }
 }
 
-fn conflict_kind(kind: icatalog_engine::SyncEntityKind) -> &'static str {
+fn conflict_kind(kind: SyncEntityKind) -> &'static str {
     match kind {
-        icatalog_engine::SyncEntityKind::Asset => "Asset",
-        icatalog_engine::SyncEntityKind::Collection => "Collection",
+        SyncEntityKind::Asset => "Asset",
+        SyncEntityKind::Collection => "Collection",
     }
 }
 

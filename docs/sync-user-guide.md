@@ -405,18 +405,26 @@ For edits made before a manual copy's first sync, follow the
 
 ### If a conflicting Collection is absent from the server
 
-Sync can stop with `conflicting server entity is absent from the downloaded catalogue`
-when the server deleted a Collection you edited offline. The same error can
-occur if you created a Collection offline and one of its members has since
-been removed from the server catalogue.
+A Collection you edited offline may have been deleted on the server. The
+server can also reject a new manual Collection if one of its members is
+no longer in the catalogue. Sync saves your local catalogue in a recovery
+backup and shows the server catalogue in the active replica.
 
-**Preserve the active local catalogue.** It can hold the only copy of your
-draft. Sync stops before making a new backup or replacing the catalogue, so
-the resolver can show zero conflicts. Close local writers and copy the
-catalogue and its companion files to a safe location before replacing anything.
-If you need the current server state, clone to a separate filename. Compare
-the copies before re-entering any edits because the server may already have
-accepted other changes. The conflict resolver cannot handle these cases.
+1. Check the Collection name, stable ID and saved members or Smart rules.
+   Use **Open recovery backup read-only** to inspect the complete draft.
+2. Choose **Accept server absence**. This keeps the Collection out of the
+   active replica. The full draft stays in the backup.
+3. Resolve any other conflicts and select **Apply choices and sync**.
+
+In the CLI, follow the [session steps below](#if-sync-reports-conflict-keys-and-a-backup)
+with the Collection key. For example, substitute the actual session ID and UID in
+`icatalog sync-resolve Library.icatalog --action choose --session-id SESSION --key 'collection:UID' --field existence --choice server`.
+Use the returned session ID for the next action.
+
+Keep the backup. To bring the Collection back, create a new one after sync
+and use the backup to restore its rules or add the members still available.
+If an older client stopped before creating a backup, preserve the replica
+and its companion files and retry sync with the updated client.
 
 ### If sync reports conflict keys and a backup
 

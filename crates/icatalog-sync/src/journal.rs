@@ -150,16 +150,23 @@ pub(crate) struct StoredConflict {
     pub choices: Vec<(String, String)>,
 }
 
-/// Only the companion journal can contain a deleted asset. Its UID is
-/// carried by the conflict key and the annotation draft.
+/// Absences exist only in the companion. The conflict key and local draft
+/// identify the missing entity. A Collection draft already includes its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RecoveryValue {
     Change(delta::Change),
     DeletedAsset { name: String },
+    AbsentCollection,
 }
 
 impl RecoveryValue {
     const DELETED_ASSET_TAG: &[u8] = b"deleted-asset-v1\0";
+
+    const ABSENT_COLLECTION_TAG: &[u8] = b"absent-collection-v1\0";
+
+    pub(crate) fn is_absent(&self) -> bool {
+        matches!(self, Self::DeletedAsset { .. } | Self::AbsentCollection)
+    }
 
     pub(crate) fn deleted_asset(name: &str) -> Self {
         Self::DeletedAsset {
@@ -171,12 +178,14 @@ impl RecoveryValue {
         match self {
             Self::Change(change) => change.key() == key,
             Self::DeletedAsset { .. } => key.starts_with("asset:"),
+            Self::AbsentCollection => key.starts_with("collection:"),
         }
     }
 
     fn pack(&self, id: &str) -> Result<Vec<u8>> {
         match self {
             Self::Change(change) => pack(id, change),
+            Self::AbsentCollection => Ok(Self::ABSENT_COLLECTION_TAG.to_vec()),
             Self::DeletedAsset { name } => {
                 let mut bytes = Self::DELETED_ASSET_TAG.to_vec();
                 bytes.extend_from_slice(name.as_bytes());
@@ -186,6 +195,9 @@ impl RecoveryValue {
     }
 
     fn unpack(bytes: &[u8]) -> Result<Self> {
+        if bytes == Self::ABSENT_COLLECTION_TAG {
+            return Ok(Self::AbsentCollection);
+        }
         if let Some(name) = bytes.strip_prefix(Self::DELETED_ASSET_TAG) {
             let name = std::str::from_utf8(name)
                 .ok()
@@ -344,7 +356,7 @@ pub(crate) fn verify_resolution_base(ctx: &Context, conflicts: &[StoredConflict]
         || !conflicts
             .iter()
             .all(|item| match (&item.server, base.get(&item.key)) {
-                (RecoveryValue::DeletedAsset { .. }, None) => true,
+                (server, None) => server.is_absent(),
                 (RecoveryValue::Change(server), Some(record)) => {
                     server.revision() == record.revision() && server.same_value(record)
                 }
@@ -598,7 +610,11 @@ fn conflicts_from(conn: &Connection) -> Result<Vec<StoredConflict>> {
         }
         let local = unpack(&local)?;
         let server = RecoveryValue::unpack(&server)?;
-        if local.key() != key || !server.matches_key(&key) {
+        if local.key() != key
+            || !server.matches_key(&key)
+            || (server.is_absent()
+                && matches!(local.value, delta::Value::CollectionDeletion { .. }))
+        {
             return Err(SyncError::Integrity(
                 "stored conflict key does not match its drafts".into(),
             ));
@@ -654,11 +670,9 @@ pub(crate) fn choose(
             "conflict key is not in the recovery journal".into(),
         ));
     };
-    if matches!(conflict.server, RecoveryValue::DeletedAsset { .. })
-        && (field != "existence" || choice != "server")
-    {
+    if conflict.server.is_absent() && (field != "existence" || choice != "server") {
         return Err(SyncError::Protocol(
-            "choose Accept server deletion for this asset".into(),
+            "an absent server record requires the server choice for existence".into(),
         ));
     }
     if conflict
@@ -848,50 +862,49 @@ pub(crate) fn has_unresolved(ctx: &Context) -> Result<bool> {
     Ok(!conflicts(ctx)?.is_empty())
 }
 
-pub(crate) fn verify_deleted_asset_drafts(
+pub(crate) fn verify_absent_drafts(
     catalogue: &icatalog_catalog::Catalog,
     conflicts: &[StoredConflict],
 ) -> Result<()> {
-    let mut drafts = conflicts
+    let mut drafts: std::collections::BTreeMap<_, _> = conflicts
         .iter()
-        .filter_map(|item| match (&item.server, &item.local.value) {
-            (RecoveryValue::DeletedAsset { .. }, delta::Value::Annotation(state)) => Some(state),
-            _ => None,
-        })
-        .peekable();
-    if drafts.peek().is_none() {
+        .filter(|item| item.server.is_absent())
+        .map(|item| (item.key.as_str(), &item.local))
+        .collect();
+    if drafts.is_empty() {
         return Ok(());
     }
-    let annotations: std::collections::BTreeMap<_, _> = catalogue
-        .annotation_states()?
-        .into_iter()
-        .map(|state| (state.uid.clone(), state))
-        .collect();
-    for draft in drafts {
-        if annotations.get(&draft.uid) != Some(draft) {
-            return Err(SyncError::Integrity(format!(
-                "catalogue does not contain the saved annotation draft for {}; restore the recovery backup before continuing",
-                draft.uid
-            )));
+    // Compare the complete draft, including members outside the display
+    // preview. Equivalent Smart rules may use different on-disk encodings.
+    for current in delta::current(catalogue)? {
+        let key = current.key();
+        if drafts.get(key.as_str()).is_some_and(|draft| {
+            draft.revision() == current.revision() && draft.same_value(&current)
+        }) {
+            drafts.remove(key.as_str());
         }
+    }
+    if let Some((key, _)) = drafts.first_key_value() {
+        return Err(SyncError::Integrity(format!(
+            "catalogue does not contain the saved draft for {key}. Restore the recovery backup before continuing"
+        )));
     }
     Ok(())
 }
 
-pub(crate) fn verify_deleted_asset_backup(
+pub(crate) fn verify_absent_backup(
     ctx: &Context,
     conflicts: &[StoredConflict],
 ) -> Result<Option<PathBuf>> {
-    if !conflicts
-        .iter()
-        .any(|item| matches!(item.server, RecoveryValue::DeletedAsset { .. }))
-    {
+    if !conflicts.iter().any(|item| item.server.is_absent()) {
         return Ok(None);
     }
     let (backup, catalogue) = open_recovery_backup(ctx)?.ok_or_else(|| {
-        SyncError::Integrity("deleted asset recovery requires the original catalogue backup".into())
+        SyncError::Integrity(
+            "recovering an absent server record requires the original catalogue backup".into(),
+        )
     })?;
-    verify_deleted_asset_drafts(&catalogue, conflicts)?;
+    verify_absent_drafts(&catalogue, conflicts)?;
     Ok(Some(backup))
 }
 

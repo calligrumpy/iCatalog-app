@@ -490,6 +490,10 @@ D151 records a server-deleted asset in the companion journal with its stable
 key, local draft and bounded display name. The verified server snapshot
 replaces the replica after backup. L3 validates the backup and UID when the
 user accepts deletion, and L4 renders the saved draft and the single choice.
+D230 extends this path to server snapshots missing a locally edited or new
+Collection. The local draft supplies its name and full membership or rules.
+L3 keeps the absence marker in the companion and validates the draft against
+the backup. L4 uses the entity kind to describe the choice.
 
 ## 12. Sync transport security (D98)
 

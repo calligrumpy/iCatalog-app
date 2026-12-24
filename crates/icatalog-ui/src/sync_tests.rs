@@ -615,7 +615,7 @@ fn conflict_resolver_exposes_field_choices_and_combines_only_list_values() {
                     field: "label".into(),
                     value: icatalog_engine::SyncValue::Integer(2),
                 }],
-                deleted_asset_draft: None,
+                absent_server_draft: None,
             }],
             session_id: Some("session-1".into()),
             total_conflicts: 30,
@@ -662,7 +662,7 @@ fn conflict_resolver_exposes_field_choices_and_combines_only_list_values() {
                         display_name: "Blue.bmp".into(),
                         fields: vec![],
                         shared: vec![],
-                        deleted_asset_draft: None,
+                        absent_server_draft: None,
                     }],
                     applied: false,
                     recovery_backup: None,
@@ -699,7 +699,7 @@ fn collection_deletion_conflict_names_the_two_outcomes() {
                 choice: None,
             }],
             shared: vec![],
-            deleted_asset_draft: None,
+            absent_server_draft: None,
         }],
         session_id: Some("session-1".into()),
         total_conflicts: 1,
@@ -740,7 +740,7 @@ fn successful_resolution_clears_page_and_restores_editing() {
         display_name: "Red.bmp".into(),
         fields: vec![],
         shared: vec![],
-        deleted_asset_draft: None,
+        absent_server_draft: None,
     }];
     h.state_mut().sync_job = Some(sync_ui::SyncJob {
         path: fixture.path(),
@@ -785,7 +785,7 @@ fn ordinary_sync_after_applied_recovery_clears_cached_conflicts() {
         display_name: "Red.bmp".into(),
         fields: vec![],
         shared: vec![],
-        deleted_asset_draft: None,
+        absent_server_draft: None,
     }];
     h.state_mut().sync_job = Some(sync_ui::SyncJob {
         path: fixture.path(),
@@ -819,7 +819,7 @@ fn reopening_conflicts_reloads_saved_page_before_apply() {
         display_name: "Red.bmp".into(),
         fields: vec![],
         shared: vec![],
-        deleted_asset_draft: None,
+        absent_server_draft: None,
     }];
     h.state_mut().recovery_page = 1;
     h.state_mut().recovery_total_conflicts = 26;
@@ -1334,6 +1334,110 @@ fn deleted_asset_conflict_can_be_reopened_and_accepted() {
         .is_none());
     let backup = Context::open_read_only(backup_path).unwrap();
     assert_eq!(backup.catalog().annotation(1).unwrap().unwrap().rating, 4);
+}
+
+#[test]
+fn server_deleted_collection_keeps_the_draft_and_leaves_a_replacement_untouched() {
+    check_absent_collection(true, egui::Theme::Dark, 1.0);
+}
+
+#[test]
+fn offline_collection_with_a_removed_member_keeps_its_draft() {
+    check_absent_collection(false, egui::Theme::Light, 1.5);
+}
+
+fn check_absent_collection(existing: bool, theme: egui::Theme, scale: f32) {
+    let fixture = Fixture::new();
+    let canonical = Context::open_existing(fixture.path()).unwrap();
+    let server_id = existing.then(|| canonical.catalog().insert_collection("Album").unwrap());
+    let url = server(fixture.path());
+    let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
+    connect(
+        &mut h,
+        &url,
+        fixture.dir.path().join("absent-collection.sqlite"),
+    );
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    let local = h.state().ctx.catalog();
+    let id = if let Some(id) = server_id {
+        local.rename_collection(id, "Offline album").unwrap();
+        canonical.catalog().delete_collection(id).unwrap();
+        id
+    } else {
+        canonical.catalog().delete_asset(1).unwrap();
+        local.insert_collection("Offline album").unwrap()
+    };
+    local.add_to_collection(id, 1).unwrap();
+    assert_eq!(
+        canonical
+            .catalog()
+            .insert_collection("Replacement")
+            .unwrap(),
+        id
+    );
+
+    sync_now(&mut h);
+    let backup_path = h
+        .state()
+        .conflict_dialog
+        .as_ref()
+        .unwrap()
+        .recovery_backup
+        .clone()
+        .unwrap();
+    assert!(h
+        .get_by_label("Your saved Collection in the recovery backup")
+        .rect()
+        .is_positive());
+    for value in ["Offline album", "manual", "red"] {
+        assert!(h.get_by_label(value).rect().is_positive());
+    }
+    assert!(h
+        .query_by_label("Delete Collection and server changes")
+        .is_none());
+    assert!(h.query_by_label("Keep server Collection").is_none());
+    assert!(h
+        .get_by_label("Apply choices and sync")
+        .accesskit_node()
+        .is_disabled());
+    h.get_by_label("Accept server absence").focus();
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    h.get_by_label("Resolve later").click();
+    settle(&mut h);
+    assert!(h.state().conflict_dialog.is_none());
+    assert!(!h.state().can_edit_catalogue());
+    h.state_mut().show_conflict_resolution();
+    settle(&mut h);
+    assert!(!h
+        .get_by_label("Apply choices and sync")
+        .accesskit_node()
+        .is_disabled());
+    h.get_by_label("Apply choices and sync").focus();
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+
+    assert!(h.state().conflict_dialog.is_none(), "{}", h.state().status);
+    assert!(
+        h.state().can_edit_catalogue(),
+        "{:?} {}",
+        h.state().catalogue_access_state(),
+        h.state().status
+    );
+    for catalog in [canonical.catalog(), h.state().ctx.catalog()] {
+        assert_eq!(catalog.all_collections().unwrap().len(), 1);
+        assert_eq!(catalog.collection(id).unwrap().unwrap().name, "Replacement");
+        assert!(catalog.collection_assets(id).unwrap().is_empty());
+    }
+    let backup = Context::open_read_only(backup_path).unwrap();
+    assert_eq!(
+        backup.catalog().collection(id).unwrap().unwrap().name,
+        "Offline album"
+    );
+    assert_eq!(backup.catalog().collection_assets(id).unwrap(), vec![1]);
 }
 
 #[test]

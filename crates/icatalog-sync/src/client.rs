@@ -229,7 +229,7 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
             }
             util::verify_catalogue(backup, &current_id)?;
             util::verify_catalogue(&staged, &current_id)?;
-            journal::verify_deleted_asset_backup(ctx, &journal::conflicts(ctx)?)?;
+            journal::verify_absent_backup(ctx, &journal::conflicts(ctx)?)?;
             // Drop the old Context handle without releasing the fresh reservation.
             // The normal replacement path closes this reserved handle immediately
             // before rename, as it does for sync. Keeping a separate SQLite handle
@@ -266,7 +266,7 @@ pub(crate) fn recover_staged_snapshot(ctx: &mut Context) -> Result<bool> {
                     "sync recovery backup is not a regular file".into(),
                 ));
             }
-            journal::verify_deleted_asset_backup(ctx, &journal::conflicts(ctx)?)?;
+            journal::verify_absent_backup(ctx, &journal::conflicts(ctx)?)?;
         }
         Ok(())
     })();
@@ -397,9 +397,9 @@ fn sync_locked(
         match phase.as_deref() {
             Some("applied") => {
                 journal::verify_resolution_base(ctx, &recovery)?;
-                journal::verify_deleted_asset_backup(ctx, &recovery)?;
+                journal::verify_absent_backup(ctx, &recovery)?;
             }
-            Some("retry") => journal::verify_deleted_asset_drafts(ctx.catalog(), &recovery)?,
+            Some("retry") => journal::verify_absent_drafts(ctx.catalog(), &recovery)?,
             _ => return Err(SyncError::Protocol(
                 "unresolved sync conflicts are stored; review them with sync-resolve and apply your choices".into(),
             )),
@@ -544,25 +544,25 @@ fn sync_locked(
             local_changes.insert(key, local);
         }
     }
-    // An upload may succeed just before the server deletes the asset. Review
-    // that absence too if the downloaded snapshot no longer contains its UID.
+    // An upload may succeed just before the server deletes the asset or
+    // Collection. Review the missing UID even without a reported conflict.
     let reported: BTreeSet<_> = conflicts.iter().cloned().collect();
     conflicts.extend(
         local_changes
             .iter()
             .filter(|(key, local)| {
-                matches!(local.value, delta::Value::Annotation(_))
+                !matches!(local.value, delta::Value::CollectionDeletion { .. })
                     && !server_current.contains_key(*key)
                     && !reported.contains(*key)
             })
             .map(|(key, _)| key.clone()),
     );
     let mut durable_conflicts = Vec::new();
-    for key in &conflicts {
-        let local = local_changes.get(key).ok_or_else(|| {
+    for key in conflicts {
+        let local = local_changes.remove(&key).ok_or_else(|| {
             SyncError::Integrity("sync conflict is missing its local draft".into())
         })?;
-        let server = match (server_current.get(key), &local.value) {
+        let server = match (server_current.get(&key), &local.value) {
             (Some(server), _) => RecoveryValue::Change(server.clone()),
             // A verified snapshot has one annotation state per asset, even
             // without annotations. Missing revision rows fail snapshot reading.
@@ -577,15 +577,14 @@ fn sync_locked(
                     })?;
                 RecoveryValue::deleted_asset(&asset.name)
             }
-            (None, _) => {
-                return Err(SyncError::Integrity(
-                    "conflicting server entity is absent from the downloaded catalogue".into(),
-                ))
-            }
+            (None, delta::Value::Collection(_)) => RecoveryValue::AbsentCollection,
+            // A deletion rejected against a different revision can still
+            // agree with the verified snapshot. Both sides lack this UID.
+            (None, delta::Value::CollectionDeletion { .. }) => continue,
         };
         durable_conflicts.push(StoredConflict {
-            key: key.clone(),
-            local: local.clone(),
+            key,
+            local,
             server,
             choices: Vec::new(),
         });
@@ -646,14 +645,14 @@ fn sync_locked(
             expected_digest: &expected_digest,
         },
     )?;
-    journal::verify_deleted_asset_backup(ctx, &durable_conflicts)?;
+    journal::verify_absent_backup(ctx, &durable_conflicts)?;
     ctx.replace_catalogue_file(download.temp.path())?;
     util::sync_parent(ctx.path())?;
-    let action = if !conflicts.is_empty() {
+    let action = if !durable_conflicts.is_empty() {
         SyncAction::Resynced {
             backup: backup.clone(),
         }
-    } else if sent_bytes > 0 {
+    } else if sent_bytes > 0 && reported.is_empty() {
         SyncAction::Pushed
     } else {
         SyncAction::Pulled {
@@ -675,7 +674,7 @@ fn sync_locked(
         snapshot_bytes: download.snapshot_bytes,
         incremental: download.incremental,
         sent_bytes,
-        conflicts,
+        conflicts: durable_conflicts.into_iter().map(|item| item.key).collect(),
         backup,
         initial: baseline.is_none(),
     })

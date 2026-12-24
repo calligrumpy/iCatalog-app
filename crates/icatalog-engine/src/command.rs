@@ -133,9 +133,9 @@ pub struct SyncConflict {
     pub display_name: String,
     pub fields: Vec<SyncFieldConflict>,
     pub shared: Vec<SyncSharedField>,
-    /// Saved local annotations for an asset deleted on the server. The only
-    /// available resolution is to accept the server's deletion.
-    pub deleted_asset_draft: Option<Vec<SyncSharedField>>,
+    /// Local draft for an asset or Collection absent from the server snapshot.
+    /// Only the server choice is valid. The backup keeps the complete draft.
+    pub absent_server_draft: Option<Vec<SyncSharedField>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -356,8 +356,17 @@ fn render_resolve(result: &SyncResolveResult) -> String {
                 SyncEntityKind::Collection => "collection",
             }
         ));
-        if let Some(draft) = &conflict.deleted_asset_draft {
-            out.push_str("\n  The server removed this asset from the catalogue. The original media file may still exist.\n  Your saved annotations are in the recovery backup:");
+        if let Some(draft) = &conflict.absent_server_draft {
+            let action = match conflict.kind {
+                SyncEntityKind::Asset => {
+                    out.push_str("\n  The server removed this asset from the catalogue. The original media file may still exist.\n  Your saved annotations are in the recovery backup:");
+                    "Accept server deletion"
+                }
+                SyncEntityKind::Collection => {
+                    out.push_str("\n  This Collection is absent from the server. Applying keeps it absent.\n  Your saved Collection is in the recovery backup:");
+                    "Accept server absence"
+                }
+            };
             for field in draft {
                 out.push_str(&format!(
                     "\n    {}={}",
@@ -365,7 +374,9 @@ fn render_resolve(result: &SyncResolveResult) -> String {
                     render_sync_value(&field.value)
                 ));
             }
-            out.push_str("\n  Accept server deletion with --field existence --choice server.");
+            out.push_str(&format!(
+                "\n  {action} with --field existence --choice server."
+            ));
         }
         for field in &conflict.fields {
             out.push_str(&format!(

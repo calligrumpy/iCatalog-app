@@ -1070,8 +1070,8 @@ change the SQLite catalogue schema or protocol v2 records. Persist the URL and
 behavior settings. Offer an explicit `remember_security_files` option for
 token/CA file paths; never persist token contents. Read-only state comes from
 the companion journal, not a preference. Do not add automatic background
-syncing. Server-deleted conflict entities remain preserved locally but are not
-currently resolvable in the field-choice workflow.
+syncing. The initial field-choice workflow preserved server-deleted
+conflict entities locally. D151 and D230 add explicit recovery for them.
 
 Validation must cover offline/check-on-open behavior, read-only command gating,
 durable conflict choices, mixed field decisions, retry and rollback after
@@ -2673,3 +2673,17 @@ branch and tag refs. Keep matching versions on their existing commit.
 Pass the resulting commit to the draft, builds and upload check because
 the dispatch SHA can precede the version commit. Existing tags, recovery
 and publication builds retain strict read-only version validation.
+
+## D230 — Recover Collection drafts absent from the server (2026-12-24)
+
+Use the verified download to identify a missing Collection by UID, even
+when the server accepted the edit before another writer removed it. A
+missing UID can also mean a new manual Collection failed to upload because
+a member disappeared. Describe the absence without assuming a deletion.
+
+Extend D151's backup and explicit server choice to these drafts. Preserve
+complete membership or Smart rules for manual recovery. Automatic recreation
+could undo a deliberate deletion or drop unavailable members. When both
+sides already lack the UID, no draft needs resolution. Keep server revision
+checks, tombstones, the HTTP protocol and the catalogue schema unchanged.
+See [conflict recovery](sync.md#conflict-policy-and-retries).

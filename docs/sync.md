@@ -81,11 +81,14 @@ marker and conflict state. A failed swap retains the keys for retry. Older
 clients cannot use these records. Finish interrupted syncs with the updated
 client and keep the companion with its replica.
 
-A conflicting Collection can be absent from the downloaded snapshot. This
-happens if the server deleted a Collection edited on the replica or rejected
-a new offline Collection with a missing member. The client stops before
-backup, recovery session creation or replacement. The draft remains in the
-active replica. See [how to preserve it](sync-user-guide.md#if-a-conflicting-collection-is-absent-from-the-server).
+**Absent Collections (D230).** A verified snapshot may lack a Collection
+edited offline, including one deleted after upload but before download.
+A new manual Collection rejected because a member disappeared is also
+absent. The client backs up the local catalogue, saves the full draft and
+an absence marker in the companion, then installs the server snapshot.
+If both sides deleted the same UID, the verified states agree even when
+the server rejected a deletion against a different revision. Another
+Collection using the old numeric ID is independent.
 
 ## Desktop check and conflict recovery (D99)
 
@@ -195,9 +198,16 @@ deletion. Choose `existence` with `--choice server` in the CLI, or select
 the backup and the UID's absence in the replica. The choice sends no asset edits
 to the server, and the backup remains available after sync. Reimported assets
 have their own UIDs. The HTTP protocol and catalogue schema are unchanged.
-Use an updated client to finish an active deleted-asset conflict. Recovery for
-conflicting Collections absent from the server remains open. Details of CLI
-action names and desktop controls are in the [development guide](development.md)
+
+For an [absent Collection](sync-user-guide.md#if-a-conflicting-collection-is-absent-from-the-server),
+review the saved name, type and membership preview or Smart rules. The only
+choice is **Accept server absence** (`existence`, `server`). Apply rechecks
+the baseline and missing UID under the writer reservation and verifies the
+backup's UID, local revision and full draft. The choice never uploads the
+Collection. The companion uses a client-only marker that older clients
+cannot read. Finish either kind of recovery with an updated client.
+
+See the CLI actions and desktop controls in the [development guide](development.md)
 and [sync user guide](sync-user-guide.md). `show`, `choose` and `apply` require
 the current `--session-id`. Choose checks it in the transaction that saves the
 choice. Apply checks the active catalogue values under the SQLite writer
@@ -427,7 +437,7 @@ This performs GET only, verifies SHA-256 before caching and makes no request whe
 
 ## Remaining work
 
-Automatic background sync; manual/Smart Collection conversion; recovery for conflicting Collections absent from the server snapshot; external preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
+Automatic background sync; manual/Smart Collection conversion; external preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
 
 The [proposed image analysis workflow](roadmap.md#local-image-descriptions-and-people-d161-proposed)
 starts with generation on the authoritative catalogue and distributes searchable

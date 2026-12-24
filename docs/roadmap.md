@@ -63,6 +63,8 @@ and Linux x64. The [Windows and macOS gates passed](development.md#automated-ui-
 on 2026-12-13. Native Windows/Linux GUI interaction remains unverified. The
 engine rescan test target avoids Windows installer-name detection, and
 absolute-path UI fixtures use platform-native temporary directories.
+D227 extends the measured Linux screenshot tolerances to the dark and
+light unavailable previews and the dark preview removal dialog.
 
 The native Update smoke timeout is resolved: the test uses a unique temporary app identity with guarded PID targeting to avoid confusing another running iCatalog, and waits for foreground/menu readiness and picker dismissal. Three consecutive final local smoke runs passed Update persistence, Import cancellation and Command-Q; the workspace gate passed. Automation stage logs now survive failures/timeouts. Self-hosted native workflow execution remains unverified.
 
@@ -114,8 +116,9 @@ failed credentials preserve local work, and no secret enters catalogue snapshots
 or URL preferences. D226 adds [optional private HTTPS](nas-docker.md#automatic-https-for-a-private-nas)
 with first-run certificate and token generation, a persistent Compose mount
 and a desktop client folder picker. Local CLI restart and rotation tests,
-desktop checks and Podman Compose configuration passed. Secure container
-runtime validation remains open. Automatic renewal, public certificate
+desktop checks and Podman Compose configuration passed. [Hosted Compose checks](https://github.com/calligrumpy/iCatalog-app/actions/runs/51581552318)
+verified authenticated HTTPS after service replacement on x86-64 and
+ARM64. Automatic renewal, public certificate
 issuance, user accounts and desktop secret storage are not included.
 The vendored HTTP dependency has
 bounded rejected-upload handling and fallible TLS configuration. Native ARM64 Linux

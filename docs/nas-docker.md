@@ -379,6 +379,11 @@ configuration, clone/edit/Collection sync, prompt signal handling and
 fresh-clone persistence after replacing the server container. The secure
 Compose test also copies the two client files, checks that TLS trust alone
 does not grant access and authenticates again after service replacement.
+On 2026-12-24, [NAS run 51581552318](https://github.com/calligrumpy/iCatalog-app/actions/runs/51581552318)
+passed these HTTP and HTTPS checks on x86-64 and ARM64 at `22d9047`.
+The Compose fixture uses the non-root host account for bind mounts so
+the test can read private previews and client files. On a root runner
+the container keeps its unprivileged default.
 
 Run runtime checks on Linux-local storage visible to the engine. Local validation
 passed on native ARM64 Linux and with the x86-64 application under emulation.

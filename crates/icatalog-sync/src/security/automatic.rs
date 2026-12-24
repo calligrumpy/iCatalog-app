@@ -126,13 +126,13 @@ fn check_private(path: &Path, directory: bool) -> Result<()> {
 }
 
 fn private_dir(path: &Path) -> Result<()> {
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        fs::DirBuilder::new().mode(0o700).create(path)?;
     }
-    builder.create(path)?;
+    #[cfg(not(unix))]
+    fs::create_dir(path)?;
     crate::util::sync_parent(path)
 }
 

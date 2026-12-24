@@ -247,6 +247,15 @@ fn forget_refuses_a_replaced_copy_with_the_same_generation() {
         "source", current, "forget", "--id", "1", "--assets", "remove",
     ];
     let preview = ok(&args);
+    // Import stores the platform-native spelling and asset_by_path matches it exactly.
+    let original = dir.path().join("second").join("pic.bmp");
+    let original_path = original.to_str().unwrap();
+    let expected = Context::open_read_only(&copy)
+        .unwrap()
+        .catalog()
+        .asset_by_path(original_path)
+        .unwrap()
+        .unwrap();
     std::fs::rename(&path, dir.path().join("old.icatalog")).unwrap();
     std::fs::rename(&copy, &path).unwrap();
     let mut confirm = args.to_vec();
@@ -258,12 +267,12 @@ fn forget_refuses_a_replaced_copy_with_the_same_generation() {
         replacement.catalog().annotation(1).unwrap().unwrap().rating,
         4
     );
-    let original = dir.path().join("second/pic.bmp");
-    assert!(replacement
+    let retained = replacement
         .catalog()
-        .asset_by_path(original.to_str().unwrap())
+        .asset_by_path(original_path)
         .unwrap()
-        .is_some());
+        .unwrap();
+    assert_eq!(retained.uid, expected.uid);
     assert!(original.is_file());
     assert!(!result.status.success());
 }

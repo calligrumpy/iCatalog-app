@@ -65,6 +65,14 @@ fn credentials_are_persistent_and_only_two_files_are_distributed() {
         assert!(load(&p).unwrap().uses_tls());
         let identity = dir.path().join("identity");
         let client = identity.join("client");
+        #[cfg(unix)]
+        for directory in [&identity, &client] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                directory.metadata().unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
         let (token, ca) = client_files(&client).unwrap();
         assert_eq!(client.read_dir().unwrap().count(), 2);
         assert_eq!(identity.read_dir().unwrap().count(), 4);

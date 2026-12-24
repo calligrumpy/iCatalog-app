@@ -2639,3 +2639,12 @@ signing. Renew or change names by provisioning a fresh directory and
 redistributing the client files. Reuse complete identities and stop on
 partial or inconsistent state. A new desktop picker selects both client paths
 with the existing D99 consent rules. No schema or protocol change.
+
+## D227 — Calibrate three Linux preview comparisons (2026-12-24)
+
+The [Linux screenshots from run 51571037366](https://github.com/calligrumpy/iCatalog-app/actions/runs/51571037366)
+matched the reviewed layout and differed by at most 2/255 per RGB channel.
+Following D96, use the lowest reported YIQ thresholds with zero failing
+pixels for the unavailable preview in dark (3.0) and light (1.5) themes
+and for the dark removal dialog (1.0). Keep the baselines and all other
+comparisons unchanged.

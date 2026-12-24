@@ -789,27 +789,26 @@ fn unavailable_and_corrupt_previews_show_errors_without_reading_originals() {
 }
 
 pub(super) fn visual_snapshots(results: &mut egui_kittest::SnapshotResults) {
+    let snapshot = |h: &mut Harness<'_, App>, name: &str, linux_threshold| {
+        let options = h
+            .options()
+            .clone()
+            .threshold(egui_kittest::OsThreshold::new(0.6).linux(linux_threshold));
+        h.snapshot_options(name, &options);
+    };
     let fixture = Fixture::new();
     seed(&fixture, false);
-    for (theme, name) in [
-        (egui::Theme::Dark, "catalogue-preview"),
-        (egui::Theme::Light, "catalogue-preview-light"),
+    // Run 46077916213: one reviewed panel-edge pixel differs by 2/255
+    // per channel in the light theme on Linux.
+    for (theme, name, linux_threshold) in [
+        (egui::Theme::Dark, "catalogue-preview", 0.6),
+        (egui::Theme::Light, "catalogue-preview-light", 3.0),
     ] {
         let mut h = fixture.harness_with_display([800.0, 600.0], 1.0, theme);
         open_from_menu(&mut h);
         h.event(egui::Event::PointerGone);
         h.run();
-        if theme == egui::Theme::Light {
-            // Run 46077916213: one reviewed panel-edge pixel differs by
-            // 2/255 per channel on Linux. Keep zero failures and the baseline.
-            let options = h
-                .options()
-                .clone()
-                .threshold(egui_kittest::OsThreshold::new(0.6).linux(3.0));
-            h.snapshot_options(name, &options);
-        } else {
-            h.snapshot(name);
-        }
+        snapshot(&mut h, name, linux_threshold);
         results.extend(h.take_snapshot_results());
     }
     seed_preview(&fixture, 2, 960, false);
@@ -823,37 +822,34 @@ pub(super) fn visual_snapshots(results: &mut egui_kittest::SnapshotResults) {
     carousel.snapshot("catalogue-preview-carousel");
     results.extend(carousel.take_snapshot_results());
 
+    // Run 51571037366: the reviewed Linux images differ by at most 2/255
+    // per channel. Use the lowest reported thresholds with zero failures.
     let absent = Fixture::new();
-    let mut h = absent.harness([800.0, 600.0]);
-    let linux_pixel_rounding_options = h
-        .options()
-        .clone()
-        .threshold(egui_kittest::OsThreshold::new(0.6).linux(1.0));
-    open_from_menu(&mut h);
-    h.event(egui::Event::PointerGone);
-    h.run();
-    h.snapshot_options(
-        "catalogue-preview-unavailable",
-        &linux_pixel_rounding_options,
-    );
-    results.extend(h.take_snapshot_results());
+    for (theme, name, linux_threshold) in [
+        (egui::Theme::Dark, "catalogue-preview-unavailable", 3.0),
+        (
+            egui::Theme::Light,
+            "catalogue-preview-unavailable-light",
+            1.5,
+        ),
+    ] {
+        let mut h = absent.harness_with_display([800.0, 600.0], 1.0, theme);
+        open_from_menu(&mut h);
+        h.event(egui::Event::PointerGone);
+        h.run();
+        snapshot(&mut h, name, linux_threshold);
+        results.extend(h.take_snapshot_results());
+    }
 
-    let mut h = absent.harness_with_display([800.0, 600.0], 1.0, egui::Theme::Light);
-    open_from_menu(&mut h);
-    h.event(egui::Event::PointerGone);
-    h.run();
-    h.snapshot("catalogue-preview-unavailable-light");
-    results.extend(h.take_snapshot_results());
-
-    for (theme, name) in [
-        (egui::Theme::Dark, "catalogue-remove-previews"),
-        (egui::Theme::Light, "catalogue-remove-previews-light"),
+    for (theme, name, linux_threshold) in [
+        (egui::Theme::Dark, "catalogue-remove-previews", 1.0),
+        (egui::Theme::Light, "catalogue-remove-previews-light", 0.6),
     ] {
         let mut h = fixture.harness_with_display([800.0, 600.0], 1.0, theme);
         open_remove_all(&mut h);
         h.event(egui::Event::PointerGone);
         h.run();
-        h.snapshot(name);
+        snapshot(&mut h, name, linux_threshold);
         results.extend(h.take_snapshot_results());
     }
 
@@ -866,7 +862,7 @@ pub(super) fn visual_snapshots(results: &mut egui_kittest::SnapshotResults) {
     settle(&mut h);
     h.event(egui::Event::PointerGone);
     h.run();
-    h.snapshot_options("catalogue-preview-fetch", &linux_pixel_rounding_options);
+    snapshot(&mut h, "catalogue-preview-fetch", 1.0);
     results.extend(h.take_snapshot_results());
 }
 

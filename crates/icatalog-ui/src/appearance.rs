@@ -160,10 +160,10 @@ impl Controller {
     }
 }
 
-struct SettingsLock(std::fs::File);
+pub(super) struct SettingsLock(std::fs::File);
 
 impl SettingsLock {
-    fn acquire(path: &Path) -> Result<Self, String> {
+    pub(super) fn acquire(path: &Path) -> Result<Self, String> {
         let file = open_settings_lock(path)?;
         file.try_lock().map_err(|error| error.to_string())?;
         Ok(Self(file))

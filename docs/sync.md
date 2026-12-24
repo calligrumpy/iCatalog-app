@@ -101,6 +101,14 @@ versioned TOML file is written atomically. Legacy
 remembering disabled. The CLI remains explicit and requires its normal `--url`
 argument.
 
+Settings and Sync re-read saved preferences under a per-catalogue lock.
+Independent changes are combined and unchanged preferences skip the write.
+If Apply picks up new file paths from another window, it displays them for
+review before sending the choices. An enabled opening check requires any
+selected connection file paths to be remembered.
+If another window changed the address or made incompatible file selections,
+reopen the catalogue to review the latest settings (D221).
+
 Opening first checks for an interrupted local recovery journal; it does not
 retry or install a staged snapshot automatically. The read-only
 `sync-resolve --action list` result reports `recovery_pending` and

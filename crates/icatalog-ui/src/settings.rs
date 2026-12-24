@@ -276,12 +276,15 @@ impl App {
                     token_file: sync_ui::preference_file_path(dialog.token_file.as_deref(), true)?,
                     ca_file: sync_ui::preference_file_path(dialog.ca_file.as_deref(), true)?,
                 };
-                sync_ui::save_preferences(&self.path, &prefs)?;
-                Ok(prefs)
+                sync_ui::update_preferences(&self.path, &self.sync_preferences, prefs)
             })();
             match result {
                 Ok(prefs) => {
                     self.sync_url = prefs.url.clone();
+                    dialog.check_on_open = prefs.check_on_open;
+                    dialog.remember_security_files = prefs.remember_security_files;
+                    dialog.token_file = prefs.token_file.as_deref().map(PathBuf::from);
+                    dialog.ca_file = prefs.ca_file.as_deref().map(PathBuf::from);
                     self.sync_preferences = prefs;
                     dialog.error = None;
                     dialog.saved = true;

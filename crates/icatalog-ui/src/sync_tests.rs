@@ -1595,6 +1595,48 @@ fn security_files_reach_clone_and_sync_workers_without_saving_credentials() {
 }
 
 #[test]
+fn conflict_apply_requires_review_of_concurrently_changed_files() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    let token = fixture.dir.path().join("session-token.txt");
+    let ca = fixture.dir.path().join("session-ca.pem");
+    let prefs = &mut h.state_mut().sync_preferences;
+    prefs.url = "https://127.0.0.1:1".into();
+    prefs.remember_security_files = true;
+    prefs.token_file = Some(token.to_str().unwrap().into());
+    prefs.ca_file = Some(ca.to_str().unwrap().into());
+    sync_ui::save_preferences(&fixture.path(), prefs).unwrap();
+    let mut newer = prefs.clone();
+    let replacement = fixture.dir.path().join("new-ca.pem");
+    newer.ca_file = Some(replacement.to_str().unwrap().into());
+    sync_ui::save_preferences(&fixture.path(), &newer).unwrap();
+    h.state_mut().conflict_dialog = Some(sync_ui::ConflictDialog {
+        conflicts: vec![],
+        session_id: Some("synthetic-missing-session".into()),
+        total_conflicts: 0,
+        page: 0,
+        page_size: 25,
+        selected_conflict: 0,
+        all_choices_made: true,
+        error: None,
+        recovery_backup: None,
+        url: "https://127.0.0.1:1".into(),
+        token_file: Some(token.clone()),
+        ca_file: Some(ca.clone()),
+        remember_security_files: true,
+    });
+    settle(&mut h);
+    h.get_by_label("Apply choices and sync").click();
+    settle(&mut h);
+
+    let dialog = h.state().conflict_dialog.as_ref().unwrap();
+    assert_eq!(dialog.ca_file.as_ref(), Some(&replacement));
+    assert!(dialog.error.as_deref().unwrap().contains("Review them"));
+    assert!(h.state().worker.is_none());
+    assert!(h.state().sync_job.is_none());
+}
+
+#[test]
 fn conflict_apply_preserves_session_security_paths_without_persisting_them() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([800.0, 600.0]);
@@ -1863,4 +1905,22 @@ fn clone_with_existing_preferences() {
     connect(&mut h, &url, dest.clone());
     assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), original);
     assert!(!dest.exists());
+}
+
+#[test]
+fn sync_keeps_newer_settings() {
+    let fixture = Fixture::new();
+    let url = server(fixture.path());
+    let path = fixture.dir.path().join("client.sqlite");
+    let mut h = fixture.harness([1100.0, 720.0]);
+    connect(&mut h, &url, path.clone());
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    let id = catalogue_id(&path);
+    let mut newer = sync_ui::load_preferences(&path, &id).unwrap();
+    assert!(!newer.check_on_open);
+    newer.check_on_open = true;
+    sync_ui::save_preferences(&path, &newer).unwrap();
+    sync_now(&mut h);
+    assert_eq!(sync_ui::load_preferences(&path, &id).unwrap(), newer);
 }

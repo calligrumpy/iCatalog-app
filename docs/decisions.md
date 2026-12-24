@@ -2595,3 +2595,10 @@ Use the declared namespace URI and property name at the point of use.
 Apply declarations before reading attributes and restore outer bindings
 on close. Preserve conventional undeclared prefixes for partial packets.
 First ingest still seeds annotations once, so existing ratings stay intact.
+
+## D221 — Merge concurrent desktop connection changes (2026-12-24)
+
+Compare the draft with its previous saved values and the latest settings
+under a shared file lock. Retain independent edits, skip unchanged saves
+and flag conflicting changes for review. Keep session-only paths transient.
+Publish legacy settings migrations exclusively.

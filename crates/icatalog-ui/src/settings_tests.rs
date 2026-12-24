@@ -177,6 +177,61 @@ fn connection_save_is_explicit_local_and_never_starts_sync() {
 }
 
 #[test]
+fn two_connection_dialogs_merge_independent_edits_and_keep_a_conflicting_draft() {
+    let fixture = Fixture::new();
+    let mut saved = prefs(&fixture);
+    saved.url = "https://nas.example".into();
+    sync_ui::save_preferences(&fixture.path(), &saved).unwrap();
+    let mut first = fixture.harness([800.0, 600.0]);
+    let mut second = fixture.harness([800.0, 600.0]);
+    open_sync_settings(&mut first);
+    open_sync_settings(&mut second);
+    first.get_by_label("Check for updates when opening").click();
+    settle(&mut first);
+    first.get_by_label("Save connection settings").click();
+    settle(&mut first);
+    let token = fixture.dir.path().join("token");
+    second
+        .state_mut()
+        .settings_dialog
+        .as_mut()
+        .unwrap()
+        .token_file = Some(token.clone());
+    settle(&mut second);
+    second.get_by_label("Save connection settings").click();
+    settle(&mut second);
+    let draft = second.state_mut().settings_dialog.as_mut().unwrap();
+    assert!(draft.error.as_ref().unwrap().contains("another window"));
+    assert_eq!(draft.token_file, Some(token.clone()));
+    draft.remember_security_files = true;
+    settle(&mut second);
+    second.get_by_label("Save connection settings").click();
+    settle(&mut second);
+    let merged = prefs(&fixture);
+    assert!(merged.check_on_open && merged.remember_security_files);
+    assert_eq!(merged.token_file.as_deref(), token.to_str());
+    assert_eq!(second.state().sync_preferences, merged);
+    assert!(
+        second
+            .state()
+            .settings_dialog
+            .as_ref()
+            .unwrap()
+            .check_on_open
+    );
+
+    let draft = first.state_mut().settings_dialog.as_mut().unwrap();
+    draft.url = "https://elsewhere.example".into();
+    draft.check_on_open = false;
+    first.get_by_label("Save connection settings").click();
+    settle(&mut first);
+    let draft = first.state().settings_dialog.as_ref().unwrap();
+    assert!(draft.error.as_ref().unwrap().contains("another window"));
+    assert_eq!(draft.url, "https://elsewhere.example");
+    assert_eq!(prefs(&fixture), merged);
+}
+
+#[test]
 fn connection_validation_and_failed_save_keep_drafts_and_previous_preferences() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([800.0, 600.0]);

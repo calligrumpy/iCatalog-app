@@ -115,7 +115,8 @@ pub(super) fn load_preferences(path: &Path, catalogue_id: &str) -> Result<SyncPr
                         url,
                         ..Default::default()
                     };
-                    save_preferences(path, &prefs)?;
+                    // A separate window may already have saved a new connection.
+                    write_preferences(path, &prefs, true)?;
                     return Ok(prefs);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -182,6 +183,16 @@ pub(super) fn save_preferences(path: &Path, prefs: &SyncPreferences) -> Result<(
 }
 
 fn create_preferences(path: &Path, prefs: &SyncPreferences) -> Result<(), String> {
+    let _lock =
+        super::appearance::SettingsLock::acquire(&settings_path(path).with_extension("lock"))?;
+    // The destination was vacant when Clone published the database. Another
+    // window may have saved its own settings before this worker finished.
+    match std::fs::symlink_metadata(legacy_settings_path(path)) {
+        Ok(_) => return Err("Legacy connection settings already exist.".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+
     write_preferences(path, prefs, true)
 }
 
@@ -235,18 +246,92 @@ fn write_preferences(path: &Path, prefs: &SyncPreferences, create: bool) -> Resu
         .map_err(|e| e.to_string())?;
     drop(file);
     if create {
-        // The destination was vacant when Clone published the database. Another
-        // window may have saved its own settings before this worker finished.
-        match std::fs::symlink_metadata(legacy_settings_path(path)) {
-            Ok(_) => return Err("Legacy connection settings already exist.".into()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.to_string()),
-        }
         std::fs::hard_link(temp.path(), settings).map_err(|e| e.to_string())?;
     } else {
         std::fs::rename(temp.path(), settings).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+fn persisted(prefs: &SyncPreferences) -> SyncPreferences {
+    let mut stored = prefs.clone();
+    if !stored.remember_security_files {
+        stored.token_file = None;
+        stored.ca_file = None;
+    }
+    stored
+}
+
+// Keep the address, opt-in and selected credentials associated with the server
+// the user reviewed. Never transfer them across concurrent server changes.
+pub(super) fn update_preferences(
+    path: &Path,
+    previous: &SyncPreferences,
+    mut draft: SyncPreferences,
+) -> Result<SyncPreferences, String> {
+    const CHANGED: &str =
+        "Connection settings changed in another window. Reopen the catalogue to review them.";
+    let _lock =
+        super::appearance::SettingsLock::acquire(&settings_path(path).with_extension("lock"))?;
+    let latest = load_preferences(path, &previous.catalogue_id)?;
+    let before = persisted(previous);
+    if latest != before {
+        if latest.url != previous.url
+            || draft.url != previous.url
+            || draft.catalogue_id != previous.catalogue_id
+        {
+            return Err(CHANGED.into());
+        }
+        if draft.check_on_open == previous.check_on_open {
+            draft.check_on_open = latest.check_on_open;
+        }
+        // A concurrent change to the remember option must never opt a
+        // session-only path into persistence, or discard an edited path.
+        if latest.remember_security_files != previous.remember_security_files {
+            if draft.remember_security_files != previous.remember_security_files
+                || draft.token_file != previous.token_file
+                || draft.ca_file != previous.ca_file
+            {
+                return Err(CHANGED.into());
+            }
+            draft.remember_security_files = latest.remember_security_files;
+            draft.token_file = latest.token_file.clone();
+            draft.ca_file = latest.ca_file.clone();
+        } else {
+            for (old, saved, edited) in [
+                (
+                    &before.token_file,
+                    &latest.token_file,
+                    &mut draft.token_file,
+                ),
+                (&before.ca_file, &latest.ca_file, &mut draft.ca_file),
+            ] {
+                if saved != old {
+                    if draft.remember_security_files != previous.remember_security_files
+                        || (edited != old && edited != saved)
+                    {
+                        return Err(CHANGED.into());
+                    }
+                    edited.clone_from(saved);
+                }
+            }
+        }
+    }
+    if draft.check_on_open
+        && !draft.remember_security_files
+        && (draft.token_file.is_some() || draft.ca_file.is_some())
+    {
+        if latest != before {
+            return Err(CHANGED.into());
+        }
+        return Err(
+            "Remember the connection file paths or turn off the opening check in Settings.".into(),
+        );
+    }
+    if persisted(&draft) != latest {
+        save_preferences(path, &draft)?;
+    }
+    Ok(draft)
 }
 
 #[cfg(test)]
@@ -1012,14 +1097,33 @@ impl App {
                 return;
             }
         };
-        if let Err(error) = save_preferences(&self.path, &prefs) {
-            if let Some(d) = &mut self.conflict_dialog {
-                d.error = Some(format!("Cannot save settings: {error}"));
+        match update_preferences(&self.path, &self.sync_preferences, prefs) {
+            Ok(saved) => self.sync_preferences = saved,
+            Err(error) => {
+                if let Some(d) = &mut self.conflict_dialog {
+                    d.error = Some(format!("Cannot save settings: {error}"));
+                }
+                return;
             }
-            return;
         }
-        self.sync_preferences = prefs;
-        self.sync_url = dialog.url.trim().to_owned();
+        self.sync_url = self.sync_preferences.url.clone();
+        if let Some(dialog) = &mut self.conflict_dialog {
+            let files_changed = dialog.token_file.as_deref()
+                != self.sync_preferences.token_file.as_deref().map(Path::new)
+                || dialog.ca_file.as_deref()
+                    != self.sync_preferences.ca_file.as_deref().map(Path::new);
+            dialog.remember_security_files = self.sync_preferences.remember_security_files;
+            dialog.token_file = self
+                .sync_preferences
+                .token_file
+                .as_deref()
+                .map(PathBuf::from);
+            dialog.ca_file = self.sync_preferences.ca_file.as_deref().map(PathBuf::from);
+            if files_changed {
+                dialog.error = Some("Connection files changed in another window. Review them before applying choices.".into());
+                return;
+            }
+        }
         let selected_assets = Some(self.selection.capture_uids(&self.assets));
         let selected_collections = self.selected_collection_uids();
         let path = self.path.clone();
@@ -1212,6 +1316,7 @@ impl App {
         if !job.clone || result.is_ok() {
             self.reopen_after_sync();
         }
+        let previous_preferences = self.sync_preferences.clone();
         if result.is_ok() && self.catalogue_error.is_none() {
             if let Ok(Some(row)) = self.ctx.catalog().catalogue() {
                 self.sync_preferences.catalogue_id = row.id;
@@ -1299,10 +1404,32 @@ impl App {
             let saved = if job.clone {
                 create_preferences(&self.path, &self.sync_preferences)
             } else {
-                save_preferences(&self.path, &self.sync_preferences)
+                update_preferences(
+                    &self.path,
+                    &previous_preferences,
+                    self.sync_preferences.clone(),
+                )
+                .map(|prefs| self.sync_preferences = prefs)
             };
             if let Err(error) = saved {
                 message.push_str(&format!("\nCannot remember server address: {error}"));
+                // Keep a failed draft in the dialog for retry, without treating
+                // it as the saved state of an unchanged catalogue.
+                if !job.clone
+                    && conflicts.is_empty()
+                    && previous_preferences.catalogue_id == self.sync_preferences.catalogue_id
+                {
+                    self.sync_url = previous_preferences.url.clone();
+                    self.sync_preferences = previous_preferences;
+                }
+            } else if let Some(dialog) = &mut self.sync_dialog {
+                dialog.remember_security_files = self.sync_preferences.remember_security_files;
+                dialog.token_file = self
+                    .sync_preferences
+                    .token_file
+                    .as_deref()
+                    .map(PathBuf::from);
+                dialog.ca_file = self.sync_preferences.ca_file.as_deref().map(PathBuf::from);
             }
         }
         let reopen_error = self.catalogue_error.clone();
@@ -1633,6 +1760,26 @@ mod tests {
         assert!(save_url(&path, CATALOGUE_ID, "ftp://unsupported").is_err());
         assert!(save_url(&path, CATALOGUE_ID, "https://user:secret@nas:8443").is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn opening_check_cannot_drop_its_saved_paths_during_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("catalogue.icatalog");
+        let saved = SyncPreferences {
+            catalogue_id: CATALOGUE_ID.into(),
+            url: "https://nas:8443".into(),
+            check_on_open: true,
+            remember_security_files: true,
+            ca_file: Some(dir.path().join("ca.pem").to_str().unwrap().into()),
+            ..Default::default()
+        };
+        save_preferences(&path, &saved).unwrap();
+        let mut draft = saved.clone();
+        draft.remember_security_files = false;
+        let error = update_preferences(&path, &saved, draft).unwrap_err();
+        assert!(error.contains("opening check"));
+        assert_eq!(load_preferences(&path, CATALOGUE_ID).unwrap(), saved);
     }
 
     #[test]

@@ -12,6 +12,9 @@ on:
       draft_id:
         type: string
         required: true
+      draft_sha:
+        type: string
+        required: true
   # Leave release_tag empty for an artifact-only build of the selected ref.
   workflow_dispatch:
     inputs:
@@ -44,7 +47,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_tag && !inputs.draft_id && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          ref: ${{ inputs.draft_sha || (inputs.release_tag && format('refs/tags/{0}', inputs.release_tag)) || github.sha }}
       - name: Check binary versions and release tag
         id: source
         run: |
@@ -123,7 +126,7 @@ jobs:
         shell: bash
         run: cargo test --locked -p icatalog-catalog -p icatalog-media -p icatalog-engine -p icatalog-cli -p icatalog-sync --target "$RUST_TARGET"
       - name: Use corrected release tooling for recovery builds
-        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && !inputs.draft_sha
         shell: bash
         env:
           WORKFLOW_SHA: ${{ github.sha }}
@@ -188,7 +191,7 @@ jobs:
     with:
       source_ref: ${{ needs.version.outputs.source_sha }}
       recovery: ${{ inputs.recovery || false }}
-      tooling_ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && github.sha || '' }}
+      tooling_ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && !inputs.draft_sha && github.sha || '' }}
 
   linux-install:
     needs: [version, build]
@@ -209,7 +212,7 @@ jobs:
         with:
           ref: ${{ needs.version.outputs.source_sha }}
       - name: Use corrected release tooling for recovery checks
-        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && !inputs.draft_sha
         env:
           WORKFLOW_SHA: ${{ github.sha }}
         run: |
@@ -242,7 +245,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.draft_sha || github.sha }}
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -254,10 +257,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RECOVERY: ${{ inputs.recovery || false }}
           DRAFT_ID: ${{ inputs.draft_id }}
+          DRAFT_SHA: ${{ inputs.draft_sha }}
         run: |
           if [[ -n "$DRAFT_ID" ]]; then
             [[ "$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)" == "$DRAFT_ID" ]]
-            [[ "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" == "$GITHUB_SHA" ]]
+            [[ "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" == "$DRAFT_SHA" ]]
           fi
           bash packaging/upload-release.sh "$RELEASE_TAG" "$RECOVERY" assets
           if [[ "$RECOVERY" != true ]]; then

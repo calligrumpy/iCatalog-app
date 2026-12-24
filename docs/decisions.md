@@ -2662,3 +2662,14 @@ addition to the existing package checks. Keep D133's manual build and
 explicit recovery paths. A GitHub `release.published` event runs the matrix
 for preprod (prerelease) and prod (stable) without uploading to the release.
 See [workflow triggers](development.md#github-actions-triggers-d228).
+
+## D229 — Set binary versions during draft creation (2026-12-24)
+
+[Draft run 1](https://github.com/calligrumpy/iCatalog-app/actions/runs/51610606584)
+stopped before tagging because both binaries still declared the prior alpha.
+Use the requested new tag to set both versions and update their lockfile
+entries. Push the version commit and new tag atomically to the selected
+branch and tag refs. Keep matching versions on their existing commit.
+Pass the resulting commit to the draft, builds and upload check because
+the dispatch SHA can precede the version commit. Existing tags, recovery
+and publication builds retain strict read-only version validation.

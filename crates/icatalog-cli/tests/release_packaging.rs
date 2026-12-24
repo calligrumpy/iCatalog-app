@@ -52,6 +52,10 @@ fn hosted_checks_are_manual_for_branches_and_required_for_releases() {
     assert!(draft.contains("needs: draft"));
     assert!(draft.contains("uses: ./.github/workflows/release.yml"));
     assert!(draft.contains("draft_id: ${{ needs.draft.outputs.release_id }}"));
+    assert!(draft.contains("draft_sha: ${{ needs.draft.outputs.source_sha }}"));
+    assert!(release.contains("ref: ${{ inputs.draft_sha || (inputs.release_tag"));
+    assert!(upload.contains("DRAFT_SHA: ${{ inputs.draft_sha }}"));
+    assert!(upload.contains(r#"--jq .object.sha)" == "$DRAFT_SHA""#));
 }
 
 #[cfg(unix)]
@@ -65,74 +69,151 @@ fn draft_workflow_creates_only_new_tags_and_unpublished_releases() {
         .split("\n\n")
         .next()
         .unwrap();
+    // Exercise the real versioning and atomic push against a disposable local
+    // remote. Only the GitHub API calls are simulated.
     let scratch = tempfile::tempdir().unwrap();
+    let work = scratch.path().join("work");
+    let remote = scratch.path().join("origin.git");
+    std::fs::create_dir(&work).unwrap();
+    let git = |args: &[&str]| {
+        let result = Command::new("git")
+            .current_dir(&work)
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{args:?}: {result:?}");
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-b", "main"]);
+    git(&["init", "--bare", remote.to_str().unwrap()]);
+    git(&["remote", "add", "origin", remote.to_str().unwrap()]);
+    git(&["config", "user.name", "test"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    std::fs::create_dir(work.join("packaging")).unwrap();
+    std::fs::copy(
+        root().join("packaging/version.sh"),
+        work.join("packaging/version.sh"),
+    )
+    .unwrap();
+    let manifest = |dir: &std::path::Path, text: &str| {
+        let file = tempfile::NamedTempFile::new_in(scratch.path()).unwrap();
+        std::fs::write(file.path(), text).unwrap();
+        file.persist(dir.join("Cargo.toml")).unwrap();
+    };
+    manifest(
+        &work,
+        "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n",
+    );
+    for name in ["icatalog-cli", "icatalog-ui", "unrelated"] {
+        let dir = work.join("crates").join(name);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/main.rs"), "fn main() {}").unwrap();
+        manifest(
+            &dir,
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.4.0-alpha.5\"\n"),
+        );
+    }
+    success(
+        Command::new("cargo")
+            .current_dir(&work)
+            .args(["generate-lockfile", "--offline"])
+            .output()
+            .unwrap(),
+    );
+    git(&["add", "."]);
+    git(&["commit", "-m", "initial"]);
+    git(&[
+        "push",
+        "origin",
+        "HEAD:refs/heads/main",
+        "HEAD:refs/tags/v0.4.0-alpha.5",
+    ]);
+    let initial = git(&["rev-parse", "HEAD"]);
     let output = scratch.path().join("output");
-    // Run the actual Actions step with simulated GitHub responses.
     let mock = r#"
         gh() {
-            echo "$*" >&2
             case "$*" in
                 *--paginate*) echo "$EXISTING" ;;
-                *git/refs*) test "$TAG_EXISTS" = false ;;
-                *'POST repos/test/project/releases '*) echo 42 ;;
+                *'POST repos/test/project/releases '*) echo "$*" >&2; echo 42 ;;
                 *) return 1 ;;
             esac
         }
     "#;
-    let run = |version: &str, tag: &str, existing: &str, tag_exists: bool| {
-        for name in ["icatalog-cli", "icatalog-ui"] {
-            let dir = scratch.path().join("crates").join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            let manifest = tempfile::NamedTempFile::new_in(scratch.path()).unwrap();
-            std::fs::write(
-                manifest.path(),
-                format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\n"),
-            )
-            .unwrap();
-            manifest.persist(dir.join("Cargo.toml")).unwrap();
-        }
+    let run = |tag: &str, existing: &str, sha: &str| {
         Command::new("bash")
-            .current_dir(scratch.path())
+            .current_dir(&work)
             .args(["-e", "-c", &format!("{mock}\n{script}")])
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("GIT_ALLOW_PROTOCOL", "file")
             .env("RELEASE_TAG", tag)
             .env("GITHUB_REPOSITORY", "test/project")
-            .env("GITHUB_SHA", "selected-commit")
+            .env("GITHUB_REF", "refs/heads/main")
+            .env("GITHUB_SHA", sha)
             .env("GITHUB_OUTPUT", &output)
             .env("EXISTING", existing)
-            .env("TAG_EXISTS", tag_exists.to_string())
             .output()
             .unwrap()
     };
-    std::fs::create_dir(scratch.path().join("packaging")).unwrap();
-    std::fs::copy(
-        root().join("packaging/version.sh"),
-        scratch.path().join("packaging/version.sh"),
-    )
-    .unwrap();
-    for (tag, existing, tag_exists) in [
-        ("v1.0.1", "", false),
-        ("v1.0.0", "v1.0.0", false),
-        ("v1.0.0", "", true),
+    let tag = "v0.4.0-alpha.6";
+    for (invalid, existing) in [
+        ("v0.4.0-alpha.5", ""),
+        (tag, tag),
+        ("v0.4.0-alpha.200", ""),
+        ("v0.4.0-beta.0", ""),
+        ("v0.4.0-rc.01", ""),
+        ("v0.4.65", ""),
+        ("v0.4.0/other", ""),
     ] {
-        let result = run("1.0.0", tag, existing, tag_exists);
-        assert!(!result.status.success());
-        let calls = String::from_utf8(result.stderr).unwrap();
-        assert_eq!(calls.contains("git/refs"), tag_exists);
-        assert!(!calls.contains("POST repos/test/project/releases"));
+        assert!(
+            !run(invalid, existing, &initial).status.success(),
+            "{invalid}"
+        );
         assert!(!output.exists());
+        assert_eq!(git(&["rev-parse", "HEAD"]), initial);
     }
-    for (version, prerelease) in [("1.0.0", false), ("1.0.0-beta.1", true)] {
-        let tag = format!("v{version}");
-        let result = run(version, &tag, "", false);
+    let check_release = |tag: &str, sha: &str, prerelease: bool| {
+        let result = run(tag, "", sha);
         let calls = String::from_utf8(result.stderr).unwrap();
         assert!(result.status.success(), "{calls}");
-        assert!(calls.contains(&format!("ref=refs/tags/{tag} -f sha=selected-commit")));
+        let head = git(&["rev-parse", "HEAD"]);
+        for name in ["refs/heads/main".to_owned(), format!("refs/tags/{tag}")] {
+            assert_eq!(
+                git(&["ls-remote", "origin", &name]),
+                format!("{head}\t{name}")
+            );
+        }
         assert!(calls.contains(&format!("draft=true -F prerelease={prerelease}")));
-        assert!(calls.contains("target_commitish=selected-commit"));
-    }
+        assert!(calls.contains(&format!("target_commitish={head}")));
+        assert!(std::fs::read_to_string(&output)
+            .unwrap()
+            .ends_with(&format!("release_id=42\nsource_sha={head}\n")));
+        head
+    };
+    // A matching version needs no extra commit.
+    assert_eq!(check_release("0.4.0-alpha.5", &initial, true), initial);
+    let bumped = check_release(tag, &initial, true);
+    assert_eq!(git(&["rev-parse", "HEAD^"]), initial);
     assert_eq!(
-        std::fs::read_to_string(output).unwrap(),
-        "release_id=42\nrelease_id=42\n"
+        git(&["diff", "--name-only", &initial, &bumped]),
+        "Cargo.lock\ncrates/icatalog-cli/Cargo.toml\ncrates/icatalog-ui/Cargo.toml"
+    );
+    let lock = git(&["show", "HEAD:Cargo.lock"]);
+    for name in ["icatalog-cli", "icatalog-ui"] {
+        assert!(lock.contains(&format!("name = \"{name}\"\nversion = \"0.4.0-alpha.6\"")));
+    }
+    assert!(lock.contains("name = \"unrelated\"\nversion = \"0.4.0-alpha.5\""));
+    let stable = check_release("v0.4.0", &bumped, false);
+
+    // Simulate a dispatch checked out before a competing push advanced main.
+    git(&["checkout", "--detach", &bumped]);
+    let previous = std::fs::read(&output).unwrap();
+    assert!(!run("v0.4.1", "", &bumped).status.success());
+    assert_eq!(std::fs::read(&output).unwrap(), previous);
+    assert!(git(&["ls-remote", "origin", "refs/tags/v0.4.1"]).is_empty());
+    assert_eq!(
+        git(&["ls-remote", "origin", "refs/heads/main"]),
+        format!("{stable}\trefs/heads/main")
     );
 }
 

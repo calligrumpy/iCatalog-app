@@ -659,12 +659,22 @@ containing the workflow. The workflow must also exist on the default branch.
 | **NAS static CLI** | Both musl targets, archive and service tests, Docker and Compose |
 | **NAS container** | Standalone Docker and Compose checks for both architectures |
 | **Release builds** with a blank tag | Full hosted test and packaging matrix for the selected commit, with workflow artifacts only |
-| **Create draft release** with a new tag | Tag the selected commit, create a draft, run the full matrix and attach the packages |
+| **Create draft release** with a new tag | Set the binary versions on the selected branch, tag the result, create a draft, run the full matrix and attach the packages |
 | **Release builds** with an existing draft tag | Build and check the tagged source and attach packages to that draft |
 | Publish a prerelease (preprod) or stable release (prod) | Automatically check and rebuild the released commit without modifying public downloads |
 
-Set both binary versions first. **Create draft release** requires a matching
-new tag, generates editable notes and marks suffixed versions as prereleases.
+For **Create draft release**, choose a branch and enter the new tag, for
+example `v0.4.0-alpha.6`. Leave the existing versions and tags alone. When
+the version changes, the workflow commits both binary manifests and
+`Cargo.lock` to that branch. It rejects unrelated lockfile changes. If the
+versions already match, it reuses the selected commit (D229).
+
+The workflow checks the branch tip and pushes the branch and new tag
+atomically. Branch rules must allow the version commit. If the branch has
+advanced, review the new tip and start a fresh run. Re-running an old build
+uses the original commit. The workflow generates editable draft notes and
+marks suffixed versions as prereleases. Pull the version commit before
+continuing local development on the release branch.
 If the tag was created but the draft failed, keep the tag, create its draft
 in Releases and run **Release builds** with that tag.
 
@@ -682,7 +692,7 @@ See `.codex/skills/icatalog-publish/SKILL.md` for the complete procedure.
 
 To recover an existing release after fixing the workflow or packaging, push the fix, select **Actions → Release builds → Run workflow** on `main`, enter the existing tag and explicitly select `recovery`. Recovery permits upload to published releases and replacement of same-named assets; use it only when that replacement is intended. The workflow checks the tag and pins application source to its resolved commit. Build/install jobs overlay only `packaging/` and `Taskfile.yml` from the dispatched workflow revision, keeping package fixes independent of tagged application code. There is no need to move the tag or delete the release. **Re-run failed jobs** on the original run uses its original workflow and cannot pick up the setup fix.
 
-Before tagging, set the versions in both `crates/icatalog-cli/Cargo.toml` and `crates/icatalog-ui/Cargo.toml` to the release version and update `Cargo.lock`. Tags must be `vX.Y.Z` or `X.Y.Z`, optionally with a prerelease suffix (e.g. `v0.2.0-rc.1`); build metadata (`+...`) is not supported. Windows MSI prereleases use `alpha.N`, `beta.N` or `rc.N`, with N from 1 to 199. The MSI numeric version maps X.Y.Z to X.Y.(1000×Z+999), alpha.N to X.Y.(1000×Z+N), beta.N to X.Y.(1000×Z+200+N), and rc.N to X.Y.(1000×Z+400+N). X and Y must be at most 255 and Z at most 64. This ordering lets stable upgrade an RC and blocks an older RC from replacing stable. Mismatches and unsupported MSI versions fail before packaging. Other crates can retain their own versions.
+If creating a tag outside **Create draft release**, first set the versions in both `crates/icatalog-cli/Cargo.toml` and `crates/icatalog-ui/Cargo.toml` to the release version and update `Cargo.lock`. Tags must be `vX.Y.Z` or `X.Y.Z`, optionally with a prerelease suffix (e.g. `v0.2.0-rc.1`); build metadata (`+...`) is not supported. Windows MSI prereleases use `alpha.N`, `beta.N` or `rc.N`, with N from 1 to 199. The MSI numeric version maps X.Y.Z to X.Y.(1000×Z+999), alpha.N to X.Y.(1000×Z+N), beta.N to X.Y.(1000×Z+200+N), and rc.N to X.Y.(1000×Z+400+N). X and Y must be at most 255 and Z at most 64. This ordering lets stable upgrade an RC and blocks an older RC from replacing stable. Mismatches and unsupported MSI versions fail before packaging. Other crates can retain their own versions.
 
 | Platform | Rust target | Release asset |
 |---|---|---|

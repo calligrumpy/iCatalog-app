@@ -265,6 +265,11 @@ fn handle(request: Request, ctx: &mut Context, cache: &mut Option<CachedSnapshot
     let method = request.method().as_str().to_owned();
     let url = request.url().to_owned();
     let (path, _) = protocol::split_url(&url);
+    if method == "GET" && (path == PATH_INFO || path.starts_with("/preview/")) {
+        if let Err(error) = check_snapshot_path(ctx) {
+            return catalogue_error(request, &error);
+        }
+    }
     match (method.as_str(), path) {
         ("GET", PATH_INFO) => {
             let row = ctx
@@ -315,6 +320,10 @@ fn respond_snapshot(request: Request, ctx: &Context) -> Result<()> {
         ),
         Err(error) => snapshot_error(request, &error),
     }
+}
+
+fn catalogue_error(request: Request, error: &SyncError) -> Result<()> {
+    respond_text(request, 500, &format!("Server catalogue unavailable. Check the path and restart the service. Server detail: {error}"))
 }
 
 fn snapshot_error(request: Request, error: &SyncError) -> Result<()> {
@@ -432,11 +441,7 @@ fn finish_blocks(
 
 fn check_snapshot_path(ctx: &Context) -> Result<()> {
     // An open SQLite handle can outlive a catalogue moved to another folder.
-    if !std::fs::metadata(ctx.path())?.is_file() {
-        return Err(SyncError::Protocol(
-            "server catalogue path is not a file".into(),
-        ));
-    }
+    ctx.verify_catalogue_identity()?;
     Ok(())
 }
 
@@ -465,6 +470,7 @@ fn prepare_snapshot(ctx: &Context) -> Result<Option<Snapshot>> {
         .ok_or_else(|| SyncError::Protocol("server catalogue is not initialised".into()))?;
     drop(c);
     temp.unlink()?;
+    check_snapshot_path(ctx)?;
     Ok(Some(Snapshot {
         file,
         id: row.id,
@@ -491,6 +497,9 @@ fn finish_edits(request: Request, body: std::io::Result<Vec<u8>>, ctx: &mut Cont
         Ok(v) => v,
         Err(e) => return respond_text(request, 400, &e.to_string()),
     };
+    if let Err(error) = check_snapshot_path(ctx) {
+        return catalogue_error(request, &error);
+    }
     match apply_edits(ctx, &id, &changes) {
         Ok((generation, conflicts)) => respond_bytes(
             request,
@@ -516,6 +525,9 @@ pub fn apply_edits(ctx: &Context, id: &str, changes: &[Change]) -> Result<(i64, 
         .execute_batch("BEGIN IMMEDIATE")
         .map_err(CatalogError::from)?;
     let result = (|| -> Result<(i64, Vec<String>)> {
+        if ctx.path() != std::path::Path::new(":memory:") {
+            check_snapshot_path(ctx)?;
+        }
         let current: BTreeMap<_, _> = delta::current(c)?
             .into_iter()
             .map(|r| (r.key(), r))
@@ -598,6 +610,9 @@ pub fn apply_edits(ctx: &Context, id: &str, changes: &[Change]) -> Result<(i64, 
         let generation = c
             .generation()?
             .ok_or_else(|| SyncError::Protocol("uninitialised catalogue".into()))?;
+        if ctx.path() != std::path::Path::new(":memory:") {
+            check_snapshot_path(ctx)?;
+        }
         c.connection()
             .execute_batch("COMMIT")
             .map_err(CatalogError::from)?;

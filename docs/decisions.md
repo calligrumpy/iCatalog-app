@@ -2574,3 +2574,10 @@ Two copies can share catalogue and asset IDs while referring to different
 files. Carry the opened file identity through deferred launch, read-only
 worker dispatch, preview navigation and retries. Check the displayed asset
 before looking up a reference for preview fetching.
+
+## D218 — Verify the serving catalogue at its current path (2026-12-24)
+
+An open SQLite connection can survive a move. Compare the serving file with
+the identity captured at open, including when reusing snapshot data and
+inside the upload transaction. Reject a different copy even if it has the
+same catalogue ID and generation. Retain the existing server alias policy.

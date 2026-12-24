@@ -368,16 +368,23 @@ impl Context {
     pub(crate) fn reviewed_file_id(&self) -> Result<[u8; 16]> {
         let mut bytes = [0; 16];
         if self.path != Path::new(":memory:") {
-            let current = CatalogueFileIdentity::at_path(&self.path)?;
-            if self.catalogue_file != Some(current) {
-                return Err(EngineError::Unsupported(
-                    "catalogue file changed. Reopen it and review the source again.".into(),
-                ));
-            }
+            let current = self.verify_catalogue_identity()?;
             bytes[..8].copy_from_slice(&current.0.to_le_bytes());
             bytes[8..].copy_from_slice(&current.1.to_le_bytes());
         }
         Ok(bytes)
+    }
+
+    /// Compare the live pathname with this connection without imposing
+    /// the stricter link rules for replacing a replica.
+    pub fn verify_catalogue_identity(&self) -> Result<CatalogueFileIdentity> {
+        let current = CatalogueFileIdentity::at_path(&self.path)?;
+        if self.catalogue_file != Some(current) {
+            return Err(EngineError::Unsupported(
+                "catalogue file changed. Reopen it and review the source again.".into(),
+            ));
+        }
+        Ok(current)
     }
 
     /// Inspect the replaceable file currently found at the catalogue path.

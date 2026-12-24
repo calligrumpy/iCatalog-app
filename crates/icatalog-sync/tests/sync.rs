@@ -4043,3 +4043,34 @@ fn failed_swap_protects_a_deleted_asset_draft_until_sync_retries() {
         4
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn server_after_catalogue_move() {
+    let dir = temp_dir("server-copy");
+    let (server, url) = seed(&dir);
+    let http = UreqTransport::new();
+    let manifest = format!("{url}/catalogue/manifest");
+    assert_eq!(http.get(&manifest).unwrap().status, 200);
+    let archived = dir.join("previous.sqlite");
+    std::fs::rename(&server, &archived).unwrap();
+    std::fs::copy(&archived, &server).unwrap();
+    let mut active = Context::open_existing(&server).unwrap();
+    command(&mut active, "edit", &[("id", "1"), ("rating", "5")]);
+    let dest = dir.join("new-replica.sqlite");
+    let mut ctx = Context::for_destination(&dest).unwrap();
+    let edits = icatalog_sync::delta::encode("test", &[]).unwrap();
+    for response in [
+        http.get(&manifest).unwrap(),
+        http.get(&format!("{url}/info")).unwrap(),
+        http.get(&format!("{url}/preview/{}", "a".repeat(64)))
+            .unwrap(),
+        http.post(&format!("{url}/annotations"), &edits).unwrap(),
+    ] {
+        assert_eq!(response.status, 500);
+        assert!(String::from_utf8_lossy(&response.body).contains("restart"));
+    }
+    let error = icatalog_sync::clone_catalogue(&mut ctx, &http, &url).unwrap_err();
+    assert!(error.to_string().contains("restart"), "{error}");
+    assert!(!dest.exists());
+}

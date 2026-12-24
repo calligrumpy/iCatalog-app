@@ -16,6 +16,10 @@ Multiple-format Smart Collection rules (D109) keep their existing text represent
 
 Each computer opens a local SQLite copy. `icatalog serve` owns the canonical catalogue on the NAS; `icatalog sync` pushes supported local edits before pulling the latest catalogue. SQLite is never shared directly over SMB/NFS. An unreachable server defers catalogue sync without replacing the local copy.
 
+The service checks the open file's identity before serving catalogue data
+or accepting edits, including requests for cached snapshots (D218). If the
+path now points to another copy, check the path and restart the service.
+
 Catalogue IDs must match. New IDs contain 1–1024 printable ASCII bytes without leading or trailing spaces; internal spaces are valid. The ID stays exact in protocol lines and HTTP headers. A server with an older invalid ID refuses to start rather than serving an unusable snapshot. Assets use their existing stable `uid`. Collections now also have immutable UIDs: migration v7 derives existing IDs deterministically from catalogue ID and numeric collection ID, so independently migrated copies agree; new Collections receive random 128-bit IDs. Numeric Collection IDs remain local database keys and CLI handles; wire membership uses asset UIDs. Concurrently created Collections cannot collide merely because their numeric IDs match.
 
 The generation advances transactionally on writes to catalogue data tables, including direct catalogue CRUD and server-side ingest/updates. It can advance several times in one command; it is an increasing change counter, not a command count. Internal replica-baseline bookkeeping does not advance it. Revision and generation overflow abort the triggering write. Media/metadata and preview settings on an established replica are server-managed; Import/Update are disabled in the desktop and engine. Ratings, labels, keywords and Collection editing remain available offline.

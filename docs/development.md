@@ -663,8 +663,8 @@ containing the workflow. The workflow must also exist on the default branch.
 | **Release builds** with an existing draft tag | Build and check the tagged source and attach packages to that draft |
 | Publish a prerelease (preprod) or stable release (prod) | Automatically check and rebuild the released commit without modifying public downloads |
 
-For **Create draft release**, choose a branch and enter the new tag, for
-example `v0.4.0-alpha.6`. Leave the existing versions and tags alone. When
+In [Create draft release](https://github.com/calligrumpy/iCatalog-app/actions/workflows/draft.yml),
+choose a branch and enter a new tag such as `vX.Y.Z-alpha.N`. When
 the version changes, the workflow commits both binary manifests and
 `Cargo.lock` to that branch. It rejects unrelated lockfile changes. If the
 versions already match, it reuses the selected commit (D229).
@@ -675,8 +675,22 @@ advanced, review the new tip and start a fresh run. Re-running an old build
 uses the original commit. The workflow generates editable draft notes and
 marks suffixed versions as prereleases. Pull the version commit before
 continuing local development on the release branch.
-If the tag was created but the draft failed, keep the tag, create its draft
-in Releases and run **Release builds** with that tag.
+
+**If a draft build stops**, check which steps completed before retrying.
+
+- If the tag exists but the draft is missing, create a draft for that tag in
+  Releases and run [Release builds](https://github.com/calligrumpy/iCatalog-app/actions/workflows/release.yml)
+  with the existing tag.
+- If the **draft** job succeeded and the annotations confirm that GitHub
+  could not assign a runner, choose **Re-run failed jobs** on the same run.
+  This keeps the draft, tag and successful jobs. Upload waits for all required checks.
+
+To retry a single cancelled job from the CLI, use the database IDs from
+GitHub CLI. The number in a job's browser URL can differ from its database ID.
+
+1. Find the run with `gh run list --workflow draft.yml --json databaseId,headBranch,createdAt,conclusion`.
+2. Substitute its `databaseId` for `<run-id>` in `gh run view <run-id> --json jobs --jq '.jobs[] | {name, databaseId, conclusion}'`.
+3. Use the cancelled job's `databaseId` for `<job-id>` in `gh run rerun <run-id> --job <job-id>`.
 
 [GitHub does not trigger Actions when saving a draft](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release).
 The project workflow calls the build directly. Drafts saved in the Releases
@@ -711,7 +725,11 @@ The build matrix uses native [GitHub-hosted runners](https://docs.github.com/en/
 
 Normal draft uploads require successful UI, desktop build, Linux install and NAS jobs, including Docker and Compose. Explicit recovery retains the historical desktop, install and NAS packaging checks and omits the newer UI and container checks. The upload job gets `contents: write`, generates `SHA256SUMS` and attaches all ten packages plus checksums (eight desktop packages and two CLI-only NAS archives). Normal uploads do not overwrite assets; explicit recovery enables replacement. The upload rechecks draft status immediately before uploading, though GitHub does not make that check and the upload atomic. Builds retain workflow artifacts for 14 days. Build jobs have read-only repository permissions and require no signing secrets.
 
-The [v0.4.0-alpha.2 release run](https://github.com/calligrumpy/iCatalog-app/actions/runs/47435106322) passed every native build, both Windows MSI lifecycle checks, three Linux installation checks, both NAS jobs and final upload. The [published prerelease](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.4.0-alpha.2) contains ten packages and `SHA256SUMS`; every downloaded package passed the manifest, and the manifest matched GitHub's recorded digest. The earlier run 47429177231 exposed an external WiX cabinet beside each MSI; embedding the cabinet and testing installation from an isolated MSI path fixed the release set without moving the tag.
+For release verification, check that the draft contains exactly the ten
+expected packages and `SHA256SUMS`. Compare the downloaded files with the
+manifest and run `task release:publish -- <tag> --check` to verify it against
+GitHub's recorded digests. The [Release builds history](https://github.com/calligrumpy/iCatalog-app/actions/workflows/release.yml)
+shows package builds, installation checks and uploads for each run.
 
 Local packaging uses the same tasks as the workflow:
 
@@ -723,7 +741,10 @@ task release:test
 
 Use the matching target on Windows/Linux. Windows needs PowerShell (`pwsh`), .NET and WiX 5.0.2 (`dotnet tool install --global wix --version 5.0.2`); set `$env:RUSTFLAGS='-C target-feature=+crt-static'` before the Windows build to match CI. Desktop Linux needs the existing UI development libraries plus Ruby/FPM 1.17.0, `rpm`, `bsdtar` (`libarchive-tools` on Ubuntu) and `zstd`; the workflow records the exact install commands. Packaging reads `target/<triple>/release` and writes `target/release-assets`. `ICATALOG_RELEASE_BINARY_DIR` and `ICATALOG_RELEASE_OUTPUT_DIR` override those directories for artifact tests or inspection. Desktop packaging requires both executables; NAS packaging requires only the CLI. Both perform no downloads and clean their temporary staging directories.
 
-Status: local workspace, visual and archive/version checks pass. After correcting missing Go and Arch's spaced glibc constraint, [hosted v0.1.0 recovery](https://github.com/calligrumpy/iCatalog-app/actions/runs/40751654218) passed all four desktop platform builds, all three Linux installation checks and final upload. The [existing release](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.1.0) contains the original six assets plus SHA256SUMS; manifest entries were checked against GitHub's recorded asset digests. D58 adds NAS builds to release workflows; NAS archives were subsequently published in [v0.2.0](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.2.0). Container packaging is covered in section 8b; wasm remains planned.
+Hosted recovery has passed all four desktop builds, all three Linux
+installation checks and the final upload. See [the release history](https://github.com/calligrumpy/iCatalog-app/releases)
+for published assets. Section 8a covers the NAS archives and section 8b
+covers container packaging.
 
 ## 8a. Static NAS CLI builds (D58)
 

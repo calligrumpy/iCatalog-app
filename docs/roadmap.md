@@ -96,7 +96,24 @@ Details and List share regional date/time display (D53/D54) with numeric regiona
 
 Desktop typography (D119) follows PhotoCraft Pro: Inter regular 12 pt body/buttons/List metadata, Inter semibold 15 pt headings, small text 10.5 pt and JetBrains Mono 12 pt monospace. Normal width/tracking replace D118’s expanded display face; glyph fallbacks and packaged OFL notices are retained. Desktop legibility (D33) retains stronger normal/secondary/selection contrast in both themes, hinted glyphs without fractional variants, and roomier rows. Native display scaling is preserved. Layout checks cover both themes at 1×/1.5×/2×; light and Retina List screenshots supplement existing baselines.
 
-Desktop release automation (D34/D133/D137/D228/D229) builds Windows x64/ARM64 ZIPs and per-user MSIs, macOS ARM64 `.app` + CLI archive, and Linux x86-64 Debian `.deb`, Fedora `.rpm` and Arch `.pkg.tar.zst`. [Manual and release triggers](development.md#github-actions-triggers-d228) replace push builds. Create draft release sets the Cargo versions on the selected branch, tags that commit and starts checks and packaging automatically. Drafts saved in the Releases editor require a manual build. Publishing a prerelease or stable release runs the matrix again with read-only repository access. The version update and complete draft build await hosted verification. After asset verification, `task release:publish` publishes the existing draft by release ID (D160). Explicit recovery allows replacing existing assets or uploading to a published release. The Windows x64 and ARM64 MSI lifecycle checks passed in the v0.4.0-alpha.2 release run 47435106322; the verified ten packages and checksum manifest are published. Hosted v0.1.0 recovery passed all four builds, all three Linux installation checks and final upload. All six original assets and SHA256SUMS are published and their digests verified. Arch constraints are guarded by a generated-metadata regression. macOS Intel/universal releases are no longer targeted. Developer ID signing/notarization and Windows publisher signing remain open. D58 adds two static NAS CLI archives and native CI jobs; native x86-64/ARM64 hosted checks passed in [run 43113311921](https://github.com/calligrumpy/iCatalog-app/actions/runs/43113311921); both NAS archives were published in [v0.2.0](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.2.0).
+Desktop release automation (D34/D133/D137/D228/D229) builds Windows x64 and
+ARM64 ZIPs and MSIs, a macOS ARM64 app and CLI archive, and Linux x86-64
+Debian, Fedora and Arch packages. D58 adds static NAS CLI archives for
+x86-64 and ARM64. macOS Intel and universal builds are out of scope.
+Developer ID signing, notarization and Windows publisher signing remain open.
+
+[Create draft release](development.md#github-actions-triggers-d228) sets the
+Cargo versions on the selected branch, tags the release commit and runs the
+hosted checks. Drafts saved directly in the Releases editor need a manual
+build. Hosted validation covered the version update, all ten packages,
+Windows installer and Linux installation checks, draft upload and download
+verification against `SHA256SUMS`.
+
+After verification, `task release:publish` publishes the existing draft by ID
+(D160). The automatic read-only build after prerelease or stable publication
+remains unverified. Explicit recovery allows replacing assets or uploading
+to a published release. Hosted recovery and the Arch metadata regression
+have passed.
 
 New catalogue filenames prefer `.icatalog` (D89). Linux desktop packages and
 the macOS bundle register that extension; Finder cold/running open events
@@ -105,7 +122,7 @@ ZIP includes an opt-in per-user registration helper for Open with and Default
 apps; Windows retains the user's default-app choice. Existing `.sqlite` names
 remain supported and are verified from their contents before migration.
 
-Docker/Compose NAS packaging (D60) exists for x86-64/ARM64 static CLI builds. The scratch image uses a non-root numeric user and a minimal generated build context. Compose persists the catalogue directory, mounts media/rootfs read-only, injects init for stop-signal forwarding and defaults to loopback publication. `serve` refuses missing catalogues without SQLite creation; initialization/import remain explicit. Disposable runtime checks cover previews, permissions, clone/edit/Collection sync and persistence after server replacement; native CI also exercises the supplied Compose lifecycle. [Setup and maintenance](nas-docker.md). Native Docker/Compose checks passed on both architectures in [run 43113311871](https://github.com/calligrumpy/iCatalog-app/actions/runs/43113311871). Registry publication remains open. D100 supplies a systemd unit and manual setup guide; an automatic installer is not implemented.
+Docker/Compose NAS packaging (D60) exists for x86-64/ARM64 static CLI builds. The scratch image uses a non-root numeric user and a minimal generated build context. Compose persists the catalogue directory, mounts media/rootfs read-only, injects init for stop-signal forwarding and defaults to loopback publication. `serve` refuses missing catalogues without SQLite creation; initialization/import remain explicit. Disposable runtime checks cover previews, permissions, clone/edit/Collection sync and persistence after server replacement; native CI also exercises the supplied Compose lifecycle. [Native Docker and Compose checks](nas-docker.md#verification) passed on both architectures. Registry publication remains open. D100 supplies a systemd unit and manual setup guide; an automatic installer is not implemented.
 
 HTTPS and shared-token authentication (D98) protect native server and client
 connections. Serve accepts a PEM certificate/key pair and optional token file;
@@ -116,18 +133,16 @@ failed credentials preserve local work, and no secret enters catalogue snapshots
 or URL preferences. D226 adds [optional private HTTPS](nas-docker.md#automatic-https-for-a-private-nas)
 with first-run certificate and token generation, a persistent Compose mount
 and a desktop client folder picker. Local CLI restart and rotation tests,
-desktop checks and Podman Compose configuration passed. [Hosted Compose checks](https://github.com/calligrumpy/iCatalog-app/actions/runs/51581552318)
+desktop checks and Podman Compose configuration passed. [Hosted Compose checks](nas-docker.md#verification)
 verified authenticated HTTPS after service replacement on x86-64 and
 ARM64. Automatic renewal, public certificate
 issuance, user accounts and desktop secret storage are not included.
 The vendored HTTP dependency has
 bounded rejected-upload handling and fallible TLS configuration. Native ARM64 Linux
 static build, archive smoke and HTTPS/authentication/sync checks passed at `36bf941`
-on 2026-11-13. Hosted TLS-enabled validation then passed on native x86-64 and ARM64
-at `f59b12b`: [NAS run 43439617184](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617184)
-includes all 10 authentication/HTTPS and 27 sync integration tests per target,
-static ELF/archive checks and artifact uploads. [Container run 43439617255](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617255)
-passed Docker/Compose lifecycle checks on both architectures with that build.
+on 2026-11-13. [Hosted TLS validation](nas-docker.md#verification) passed
+on native x86-64 and ARM64, including authentication, sync, static archive
+checks, artifact uploads and the Docker and Compose lifecycle.
 
 D100 adds a non-root systemd unit with token-protected loopback HTTP, an optional HTTPS drop-in, and explicit installation/upgrade/removal instructions. D101 adds double-click/context-menu stored-preview viewing with Fit/100%, background bounded decoding and read-only access. Space opens a single stored preview (D176) or a carousel of the selected assets in Grid or List order (D178). Left and Right wrap around the selection, as do the triangle buttons centred on each side of the preview (D179). The viewer centres the filename below the image and the carousel position in the footer (D180). Fit and 100% centre the preview wherever it fits and preserve scrolling at full size (D177). Opening the viewer never loads originals or fetches automatically. D102 adds an explicit Fetch preview action to eligible replica viewers. D167 adds explicit generation for the entire catalogue, Grid/List selections and a missing or damaged preview in the viewer on editable standalone or server catalogues. Generation supports progress and cancellation. D168 adds confirmed removal for the entire catalogue or selected assets. Grid thumbnails, shared previews and external files are retained.
 

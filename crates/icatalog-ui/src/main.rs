@@ -449,6 +449,7 @@ struct App {
     scan_command: Option<&'static str>,
     window_focused: bool,
     dirty: bool,
+    stale_assets: bool,
     replica: bool,
     search: String,
     submitted_search: Option<String>,
@@ -947,6 +948,7 @@ impl App {
             scan_command: None,
             window_focused: true,
             dirty: true,
+            stale_assets: false,
             replica: false,
             search: String::new(),
             submitted_search: None,
@@ -1255,6 +1257,7 @@ impl App {
         self.collections = collections;
         self.collection_counts = collection_counts;
         self.assets = result.assets;
+        self.stale_assets = false;
         self.asset_labels = result.labels;
         self.asset_total = result.total;
         if scope_changed || page != self.loaded_asset_page {
@@ -1292,7 +1295,7 @@ impl App {
         let checked = ids
             .iter()
             .map(|id| {
-                let request = self.thumbnail_request_checked(*id)?;
+                let request = Self::thumbnail_request_checked(self.ctx.catalog(), *id)?;
                 Ok((
                     *id,
                     request.map(|(bytes, orientation)| {
@@ -2501,6 +2504,36 @@ impl App {
         });
     }
 
+    /// Lazy reads must still refer to the assets shown on this page. Check
+    /// every UID in the same SQLite snapshot as the data it identifies.
+    fn read_displayed<T>(
+        &mut self,
+        ids: &[i64],
+        read: impl FnOnce(&icatalog_catalog::Catalog) -> icatalog_catalog::Result<T>,
+    ) -> icatalog_engine::Result<T> {
+        let catalog = self.ctx.catalog();
+        let snapshot = catalog
+            .connection()
+            .unchecked_transaction()
+            .map_err(icatalog_catalog::CatalogError::from)?;
+        for &id in ids {
+            let displayed = self.assets.iter().find(|asset| asset.id == id);
+            let current = catalog.asset(id)?;
+            if !matches!((displayed, current), (Some(a), Some(b)) if a.uid == b.uid && a.content_hash == b.content_hash)
+            {
+                self.stale_assets = true;
+                return Err(icatalog_engine::EngineError::BadParam(
+                    "the displayed asset changed. Refreshing the browser.".into(),
+                ));
+            }
+        }
+        let data = read(catalog)?;
+        snapshot
+            .commit()
+            .map_err(icatalog_catalog::CatalogError::from)?;
+        Ok(data)
+    }
+
     /// Load the selected asset's annotation, keywords and metadata once per selection.
     fn ensure_detail(&mut self) {
         if self.selection.ids.len() > 1 {
@@ -2508,7 +2541,7 @@ impl App {
             if self.multi_detail_for.as_ref() != Some(&self.selection.ids) && self.worker.is_none()
             {
                 let ids = self.selection.ordered(&self.assets);
-                match self.ctx.catalog().annotation_selection(&ids) {
+                match self.read_displayed(&ids, |catalog| catalog.annotation_selection(&ids)) {
                     Ok(summary) => {
                         self.multi_annotation = Some(summary);
                         self.multi_detail_for = Some(self.selection.ids.clone());
@@ -2538,14 +2571,14 @@ impl App {
         if self.worker.is_some() {
             return;
         }
-        let result = (|| -> icatalog_catalog::Result<_> {
+        let result = self.read_displayed(&[id], |catalog| {
             Ok((
-                self.ctx.catalog().annotation(id)?,
-                self.ctx.catalog().asset_keywords(id)?,
-                self.ctx.catalog().asset_meta(id)?,
-                self.ctx.catalog().asset_collection_ids(id)?,
+                catalog.annotation(id)?,
+                catalog.asset_keywords(id)?,
+                catalog.asset_meta(id)?,
+                catalog.asset_collection_ids(id)?,
             ))
-        })();
+        });
         self.detail_for = Some(id);
         match result {
             Ok((annotation, keywords, meta, collections)) => {
@@ -2580,7 +2613,7 @@ impl App {
         self.selection_membership_loaded = false;
         self.selection_collection_members.clear();
         let ids = self.selection.ordered(&self.assets);
-        match self.ctx.catalog().collection_memberships(&ids) {
+        match self.read_displayed(&ids, |catalog| catalog.collection_memberships(&ids)) {
             Ok(memberships) => {
                 for (asset_id, collection_id) in memberships {
                     self.selection_collection_members
@@ -3373,7 +3406,8 @@ impl App {
                     let (id, name) = (asset.id, asset.name.clone());
                     self.ensure_texture(ui.ctx(), id);
                     if self.worker.is_none() && !self.list_metadata.contains_key(&id) {
-                        let metadata = list_row::Metadata::load(self.ctx.catalog(), id);
+                        let metadata = self
+                            .read_displayed(&[id], |catalog| list_row::Metadata::load(catalog, id));
                         let metadata = match metadata {
                             Ok(metadata) => Some(metadata),
                             Err(error) => {
@@ -3433,7 +3467,10 @@ impl App {
             }
             return;
         }
-        let (bytes, orientation) = match self.thumbnail_request_checked(id) {
+        let request = self.read_displayed(&[id], |catalog| {
+            Self::thumbnail_request_checked(catalog, id)
+        });
+        let (bytes, orientation) = match request {
             Ok(Some(request)) => request,
             Ok(None) => {
                 self.attempted_thumbnails.insert(id);
@@ -3461,14 +3498,16 @@ impl App {
 
     #[cfg(test)]
     fn thumbnail_request(&self, id: i64) -> Option<(Vec<u8>, Option<i64>)> {
-        self.thumbnail_request_checked(id).ok().flatten()
+        Self::thumbnail_request_checked(self.ctx.catalog(), id)
+            .ok()
+            .flatten()
     }
 
     fn thumbnail_request_checked(
-        &self,
+        catalog: &icatalog_catalog::Catalog,
         id: i64,
-    ) -> icatalog_engine::Result<Option<(Vec<u8>, Option<i64>)>> {
-        let t = self.ctx.catalog().thumbnail_bounded(
+    ) -> icatalog_catalog::Result<Option<(Vec<u8>, Option<i64>)>> {
+        let t = catalog.thumbnail_bounded(
             id,
             i64::from(icatalog_media::GRID_LONG_EDGE),
             thumbnail_loader::MAX_ENCODED_BYTES,
@@ -3477,10 +3516,7 @@ impl App {
         let orientation = if t.orientation_applied {
             None
         } else {
-            self.ctx
-                .catalog()
-                .asset_meta(id)?
-                .and_then(|m| m.orientation)
+            catalog.asset_meta(id)?.and_then(|m| m.orientation)
         };
         Ok(Some((t.bytes, orientation)))
     }
@@ -4277,7 +4313,10 @@ impl eframe::App for App {
             self.sync_check_consent(ui.ctx());
             return;
         }
-        if self.dirty && self.worker.is_none() {
+        // Keep a menu or preview bound to its original targets until closed.
+        let reload_stale =
+            self.stale_assets && !egui::Popup::is_any_open(ui.ctx()) && !self.preview.is_open();
+        if (self.dirty || reload_stale) && self.worker.is_none() {
             self.dirty = false;
             self.refresh_browser(ui.ctx());
         }

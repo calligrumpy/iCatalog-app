@@ -208,6 +208,10 @@ Collection deletion uses `collection delete --id …` for either kind. The nativ
 
 Visual comparisons allow no failed pixels. Selected Linux screenshots use measured per-pixel YIQ tolerances of 1.0 or 3.0 for Mesa/Metal rounding differences of at most two channel levels (D24/D96/D121/D129); other snapshots and platforms retain 0.6. D112 intentionally updated reviewed baselines for the dockable layout. See development.md for the evidence.
 
+Details, selection summaries, memberships, List metadata and thumbnail loads
+check displayed asset UIDs and hashes in the read transaction. Stale rows
+schedule a refresh once open menus and viewers close (D214).
+
 List view (D32) renders a thumbnail and three metadata columns per asset: filename/rating/captured and modified dates/filesize; document type/camera/lens/focal length; dimensions/colour model/ICC description. It uses the browser pane width; Details visibility is shared across Grid and List and initially enabled (D112). Narrow windows and an open inspector use horizontal scrolling. Metadata reads are cached only for visible/selected rows and invalidated after refresh; errors are surfaced without repeating failed reads every frame. List display works from stored catalogue data, including offline media.
 
 Desktop appearance (D113) uses neutral charcoal/silver chrome, recessed fields, a

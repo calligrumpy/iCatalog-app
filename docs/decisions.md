@@ -2546,3 +2546,9 @@ directory against its recorded identity and roll back on a mismatch.
 Apply the original viewer's absolute path and raw byte checks to every moved
 asset and every asset beneath a renamed folder. Refuse ambiguous locations
 before creating the recovery journal or changing the filesystem.
+
+## D214 — Bind lazy browser reads to the displayed assets (2026-12-24)
+
+Verify each displayed UID and content hash in the same SQLite snapshot as
+the requested metadata or thumbnail. Drop stale results and refresh the page
+without retargeting an open menu or viewer.

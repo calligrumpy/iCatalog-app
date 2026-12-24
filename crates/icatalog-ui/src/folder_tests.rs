@@ -301,3 +301,53 @@ fn recovery_dialog_keeps_the_id_of_the_operation_it_displayed() {
     assert!(!root.join("Staging").exists());
     assert!(h.state().folder_dialog.is_none());
 }
+
+fn replace_studio(fixture: &Fixture, asset: &Asset) -> Asset {
+    let mut ctx = open_catalogue(&fixture.path()).unwrap();
+    let folder = ctx
+        .catalog()
+        .folder(asset.folder_id.unwrap())
+        .unwrap()
+        .unwrap();
+    ctx.catalog()
+        .forget_source(folder.source_id.unwrap(), true)
+        .unwrap();
+    let root = fixture.dir.path().join("Holiday");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("Beach.bmp"), bmp([40, 50, 60])).unwrap();
+    std::fs::write(root.join("Sea.bmp"), bmp([50, 60, 70])).unwrap();
+    dispatch_guarded(
+        &mut ctx,
+        "import",
+        Params::new().set("path", root.to_str().unwrap()),
+    )
+    .unwrap();
+    let new = ctx.catalog().asset(asset.id).unwrap().unwrap();
+    assert_ne!(new.uid, asset.uid);
+    assert_eq!(new.folder_id, asset.folder_id);
+    dispatch_guarded(
+        &mut ctx,
+        "edit",
+        Params::new()
+            .set("id", asset.id.to_string())
+            .set("keyword-exact", "holiday"),
+    )
+    .unwrap();
+    new
+}
+
+#[test]
+fn details_reuse() {
+    let fixture = Fixture::new();
+    let (_, asset) = import_original(&fixture);
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let replacement = replace_studio(&fixture, &asset);
+    click(&mut h, "Portrait.bmp");
+    let displays_old = h.state().assets.iter().any(|a| a.uid == asset.uid);
+    assert!(
+        !(displays_old && h.state().keywords.iter().any(|k| k == "holiday")),
+        "Showing {} keywords {:?} on Portrait.bmp",
+        replacement.name,
+        h.state().keywords
+    );
+}

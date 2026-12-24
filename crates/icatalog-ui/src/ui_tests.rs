@@ -1259,6 +1259,49 @@ fn seed_list_metadata(fixture: &Fixture) {
 }
 
 #[test]
+fn lazy_selection_and_thumbnail_reads_reject_a_reused_asset() {
+    let fixture = Fixture::new();
+    seed_list_metadata(&fixture);
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let context = open_catalogue(&fixture.path()).unwrap();
+    context
+        .catalog()
+        .connection()
+        .execute("UPDATE asset SET uid='replacement' WHERE id=1", [])
+        .unwrap();
+    let app = h.state_mut();
+    app.selection.ids.extend([1, 2]);
+    app.ensure_detail();
+    assert!(app.multi_annotation.is_none());
+    app.ensure_selection_collection_membership(true);
+    assert!(!app.selection_membership_loaded);
+    assert!(app.stale_assets);
+    app.attempted_thumbnails.remove(&1);
+    app.ensure_texture(&egui::Context::default(), 1);
+    assert!(!app.attempted_thumbnails.contains(&1));
+    settle(&mut h);
+    assert!(h.state().assets.iter().any(|a| a.uid == "replacement"));
+    assert!(!h.state().selection.ids.contains(&1));
+    assert!(h.state().selection.ids.contains(&2));
+}
+
+#[test]
+fn lazy_list_metadata_refreshes_a_reused_asset() {
+    let fixture = Fixture::new();
+    seed_list_metadata(&fixture);
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let context = open_catalogue(&fixture.path()).unwrap();
+    context
+        .catalog()
+        .connection()
+        .execute("UPDATE asset SET uid='replacement' WHERE id=1", [])
+        .unwrap();
+    h.get_by_label("List").click();
+    settle(&mut h);
+    assert!(h.state().assets.iter().any(|a| a.uid == "replacement"));
+}
+
+#[test]
 fn list_rows_present_metadata_columns_and_refresh_after_edit() {
     let fixture = Fixture::new();
     seed_list_metadata(&fixture);

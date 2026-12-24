@@ -115,7 +115,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
   - **A save stops the app before rebuilding.** Unsaved edits and in-memory state are lost. Use disposable data and avoid saving source changes during file operations or sync. If compilation fails, save the corrected source to retry.
   - To check the watcher, start it at Home, save a comment in `crates/icatalog-ui/src/main.rs` and check that the old window closes and one new window opens. Undo the comment and save to check a second restart. Editing this guide should leave the window alone.
 - `task release:build -- --target <triple>`, `task release:package -- <triple>`: build the locked release CLI + desktop app and package them under `target/release-assets` (section 8).
-- `task release:test` runs the Rust release packaging and NAS service tests covered by `task ci`, then uses Bash for the separate draft publication checks in `packaging/test-publish.sh`. The service tests need localhost access.
+- `task release:test` runs the Rust release packaging and NAS service tests covered by `task ci`, then uses Bash for the separate draft publication checks in `packaging/test-publish.sh`. It also checks workflow triggers and simulates new drafts with a fake GitHub CLI on Unix. The service tests need localhost access.
 - `task docker:build -- <musl-triple> [image]`: package a verified static CLI into a local image; requires Docker/Podman and `readelf`.
 - `task docker:test -- [image]`: disposable container permissions, preview, clone/edit/sync and restart checks. With the Docker CLI and Compose v2, `ICATALOG_TEST_COMPOSE=1` adds Compose checks. See [NAS Docker setup](nas-docker.md).
 
@@ -646,7 +646,39 @@ Windows ZIPs include `associate.ps1` for optional per-user registration.
 
 ## 8. Release builds and packages (D34, D133)
 
-Manually dispatch `.github/workflows/release.yml` (**Release builds**) with `release_tag` empty for an artifact-only matrix, or with an existing draft release tag to build and attach assets. The workflow builds the tagged commit with `rust-toolchain.toml` and `Cargo.lock`. Create a draft first and mark alpha/beta releases as prereleases. After the upload job succeeds and you verify the downloads, run `task release:publish -- <tag>` from the current checkout. The task checks the ten packages and checksum manifest against GitHub's recorded digests, then publishes the existing draft by release ID. Use `task release:publish -- <tag> --check` to verify the draft without publishing. Creating another release for the tag can leave its builds on the original draft. The project skill `.codex/skills/icatalog-publish/SKILL.md` describes the full procedure.
+### GitHub Actions triggers (D228)
+
+Branch pushes do not start builds. Pull requests still run UI and NAS
+checks when opened, reopened or updated. For manual runs, go to **Actions**,
+choose a workflow, select **Run workflow** and pick `main` or another branch
+containing the workflow. The workflow must also exist on the default branch.
+
+| Action | Result |
+|---|---|
+| **UI checks** | Workspace checks on Windows, macOS and Linux, Linux screenshots and Windows ZIP associations |
+| **NAS static CLI** | Both musl targets, archive and service tests, Docker and Compose |
+| **NAS container** | Standalone Docker and Compose checks for both architectures |
+| **Release builds** with a blank tag | Full hosted test and packaging matrix for the selected commit, with workflow artifacts only |
+| **Create draft release** with a new tag | Tag the selected commit, create a draft, run the full matrix and attach the packages |
+| **Release builds** with an existing draft tag | Build and check the tagged source and attach packages to that draft |
+| Publish a prerelease (preprod) or stable release (prod) | Automatically check and rebuild the released commit without modifying public downloads |
+
+Set both binary versions first. **Create draft release** requires a matching
+new tag, generates editable notes and marks suffixed versions as prereleases.
+If the tag was created but the draft failed, keep the tag, create its draft
+in Releases and run **Release builds** with that tag.
+
+[GitHub does not trigger Actions when saving a draft](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release).
+The project workflow calls the build directly. Drafts saved in the Releases
+editor need an existing Git tag and a manual **Release builds** run.
+
+Review the notes and verify the downloads. Run `task release:publish -- <tag>`
+from the current checkout to check all ten packages and the checksum manifest
+against GitHub's recorded digests and publish the existing draft by ID.
+Add `--check` to verify only. Publication triggers a separate read-only run.
+Use the local task with your GitHub account or the GitHub UI because
+[GitHub suppresses release events from the built-in workflow token](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+See `.codex/skills/icatalog-publish/SKILL.md` for the complete procedure.
 
 To recover an existing release after fixing the workflow or packaging, push the fix, select **Actions → Release builds → Run workflow** on `main`, enter the existing tag and explicitly select `recovery`. Recovery permits upload to published releases and replacement of same-named assets; use it only when that replacement is intended. The workflow checks the tag and pins application source to its resolved commit. Build/install jobs overlay only `packaging/` and `Taskfile.yml` from the dispatched workflow revision, keeping package fixes independent of tagged application code. There is no need to move the tag or delete the release. **Re-run failed jobs** on the original run uses its original workflow and cannot pick up the setup fix.
 
@@ -667,7 +699,7 @@ Linux builds on Ubuntu 22.04 (glibc 2.35 baseline). [FPM 1.17.0](https://fpm.rea
 
 The build matrix uses native [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners): `windows-2022`, `windows-11-arm`, `macos-15` (ARM64), and `ubuntu-22.04`. Hosted jobs install the [Task 3.53.1 release binary](https://github.com/go-task/task/releases/tag/v3.53.1) for their runner architecture and verify its pinned SHA-256 checksum. Tagged release builds install Task after applying the workflow revision's packaging overlay. Windows jobs also install the pinned WiX 5.0.2 tool to build native x64/ARM64 MSIs. Each job runs catalogue migrations, media decoders, engine commands, CLI/packaging and the complete sync/authentication/recovery tests on its native target, including both Windows architectures. Extracted Windows/macOS archives must create and reopen a synthetic catalogue, include their association metadata/helper, and the macOS executable must contain only ARM64. The Windows release jobs silently install/uninstall the MSI on disposable runners and verify the installed CLI, Start menu entry, file registration and cleanup; they do not launch the graphical app. The Windows UI workflow runs the ZIP helper against the disposable runner's user registry and checks its scoped cleanup. Disposable Debian 12, Fedora 43 and current Arch containers install the packages with dependency resolution, check ELF dependencies for both binaries, and create/reopen a catalogue with the installed CLI. `task ui:smoke` covers Finder delivery on a logged-in Mac.
 
-Only after every desktop build, Linux install test and NAS musl job passes does the upload job get `contents: write`, generate `SHA256SUMS` and attach all ten packages plus checksums (eight desktop packages and two CLI-only NAS archives). Normal uploads do not overwrite assets; explicit recovery enables replacement. The upload rechecks draft status immediately before uploading, though GitHub does not make that check and the upload atomic. Builds retain workflow artifacts for 14 days. Build jobs have read-only repository permissions and require no signing secrets.
+Normal draft uploads require successful UI, desktop build, Linux install and NAS jobs, including Docker and Compose. Explicit recovery retains the historical desktop, install and NAS packaging checks and omits the newer UI and container checks. The upload job gets `contents: write`, generates `SHA256SUMS` and attaches all ten packages plus checksums (eight desktop packages and two CLI-only NAS archives). Normal uploads do not overwrite assets; explicit recovery enables replacement. The upload rechecks draft status immediately before uploading, though GitHub does not make that check and the upload atomic. Builds retain workflow artifacts for 14 days. Build jobs have read-only repository permissions and require no signing secrets.
 
 The [v0.4.0-alpha.2 release run](https://github.com/calligrumpy/iCatalog-app/actions/runs/47435106322) passed every native build, both Windows MSI lifecycle checks, three Linux installation checks, both NAS jobs and final upload. The [published prerelease](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.4.0-alpha.2) contains ten packages and `SHA256SUMS`; every downloaded package passed the manifest, and the manifest matched GitHub's recorded digest. The earlier run 47429177231 exposed an external WiX cabinet beside each MSI; embedding the cabinet and testing installation from an isolated MSI path fixed the release set without moving the tag.
 
@@ -699,7 +731,7 @@ On ARM64 Linux replace the triple with `aarch64-unknown-linux-musl`. `nas:build`
 
 Archives are `target/release-assets/icatalog-<version>-<triple>.tar.gz`, containing the executable `icatalog` and `licenses/craft-libs/` notices (D105). Extract on the matching NAS architecture, place it on PATH and follow [the sync setup guide](sync-user-guide.md). NAS firmware must support running Linux executables for that CPU; a non-root systemd unit and optional HTTPS drop-in are supplied with [explicit installation and upgrade instructions](nas-service.md) (D100). No automatic installer is run.
 
-`.github/workflows/nas.yml` runs both native targets on [GitHub-hosted Linux runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) (`ubuntu-24.04`, `ubuntu-24.04-arm`) for PRs, main pushes and manual dispatch, retaining checked archives as workflow artifacts. The release workflow calls the same workflow with its pinned application commit and, for recovery, the selected tooling revision; publication waits for both NAS jobs. Local verification passed native ARM64 builds/tests and an x86-64 cross-build with emulated CLI/archive tests. The latter skipped two native-host/compiler fixture tests already covered on ARM64; native x86-64 and ARM64 build, static ELF, archive and extracted-CLI checks subsequently passed in [hosted run 43113311921](https://github.com/calligrumpy/iCatalog-app/actions/runs/43113311921) at `a26a708` on 2026-11-11. Both archives were uploaded as workflow artifacts; both NAS archives were published in [v0.2.0](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.2.0).
+`.github/workflows/nas.yml` runs both native targets on [GitHub-hosted Linux runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) (`ubuntu-24.04`, `ubuntu-24.04-arm`) for PRs and manual dispatch, retaining checked archives as workflow artifacts. The release workflow calls the same workflow with its pinned application commit and, for manually specified tags, the selected tooling revision; draft upload waits for both NAS jobs. Local verification passed native ARM64 builds/tests and an x86-64 cross-build with emulated CLI/archive tests. The latter skipped two native-host/compiler fixture tests already covered on ARM64; native x86-64 and ARM64 build, static ELF, archive and extracted-CLI checks subsequently passed in [hosted run 43113311921](https://github.com/calligrumpy/iCatalog-app/actions/runs/43113311921) at `a26a708` on 2026-11-11. Both archives were uploaded as workflow artifacts; both NAS archives were published in [v0.2.0](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.2.0).
 
 ## 8b. NAS Docker/Compose packaging (D60)
 
@@ -712,7 +744,7 @@ Compose v2 and set `ICATALOG_TEST_COMPOSE=1`. This also exercises the secure
 override with copied client credentials across service replacement. The normal workspace
 gate includes fast build-input regressions without requiring a container engine.
 
-On PRs and main pushes, each native NAS job uses its checked static CLI for the
+On PRs, manual NAS runs and normal release builds, each NAS job uses its checked static CLI for the
 Docker image and Compose lifecycle tests. For a standalone run, manually dispatch
 `docker.yml` to build and test both architectures. These workflows build images
 locally on the runners. Native Docker
@@ -774,11 +806,11 @@ Headless date checks cover British/American/German date order and clocks, time-z
 
 Native prerequisites: a logged-in graphical macOS session; Accessibility permission for the runner/terminal app under System Settings → Privacy & Security → Accessibility, and permission to control System Events under Automation when prompted. Missing permission fails with the OS diagnostic rather than skipping. The test brings its temporary window to the front, so run it on an idle/dedicated desktop. It does not test choosing a directory through the picker, every platform's dialogs, or closing during an active import.
 
-`.github/workflows/ui.yml` runs the full gate on Windows x64, macOS ARM64 and Linux x64 on PRs and main pushes. Linux also runs screenshot comparisons, uploading image differences on failure. The Windows gate covers the sync hard-link and archive regressions through `task ci` and checks the ZIP file-association helper in a PowerShell step. The Windows and macOS full gates passed in [hosted run 49129955386](https://github.com/calligrumpy/iCatalog-app/actions/runs/49129955386) on 2026-12-13. `.github/workflows/ui-native.yml` is manually dispatched on a dedicated self-hosted Mac labelled `ui` with Rust/Task installed and desktop permissions pre-authorized; its hosted execution remains unverified. The self-hosted job is not triggered automatically for untrusted PR code.
+`.github/workflows/ui.yml` runs the full gate on Windows x64, macOS ARM64 and Linux x64 on PRs, manual runs and normal release builds. Linux also runs screenshot comparisons, uploading image differences on failure. The Windows gate covers the sync hard-link and archive regressions through `task ci` and checks the ZIP file-association helper in a PowerShell step. The Windows and macOS full gates passed in [hosted run 49129955386](https://github.com/calligrumpy/iCatalog-app/actions/runs/49129955386) on 2026-12-13. `.github/workflows/ui-native.yml` is manually dispatched on a dedicated self-hosted Mac labelled `ui` with Rust/Task installed and desktop permissions pre-authorized; its hosted execution remains unverified. The self-hosted job is not triggered automatically for untrusted PR code.
 
 UI and NAS jobs restore compiled Rust dependencies from a cache keyed by the
 runner, Rust toolchain and Cargo inputs. NAS keys also cover the target and native
-build script. Successful main pushes populate the caches. A new commit to a PR
+build script. Successful standalone UI and NAS dispatches on `main` populate the caches. A new commit to a PR
 cancels that PR’s superseded UI and NAS runs. The full platform matrix applies
 to every PR.
 

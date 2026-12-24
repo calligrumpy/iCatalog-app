@@ -1,8 +1,12 @@
 name: UI checks
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_ref:
+        type: string
+        required: true
 permissions:
   contents: read
 
@@ -21,6 +25,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
       - name: Use the repository Rust toolchain
         run: rustup show active-toolchain
       - name: Install Task
@@ -30,7 +36,7 @@ jobs:
         with:
           key: ui-${{ matrix.runner }}
           cache-bin: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ inputs.source_ref == '' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
       - run: task ci
       - name: Verify Windows ZIP file association
         if: runner.os == 'Windows'
@@ -44,6 +50,8 @@ jobs:
       UPDATE_SNAPSHOTS: "false"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -55,7 +63,7 @@ jobs:
         with:
           key: ui-ubuntu-24.04
           cache-bin: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ inputs.source_ref == '' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
       - run: task ci
       - run: task ui:visual
       - name: Upload screenshot comparison evidence

@@ -1,0 +1,59 @@
+name: Create draft release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: New tag matching both binary versions on the selected branch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.create.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create a new tag and unpublished draft at the selected commit
+        id: create
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          bash packaging/version.sh "$RELEASE_TAG"
+          repo="repos/$GITHUB_REPOSITORY"
+          # The Releases editor can save a draft before its tag exists.
+          tags=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[].tag_name')
+          if grep -Fxq -- "$RELEASE_TAG" <<< "$tags"; then
+            echo "Release already exists. Use Release builds for an existing draft." >&2
+            exit 1
+          fi
+          # Create only. A pre-existing tag must never move to a new commit.
+          gh api --method POST "$repo/git/refs" \
+            -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
+          prerelease=false
+          if [[ "$RELEASE_TAG" == *-* ]]; then prerelease=true; fi
+          id=$(gh api --method POST "$repo/releases" -f tag_name="$RELEASE_TAG" \
+            -f target_commitish="$GITHUB_SHA" -f name="$RELEASE_TAG" \
+            -F draft=true -F prerelease="$prerelease" -F generate_release_notes=true --jq .id)
+          [[ "$id" =~ ^[0-9]+$ ]]
+          echo "release_id=$id" >> "$GITHUB_OUTPUT"
+
+  # GitHub does not emit a release event for a newly saved draft.
+  checks:
+    needs: draft
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      release_tag: ${{ inputs.release_tag }}
+      draft_id: ${{ needs.draft.outputs.release_id }}

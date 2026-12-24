@@ -1,6 +1,17 @@
 name: Release builds
 
 on:
+  # Includes both prereleases and stable releases published from drafts.
+  release:
+    types: [published]
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+      draft_id:
+        type: string
+        required: true
   # Leave release_tag empty for an artifact-only build of the selected ref.
   workflow_dispatch:
     inputs:
@@ -15,13 +26,13 @@ on:
         type: boolean
 
 env:
-  RELEASE_TAG: ${{ inputs.release_tag }}
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.release_tag || github.ref }}
+  group: release-${{ github.event.release.tag_name || inputs.release_tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -33,16 +44,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          ref: ${{ inputs.release_tag && !inputs.draft_id && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
       - name: Check binary versions and release tag
         id: source
         run: |
+          if [[ "${{ inputs.recovery || false }}" == true && -z "$RELEASE_TAG" ]]; then
+            echo "Recovery requires a release tag." >&2
+            exit 1
+          fi
           if [[ -n "$RELEASE_TAG" ]]; then
             bash packaging/version.sh "$RELEASE_TAG"
           else
             bash packaging/version.sh
           fi
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  ui:
+    needs: version
+    # Historical recovery sources may predate the current UI checks.
+    if: ${{ !inputs.recovery }}
+    uses: ./.github/workflows/ui.yml
+    with:
+      source_ref: ${{ needs.version.outputs.source_sha }}
 
   build:
     needs: version
@@ -164,6 +187,7 @@ jobs:
     uses: ./.github/workflows/nas.yml
     with:
       source_ref: ${{ needs.version.outputs.source_sha }}
+      recovery: ${{ inputs.recovery || false }}
       tooling_ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && github.sha || '' }}
 
   linux-install:
@@ -204,8 +228,13 @@ jobs:
 
   publish:
     name: Upload release assets
-    if: inputs.release_tag != ''
-    needs: [build, linux-install, nas]
+    # Publication events are read-only verification of the released commit.
+    needs: [build, linux-install, nas, ui]
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.release_tag != '' &&
+      needs.build.result == 'success' && needs.linux-install.result == 'success' &&
+      needs.nas.result == 'success' &&
+      (needs.ui.result == 'success' || (inputs.recovery && needs.ui.result == 'skipped'))
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -223,8 +252,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RECOVERY: ${{ inputs.recovery }}
+          RECOVERY: ${{ inputs.recovery || false }}
+          DRAFT_ID: ${{ inputs.draft_id }}
         run: |
+          if [[ -n "$DRAFT_ID" ]]; then
+            [[ "$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)" == "$DRAFT_ID" ]]
+            [[ "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" == "$GITHUB_SHA" ]]
+          fi
           bash packaging/upload-release.sh "$RELEASE_TAG" "$RECOVERY" assets
           if [[ "$RECOVERY" != true ]]; then
             printf 'Assets are attached to the draft. Publish it with `task release:publish -- %s`.\n' \

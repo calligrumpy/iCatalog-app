@@ -2,8 +2,6 @@ name: NAS static CLI
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -13,6 +11,9 @@ on:
       tooling_ref:
         type: string
         default: ''
+      recovery:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,12 +54,12 @@ jobs:
           sudo apt-get install -y musl-tools binutils
           rustup target add "$RUST_TARGET"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: inputs.source_ref == '' && (github.event_name == 'push' || github.event_name == 'pull_request')
+        if: inputs.source_ref == ''
         with:
           # Native compiler and linker flags are set inside the build script.
           key: nas-${{ matrix.target }}-${{ hashFiles('packaging/build-nas.sh') }}
           cache-bin: false
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
       - name: Run tests with the pinned application's packaging
         run: |
           if [[ -f packaging/build-nas.sh ]]; then
@@ -90,5 +91,5 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Verify Docker image and Compose lifecycle
-        if: inputs.source_ref == '' && (github.event_name == 'push' || github.event_name == 'pull_request')
+        if: ${{ !inputs.recovery }}
         run: bash packaging/docker/test-ci.sh "$RUST_TARGET"

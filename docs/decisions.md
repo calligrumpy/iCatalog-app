@@ -2648,3 +2648,17 @@ Following D96, use the lowest reported YIQ thresholds with zero failing
 pixels for the unavailable preview in dark (3.0) and light (1.5) themes
 and for the dark removal dialog (1.0). Keep the baselines and all other
 comparisons unchanged.
+
+## D228 — Run hosted checks on demand and for releases (2026-12-24)
+
+Remove branch push triggers from UI and NAS. Retain PR checks and allow
+manual runs on the selected branch. Standalone manual runs on `main` can
+refresh dependency caches (D158). Keep self-hosted Mac smoke tests manual.
+
+GitHub omits draft creation events from Actions. **Create draft release**
+creates a fresh tag and draft, then calls the release workflow directly.
+Normal draft uploads wait for the hosted UI checks and Docker/Compose in
+addition to the existing package checks. Keep D133's manual build and
+explicit recovery paths. A GitHub `release.published` event runs the matrix
+for preprod (prerelease) and prod (stable) without uploading to the release.
+See [workflow triggers](development.md#github-actions-triggers-d228).

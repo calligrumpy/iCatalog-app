@@ -9,6 +9,133 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+#[test]
+fn hosted_checks_are_manual_for_branches_and_required_for_releases() {
+    let workflow = |name: &str| {
+        std::fs::read_to_string(root().join(".github/workflows").join(name))
+            .unwrap()
+            .replace("\r\n", "\n")
+    };
+    for name in ["ui.yml", "nas.yml"] {
+        let checks = workflow(name);
+        assert!(!checks
+            .lines()
+            .any(|line| line.trim_start().starts_with("push:")));
+        for event in ["pull_request:", "workflow_dispatch:", "workflow_call:"] {
+            assert!(
+                checks.lines().any(|line| line.trim() == event),
+                "{name} {event}"
+            );
+        }
+        assert!(checks.contains("inputs.source_ref || github.sha"));
+    }
+    let release = workflow("release.yml");
+    assert!(release.contains("types: [published]"));
+    assert!(release.contains("github.event.release.tag_name || inputs.release_tag"));
+    for name in ["ui.yml", "nas.yml"] {
+        let call = release
+            .split_once(&format!("uses: ./.github/workflows/{name}"))
+            .unwrap()
+            .1;
+        assert!(call
+            .split("\n\n")
+            .next()
+            .unwrap()
+            .contains("source_ref: ${{ needs.version.outputs.source_sha }}"));
+    }
+    let upload = release.split_once("  publish:").unwrap().1;
+    assert!(upload.contains("github.event_name == 'workflow_dispatch' && inputs.release_tag != ''"));
+    for job in ["ui", "nas", "build", "linux-install"] {
+        assert!(upload.contains(&format!("needs.{job}.result == 'success'")));
+    }
+    let draft = workflow("draft.yml");
+    assert!(draft.contains("needs: draft"));
+    assert!(draft.contains("uses: ./.github/workflows/release.yml"));
+    assert!(draft.contains("draft_id: ${{ needs.draft.outputs.release_id }}"));
+}
+
+#[cfg(unix)]
+#[test]
+fn draft_workflow_creates_only_new_tags_and_unpublished_releases() {
+    let workflow = std::fs::read_to_string(root().join(".github/workflows/draft.yml")).unwrap();
+    let script = workflow
+        .split_once("run: |\n")
+        .unwrap()
+        .1
+        .split("\n\n")
+        .next()
+        .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let output = scratch.path().join("output");
+    // Run the actual Actions step with simulated GitHub responses.
+    let mock = r#"
+        gh() {
+            echo "$*" >&2
+            case "$*" in
+                *--paginate*) echo "$EXISTING" ;;
+                *git/refs*) test "$TAG_EXISTS" = false ;;
+                *'POST repos/test/project/releases '*) echo 42 ;;
+                *) return 1 ;;
+            esac
+        }
+    "#;
+    let run = |version: &str, tag: &str, existing: &str, tag_exists: bool| {
+        for name in ["icatalog-cli", "icatalog-ui"] {
+            let dir = scratch.path().join("crates").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let manifest = tempfile::NamedTempFile::new_in(scratch.path()).unwrap();
+            std::fs::write(
+                manifest.path(),
+                format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\n"),
+            )
+            .unwrap();
+            manifest.persist(dir.join("Cargo.toml")).unwrap();
+        }
+        Command::new("bash")
+            .current_dir(scratch.path())
+            .args(["-e", "-c", &format!("{mock}\n{script}")])
+            .env("RELEASE_TAG", tag)
+            .env("GITHUB_REPOSITORY", "test/project")
+            .env("GITHUB_SHA", "selected-commit")
+            .env("GITHUB_OUTPUT", &output)
+            .env("EXISTING", existing)
+            .env("TAG_EXISTS", tag_exists.to_string())
+            .output()
+            .unwrap()
+    };
+    std::fs::create_dir(scratch.path().join("packaging")).unwrap();
+    std::fs::copy(
+        root().join("packaging/version.sh"),
+        scratch.path().join("packaging/version.sh"),
+    )
+    .unwrap();
+    for (tag, existing, tag_exists) in [
+        ("v1.0.1", "", false),
+        ("v1.0.0", "v1.0.0", false),
+        ("v1.0.0", "", true),
+    ] {
+        let result = run("1.0.0", tag, existing, tag_exists);
+        assert!(!result.status.success());
+        let calls = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(calls.contains("git/refs"), tag_exists);
+        assert!(!calls.contains("POST repos/test/project/releases"));
+        assert!(!output.exists());
+    }
+    for (version, prerelease) in [("1.0.0", false), ("1.0.0-beta.1", true)] {
+        let tag = format!("v{version}");
+        let result = run(version, &tag, "", false);
+        let calls = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{calls}");
+        assert!(calls.contains(&format!("ref=refs/tags/{tag} -f sha=selected-commit")));
+        assert!(calls.contains(&format!("draft=true -F prerelease={prerelease}")));
+        assert!(calls.contains("target_commitish=selected-commit"));
+    }
+    assert_eq!(
+        std::fs::read_to_string(output).unwrap(),
+        "release_id=42\nrelease_id=42\n"
+    );
+}
+
 fn assert_notice_bundle(destination: &std::path::Path) {
     fn compare(source: &std::path::Path, destination: &std::path::Path) {
         for entry in std::fs::read_dir(source).unwrap() {

@@ -3497,7 +3497,7 @@ fn clone_refuses_existing_files_directories_and_orphan_sqlite_sidecars() {
         );
     }
     assert_eq!(std::fs::read(&file).unwrap(), b"untouched user data");
-    for suffix in ["-journal", "-wal", "-shm"] {
+    for suffix in ["-journal", "-wal", "-shm", ".sync.toml", ".sync-url"] {
         let path = dir.join(format!("new{suffix}.sqlite"));
         let mut sidecar = path.as_os_str().to_os_string();
         sidecar.push(suffix);
@@ -3686,7 +3686,9 @@ fn clone_does_not_publish_over_a_destination_or_folder_journal_created_during_do
         }
     }
     let journal = destination.with_extension("sqlite.media-operation.json");
-    for racing_path in [&journal, &destination] {
+    let prefs = destination.with_added_extension("sync.toml");
+    let legacy = destination.with_added_extension("sync-url");
+    for racing_path in [&journal, &prefs, &legacy, &destination] {
         let t = Race {
             path: racing_path.clone(),
             queue: RefCell::new(
@@ -3700,7 +3702,7 @@ fn clone_does_not_publish_over_a_destination_or_folder_journal_created_during_do
             std::fs::read(racing_path).unwrap(),
             b"concurrently created file"
         );
-        if racing_path == &journal {
+        if racing_path != &destination {
             assert!(!destination.exists());
         }
         assert!(c.catalog().catalogue().unwrap().is_none());

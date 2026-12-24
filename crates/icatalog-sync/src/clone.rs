@@ -44,6 +44,8 @@ fn require_absent(path: &std::path::Path) -> Result<()> {
         ".sync-state.sqlite-wal",
         ".sync-state.sqlite-shm",
         ".media-operation.json",
+        ".sync.toml",
+        ".sync-url",
     ] {
         let mut name = path.as_os_str().to_os_string();
         name.push(suffix);
@@ -53,7 +55,7 @@ fn require_absent(path: &std::path::Path) -> Result<()> {
                 return Err(SyncError::Io(std::io::Error::new(
                     std::io::ErrorKind::AlreadyExists,
                     format!(
-                        "clone destination, SQLite sidecar, folder operation journal or sync recovery state already exists at {}; choose a new path or use sync for an existing replica",
+                        "clone destination, SQLite sidecar, folder operation journal, connection settings or sync recovery state already exists at {}; choose a new path or use sync for an existing replica",
                         path.display()
                     ),
                 )));

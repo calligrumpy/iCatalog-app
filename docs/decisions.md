@@ -2521,3 +2521,10 @@ The desktop reads the local revision alongside the Collection in the browser
 snapshot. Delete checks that revision and UID inside its command transaction
 before removing membership or rules and recording a tombstone. Unrelated
 Collection changes leave the confirmation valid.
+
+## D210 — Preserve connection settings at a Clone destination (2026-12-24)
+
+Clone checks for current and legacy desktop settings before download and
+again before publication. The desktop publishes its first preferences file
+with an exclusive hard link. A late collision leaves the completed replica
+and existing settings intact and reports the settings error.

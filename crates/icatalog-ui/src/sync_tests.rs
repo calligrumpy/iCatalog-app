@@ -1821,3 +1821,17 @@ fn conflict_apply_does_not_edit_an_untracked_catalogue() {
         5
     );
 }
+
+#[test]
+fn clone_with_existing_preferences() {
+    let fixture = Fixture::new();
+    let url = server(fixture.path());
+    let dest = fixture.dir.path().join("client.sqlite");
+    let sidecar = dest.with_added_extension("sync.toml");
+    let original = "version = 1\ncatalogue_id = 'previous'\nurl = 'http://127.0.0.1:5'\ncheck_on_open = false\n";
+    std::fs::write(&sidecar, original).unwrap();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    connect(&mut h, &url, dest.clone());
+    assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), original);
+    assert!(!dest.exists());
+}

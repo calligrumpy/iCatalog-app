@@ -178,6 +178,14 @@ pub(super) fn load_preferences(path: &Path, catalogue_id: &str) -> Result<SyncPr
 }
 
 pub(super) fn save_preferences(path: &Path, prefs: &SyncPreferences) -> Result<(), String> {
+    write_preferences(path, prefs, false)
+}
+
+fn create_preferences(path: &Path, prefs: &SyncPreferences) -> Result<(), String> {
+    write_preferences(path, prefs, true)
+}
+
+fn write_preferences(path: &Path, prefs: &SyncPreferences, create: bool) -> Result<(), String> {
     if prefs.url.len() > MAX_URL_BYTES {
         return Err("server address exceeds 8 KiB".into());
     }
@@ -226,7 +234,18 @@ pub(super) fn save_preferences(path: &Path, prefs: &SyncPreferences) -> Result<(
         .and_then(|()| file.sync_all())
         .map_err(|e| e.to_string())?;
     drop(file);
-    std::fs::rename(temp.path(), settings).map_err(|e| e.to_string())?;
+    if create {
+        // The destination was vacant when Clone published the database. Another
+        // window may have saved its own settings before this worker finished.
+        match std::fs::symlink_metadata(legacy_settings_path(path)) {
+            Ok(_) => return Err("Legacy connection settings already exist.".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        std::fs::hard_link(temp.path(), settings).map_err(|e| e.to_string())?;
+    } else {
+        std::fs::rename(temp.path(), settings).map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -1277,7 +1296,12 @@ impl App {
                     .and_then(Path::to_str)
                     .map(str::to_owned);
             }
-            if let Err(error) = save_preferences(&self.path, &self.sync_preferences) {
+            let saved = if job.clone {
+                create_preferences(&self.path, &self.sync_preferences)
+            } else {
+                save_preferences(&self.path, &self.sync_preferences)
+            };
+            if let Err(error) = saved {
                 message.push_str(&format!("\nCannot remember server address: {error}"));
             }
         }
@@ -1650,5 +1674,23 @@ mod tests {
             load_url(&path, CATALOGUE_ID).unwrap(),
             "http://localhost:8080"
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn clone_settings_preserve_a_late_arrival() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clone.icatalog");
+    let prefs = SyncPreferences {
+        catalogue_id: "local".into(),
+        ..Default::default()
+    };
+    for file in [legacy_settings_path(&path), settings_path(&path)] {
+        std::fs::write(&file, b"another session").unwrap();
+        assert!(create_preferences(&path, &prefs).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"another session");
+        std::fs::remove_file(file).unwrap();
+        assert!(!settings_path(&path).exists());
     }
 }

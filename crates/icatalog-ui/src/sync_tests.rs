@@ -265,16 +265,8 @@ fn opted_in_open_check_prompts_once_and_browse_choice_is_read_only() {
             .click();
         settle(&mut h);
         h.get_by_label("Sync now").click();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            h.run_steps(2);
-            if h.state().worker.is_none() {
-                break;
-            }
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert!(h.state().replica);
+        settle(&mut h);
+        assert!(h.state().replica, "{}", h.state().status);
     }
     let server_ctx = Context::open(fixture.dir.path().join("startup-server.sqlite")).unwrap();
     server_ctx
@@ -294,23 +286,9 @@ fn opted_in_open_check_prompts_once_and_browse_choice_is_read_only() {
     )
     .unwrap();
     let mut h = fixture.harness([800.0, 600.0]);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        h.run_steps(2);
-        if h.state().sync_decision.is_some()
-            || (!h.state().opening_check
-                && !h.state().opening_recovery
-                && !h.state().opening_check_pending
-                && h.state().worker.is_none())
-        {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    assert!(h.state().sync_decision.is_some());
+    settle(&mut h);
+    assert!(h.state().sync_decision.is_some(), "{}", h.state().status);
     assert!(h.state().sync_read_only);
-    h.run_steps(2);
     assert!(h
         .get_by_label("Server changes are available")
         .rect()
@@ -589,15 +567,20 @@ fn changing_sync_draft_address_clears_credentials_without_changing_saved_prefere
     };
     sync_ui::save_preferences(&fixture.path(), &old).unwrap();
     let mut h = fixture.harness([800.0, 600.0]);
+    // Check on open starts a worker. Sync cannot open until that worker finishes.
+    settle(&mut h);
     h.state_mut().open_sync_dialog(false);
     settle(&mut h);
-    assert!(h.state().sync_dialog.as_ref().unwrap().token_file.is_some());
+    let dialog = h.state().sync_dialog.as_ref().unwrap();
+    assert_eq!(dialog.url, old.url);
+    assert!(dialog.token_file.is_some() && dialog.ca_file.is_some());
+    assert!(dialog.remember_security_files);
     h.get_by_label("Server address").type_text(" ");
     settle(&mut h);
     let dialog = h.state().sync_dialog.as_ref().unwrap();
     assert!(dialog.token_file.is_none() && dialog.ca_file.is_none());
     assert!(!dialog.remember_security_files);
-    assert!(h.state().sync_preferences.check_on_open);
+    assert_eq!(h.state().sync_preferences, old);
     assert_eq!(
         sync_ui::load_preferences(&fixture.path(), &id).unwrap(),
         old

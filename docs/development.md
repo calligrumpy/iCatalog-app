@@ -802,7 +802,12 @@ The conflict view pages results and shows readable asset/Collection names, stabl
 
 `sync-resolve --action recover` explicitly resumes a verified `snapshot_ready` stage without network I/O. For `retry`/`applied`, run ordinary `sync`; for `applying`, repeat `apply` with the session ID. For a server-deleted asset, review the draft and recovery backup, then choose Accept server deletion (`--field existence --choice server` in the CLI) and apply. The backup retains the offline annotations. For a [conflicting Collection absent from the server](sync-user-guide.md#if-a-conflicting-collection-is-absent-from-the-server), preserve the active replica. The resolver cannot handle this case.
 
-`task ui:test` exercises sync check, read-only and recovery behavior with localhost fixtures. `task ui:visual` includes the dialogs; `task ui:smoke` checks the native Server entries and cancellation of both dialogs.
+`task ui:test` exercises sync check, read-only and recovery behavior with localhost fixtures.
+The address-change regression waits for the opening check to finish before
+opening Sync. It verifies that editing the address clears the draft token and
+CA paths and leaves the saved preferences unchanged.
+`task ui:visual` includes the dialogs. `task ui:smoke` checks the native Server
+entries and cancellation of both dialogs.
 
 If clone fails with a catalogue-download HTTP 500, inspect the `serve` terminal and verify its configured catalogue path still exists. Moving/trashing a served folder does not close the process's SQLite handle: `/info` can continue to respond while snapshots fail. Stop `serve`, restore the source to a writable location and restart with that path. Sync regression tests cover a moved server folder, a descriptive error response, absent destination/staging files and a successful retry after restoration.
 

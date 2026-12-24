@@ -2528,3 +2528,9 @@ Clone checks for current and legacy desktop settings before download and
 again before publication. The desktop publishes its first preferences file
 with an exclusive hard link. A late collision leaves the completed replica
 and existing settings intact and reports the settings error.
+
+## D211 — Keep keyword recovery available after a failed reopen (2026-12-24)
+
+Show Copy and Discard on the reopen error screen while a keyword is pending.
+Close still requires an empty draft. A hidden conflict dialog may be closed
+with the failed session because saved conflict choices are durable.

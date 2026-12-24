@@ -503,6 +503,8 @@ Run `task ui:run` to open the native iCatalog Home screen with New, Open and rec
 Launching without a path creates no catalogue. The recent list stays on this
 computer. **File → Close** returns to Home in the same window without writing
 catalogue data. Finish pending work and resolve drafts before closing (D136).
+If Sync cannot reopen the catalogue, dismiss the Sync dialog to copy an unsent
+keyword, discard the draft or retry opening the catalogue (D211).
 
 With a catalogue open, the native macOS and in-app menus use the same groups (D169).
 

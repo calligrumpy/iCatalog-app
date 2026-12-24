@@ -719,6 +719,16 @@ fn completed_sync_reports_an_error_if_its_catalogue_disappears_before_reopen() {
     h.get_by_label("Close").click();
     settle(&mut h);
 
+    h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+        .click();
+    settle(&mut h);
+    h.get_by_label("Add keyword").scroll_to_me();
+    settle(&mut h);
+    h.get_by_label("Add keyword").click();
+    h.get_by_label("Add keyword")
+        .type_text("unfinished keyword");
+    settle(&mut h);
+    assert_eq!(h.state().keyword_input, "unfinished keyword");
     let blocker = Context::open(&client).unwrap();
     blocker
         .catalog()
@@ -754,6 +764,25 @@ fn completed_sync_reports_an_error_if_its_catalogue_disappears_before_reopen() {
     let dialog = h.state().sync_dialog.as_ref().unwrap();
     assert!(dialog.result.is_none());
     assert!(dialog.error.as_ref().unwrap().contains("Cannot reopen"));
+
+    settle(&mut h);
+    h.get_by_label("Cancel").click();
+    settle(&mut h);
+    h.get_by_label("Close catalogue").click();
+    settle(&mut h);
+    assert_eq!(h.state().keyword_input, "unfinished keyword");
+    assert!(!h.state().close_catalogue_requested);
+    assert!(
+        h.query_by_label("Copy keyword").is_some() && h.query_by_label("Discard draft").is_some(),
+        "{}",
+        h.state().status
+    );
+    h.get_by_label("Discard draft").click();
+    settle(&mut h);
+    h.get_by_label("Close catalogue").click();
+    settle(&mut h);
+    assert!(h.state().keyword_input.is_empty());
+    assert!(h.state().close_catalogue_requested);
 }
 
 #[test]

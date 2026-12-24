@@ -1995,7 +1995,7 @@ impl App {
             || self.source_dialog.is_some()
             || self.folder_dialog.is_some()
             || self.sync_dialog.is_some()
-            || self.conflict_dialog.is_some()
+            || (self.conflict_dialog.is_some() && self.catalogue_error.is_none())
             || self.original_open.is_some()
             || self.preview.is_open()
             || self.preview.is_loading()
@@ -2477,9 +2477,13 @@ impl App {
         if !self.detached_keyword() {
             return;
         }
+        self.keyword_recovery(ui, "Unsent keyword for previous selection");
+    }
+
+    fn keyword_recovery(&mut self, ui: &mut egui::Ui, label: &str) {
         // Available even when Details is hidden or the catalogue is read-only.
         ui.horizontal_wrapped(|ui| {
-            let label = ui.label("Unsent keyword for previous selection");
+            let label = ui.label(label);
             ui.add(
                 egui::TextEdit::singleline(&mut self.keyword_input.as_str()).desired_width(150.0),
             )
@@ -4246,6 +4250,9 @@ impl eframe::App for App {
                 ui.heading(APP_NAME);
                 if let Some(error) = self.catalogue_error.clone() {
                     ui.label(error);
+                    if !self.keyword_input.is_empty() {
+                        self.keyword_recovery(ui, "Unsent keyword");
+                    }
                     if ui.button("Reopen catalogue").clicked() {
                         self.reopen_after_sync();
                     }

@@ -2,8 +2,8 @@ use super::folders::Folderizer;
 use super::is_initialised;
 use super::media_root::MediaRoot;
 use super::scan::{
-    ingest, note_skip, parse_recursive, preview_cache_directories, skip_rows, walk, Ingested,
-    SkipReason,
+    ingest, note_skip, parse_recursive, preview_cache_directories, skip_rows, walk, CaseAliases,
+    Ingested, SkipReason,
 };
 use crate::{
     Command, Context, EngineError, Outcome, ParamSpec, Params, Result, ScanPhase, ScanProgress,
@@ -93,6 +93,28 @@ impl Command for Import {
             &preview_cache_directories(ctx),
         )?;
         errors += w.errors;
+        // Read only the indexed path range under the recorded import root.
+        let mut aliases = CaseAliases::default();
+        let prefix = folderizer.root().join("");
+        let prefix = prefix
+            .to_str()
+            .ok_or_else(|| EngineError::Unsupported("non-UTF-8 source path".into()))?;
+        let mut paths = ctx
+            .catalog()
+            .connection()
+            .prepare("SELECT path FROM asset WHERE path >= ?1 AND path_raw IS NULL ORDER BY path")
+            .map_err(icatalog_catalog::CatalogError::from)?;
+        let rows = paths
+            .query_map([prefix], |row| row.get::<_, String>(0))
+            .map_err(icatalog_catalog::CatalogError::from)?;
+        for row in rows {
+            ctx.check_cancelled()?;
+            let path = row.map_err(icatalog_catalog::CatalogError::from)?;
+            if !path.starts_with(prefix) {
+                break;
+            }
+            aliases.record(&path);
+        }
         let total = u64::try_from(w.files.len()).unwrap_or(u64::MAX);
         ctx.report_scan_progress(ScanProgress {
             phase: ScanPhase::Processing,
@@ -116,7 +138,14 @@ impl Command for Import {
             let relative = f
                 .strip_prefix(folderizer.root())
                 .map_err(|_| EngineError::Unsupported("file is outside the import root".into()))?;
-            match ingest(ctx, f, false, folder_id, (&media, relative)) {
+            match ingest(
+                ctx,
+                f,
+                aliases.lookup(f)?,
+                false,
+                folder_id,
+                (&media, relative),
+            ) {
                 Ok(Ingested::Added { errors: e }) => {
                     imported += 1;
                     errors += e;

@@ -74,6 +74,81 @@ fn default_update_rechecks_a_directory_before_adding_new_files() {
 }
 
 #[test]
+fn reimport_recognises_renamed_original_before_update() {
+    let (mut ctx, dir) = setup("case-reimport");
+    let old = dir.join("a.png");
+    let new = dir.join("A.png");
+    if !new.exists() {
+        return;
+    }
+    let before = ctx
+        .catalog()
+        .asset_by_path(old.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    png(&new, 34, 22, 9);
+    let imported = dispatch(
+        &mut ctx,
+        "import",
+        Params::new().set("path", dir.to_str().unwrap()),
+    )
+    .unwrap();
+    assert_eq!(metric(&imported, "imported"), 0);
+    assert_eq!(metric(&imported, "duplicates"), 2);
+    assert_eq!(ctx.catalog().asset(before.id).unwrap().unwrap(), before);
+    assert_eq!(metric(&update(&mut ctx, Some(&dir)), "changed"), 1);
+    let refreshed = ctx.catalog().asset(before.id).unwrap().unwrap();
+    assert_eq!(refreshed.name, "A.png");
+    assert_eq!(refreshed.width, Some(34));
+    assert_eq!(refreshed.uid, before.uid);
+    std::fs::rename(&new, &old).unwrap();
+    assert_eq!(metric(&update(&mut ctx, None), "changed"), 1);
+    assert_eq!(
+        ctx.catalog().asset(before.id).unwrap().unwrap().name,
+        "a.png"
+    );
+    assert_eq!(metric(&update(&mut ctx, None), "changed"), 0);
+}
+
+#[test]
+fn folded_names_alone_do_not_identify_originals_or_hard_links() {
+    let (mut ctx, dir) = setup("case-distinct");
+    // Unicode folding gives ß and ss the same key even on volumes that
+    // permit both directory entries.
+    let (first, second) = if dir.join("A.png").exists() {
+        let first = dir.join("ß.png");
+        png(&first, 11, 22, 9);
+        update(&mut ctx, None);
+        (first, dir.join("ss.png"))
+    } else {
+        (dir.join("a.png"), dir.join("A.png"))
+    };
+    if second.exists() {
+        return;
+    }
+    let before = ctx
+        .catalog()
+        .asset_by_path(first.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    std::fs::hard_link(&first, &second).unwrap();
+    let result = update(&mut ctx, Some(&dir));
+    assert_eq!(metric(&result, "added"), 0);
+    assert_eq!(metric(&result, "changed"), 0);
+    std::fs::remove_file(&second).unwrap();
+    png(&second, 10, 21, 10);
+    assert_eq!(metric(&update(&mut ctx, None), "added"), 1);
+    assert_eq!(ctx.catalog().asset(before.id).unwrap().unwrap(), before);
+    let added = ctx
+        .catalog()
+        .asset_by_path(second.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_ne!(added.uid, before.uid);
+}
+
+#[test]
 fn added_and_unchanged() {
     let (mut ctx, dir) = setup("add");
     let o = update(&mut ctx, Some(&dir));
@@ -681,6 +756,19 @@ fn scoped_update_keeps_nested_aliased_source_asset_identity() {
         ctx.catalog().annotation(asset.id).unwrap().unwrap().rating,
         4
     );
+    let renamed = original.with_file_name("PHOTO.png");
+    if renamed.exists() {
+        std::fs::rename(&original, &renamed).unwrap();
+        png(&renamed, 42, 35, 102);
+        let result = update(&mut ctx, Some(&base.join("outer")));
+        assert_eq!(metric(&result, "changed"), 1);
+        assert_eq!(metric(&result, "added"), 0);
+        let refreshed = ctx.catalog().asset(before.id).unwrap().unwrap();
+        assert_eq!(refreshed.name, "PHOTO.png");
+        assert_eq!(refreshed.folder_id, before.folder_id);
+        assert_eq!(refreshed.uid, before.uid);
+        assert_eq!(refreshed.width, Some(42));
+    }
 }
 
 #[cfg(any(unix, windows))]
@@ -1070,4 +1158,44 @@ fn rescan_new_bytes() {
     let assets = all(&ctx);
     assert_eq!(assets.len(), 2, "{first:?} {assets:?}");
     assert_eq!(metric(&first, "added"), 0);
+}
+
+#[test]
+fn rescan_case_rename() {
+    let (mut ctx, dir) = setup("case-change");
+    let old = dir.join("a.png");
+    let new = dir.join("A.png");
+    if !new.exists() {
+        eprintln!("Case sensitive filesystem, skipped");
+        return;
+    }
+    let before = ctx
+        .catalog()
+        .asset_by_path(old.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    dispatch(
+        &mut ctx,
+        "edit",
+        Params::new()
+            .set("id", before.id.to_string())
+            .set("rating", "4"),
+    )
+    .unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    png(&new, 37, 12, 42);
+    let first = update(&mut ctx, None);
+    let second = update(&mut ctx, None);
+    let rows = all(&ctx);
+    assert_eq!(rows.len(), 2, "{first:?} {second:?} {rows:?}");
+    let edited = ctx
+        .catalog()
+        .asset_by_path(new.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(edited.uid, before.uid);
+    assert_eq!(
+        ctx.catalog().annotation(edited.id).unwrap().unwrap().rating,
+        4
+    );
 }

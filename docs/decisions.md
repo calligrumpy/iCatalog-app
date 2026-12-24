@@ -2559,3 +2559,11 @@ A reused folder number can point at an unrelated source. Compare the source
 identity, folder path, parent and source ID when restoring the scope. Keep
 source label changes. Compare the whole row for legacy folders. Identical
 recreation at the same location remains indistinguishable without a folder UID.
+
+## D216 — Retain asset identity across case-only filename changes (2026-12-24)
+
+Match candidate filenames within their recorded parent using Unicode folding.
+Require matching canonical paths and recheck through the scan root. This
+keeps distinct directory entries separate even when they share an inode.
+Update adopts a confirmed spelling after a successful read. This does not
+repair existing duplicates or infer arbitrary renames.

@@ -3,8 +3,8 @@ use super::is_initialised;
 use super::media_root::{MediaRoot, MediaRootIdentity};
 use super::require_catalogue;
 use super::scan::{
-    ingest, note_skip, parse_recursive, preview_cache_directories, skip_rows, walk, Ingested,
-    SkipReason,
+    ingest, note_skip, parse_recursive, preview_cache_directories, skip_rows, walk, CaseAliases,
+    Ingested, SkipReason,
 };
 use crate::{
     Command, Context, EngineError, Outcome, ParamSpec, Params, Result, ScanPhase, ScanProgress,
@@ -56,6 +56,7 @@ impl Command for Update {
         // source alias or establish that an original is missing.
         all.retain(|asset| super::media_root::original_path(asset).is_ok());
         let known_paths: HashSet<&Path> = all.iter().map(|asset| Path::new(&asset.path)).collect();
+        let mut aliases = None;
         let sources = ctx.catalog().all_sources()?;
         let folders = ctx.catalog().all_folders()?;
         let folder_source: HashMap<i64, i64> = folders
@@ -181,15 +182,40 @@ impl Command for Update {
             let mut new_files = Vec::new();
             for path in files {
                 ctx.check_cancelled()?;
-                let logical = match &explicit {
+                let mut logical = match &explicit {
                     Some(scope) => scope.catalogue_path(&path, &known_paths),
                     None => Cow::Borrowed(path.as_path()),
                 };
-                let f = logical.as_ref();
-                if discovering && !known_paths.contains(f) && super::scan::has_image_ext(f) {
-                    new_files.push(path);
-                    continue;
+                let mut alias = None;
+                if discovering
+                    && !known_paths.contains(logical.as_ref())
+                    && super::scan::has_image_ext(&logical)
+                {
+                    let index = match &aliases {
+                        Some(index) => index,
+                        None => {
+                            let mut index = CaseAliases::default();
+                            for asset in &all {
+                                ctx.check_cancelled()?;
+                                index.record(&asset.path);
+                            }
+                            aliases.insert(index)
+                        }
+                    };
+                    alias = index.lookup(&logical)?;
+                    if let (None, Some(scope)) = (alias, &explicit) {
+                        if let Some((candidate, old)) = scope.recorded_alias(&path, index)? {
+                            logical = Cow::Owned(candidate);
+                            alias = Some(old);
+                        }
+                    }
+                    let Some(old) = alias else {
+                        new_files.push(path);
+                        continue;
+                    };
+                    seen.insert(old.to_owned());
                 }
+                let f = logical.as_ref();
                 if f.to_str().is_none() {
                     // Older imports could store this lossy spelling. Keep it
                     // out of the missing set even though we cannot refresh it.
@@ -234,7 +260,7 @@ impl Command for Update {
                         .map_err(std::io::Error::other)
                 };
                 let result = match confined {
-                    Ok(confined) => ingest(ctx, f, true, folder_id, confined),
+                    Ok(confined) => ingest(ctx, f, alias, true, folder_id, confined),
                     Err(_) => Ok(Ingested::Failed),
                 };
                 match result {
@@ -441,6 +467,29 @@ impl<'a> ExplicitScope<'a> {
                 (real.as_os_str().len(), self.requested.starts_with(mount))
             })
             .map(|(mount, _, relative)| mount.join(relative))
+    }
+
+    // As for an exact match, prefer an existing row on the most specific
+    // recorded mount over a new path under a different source spelling.
+    fn recorded_alias<'b>(
+        &self,
+        path: &Path,
+        aliases: &'b CaseAliases,
+    ) -> Result<Option<(PathBuf, &'b str)>> {
+        let mut found = None;
+        let mut specificity = 0;
+        for (mount, real, _) in &self.mounts {
+            if real.as_os_str().len() > specificity {
+                if let Ok(relative) = path.strip_prefix(real) {
+                    let candidate = mount.join(relative);
+                    if let Some(old) = aliases.lookup(&candidate)? {
+                        found = Some((candidate, old));
+                        specificity = real.as_os_str().len();
+                    }
+                }
+            }
+        }
+        Ok(found)
     }
 
     fn catalogue_path<'b>(&self, path: &'b Path, known: &HashSet<&Path>) -> Cow<'b, Path> {

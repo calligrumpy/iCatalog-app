@@ -3,6 +3,7 @@ use super::media_root::MediaRoot;
 use crate::{Context, EngineError, Result};
 use icatalog_catalog::{Annotation, Asset, AssetMeta, MetadataRaw, Thumbnail as CatalogThumbnail};
 use icatalog_media::XmpData;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -426,12 +427,59 @@ fn seed_xmp(ctx: &Context, asset_id: i64, data: &XmpData) -> Result<()> {
     Ok(())
 }
 
+/// A folded filename only narrows the candidates. Confirm both spellings
+/// resolve to the same directory entry before selecting a catalogue row.
+#[derive(Default)]
+pub(super) struct CaseAliases(HashMap<PathBuf, Vec<String>>);
+
+impl CaseAliases {
+    fn key(path: &Path) -> Option<PathBuf> {
+        use caseless::Caseless;
+        use unicode_normalization::UnicodeNormalization;
+        let name = path.file_name()?.to_str()?;
+        let key: String = name.chars().nfd().default_case_fold().nfd().collect();
+        Some(path.with_file_name(key))
+    }
+
+    pub(super) fn record(&mut self, path: &str) {
+        if let Some(key) = Self::key(Path::new(path)) {
+            self.0.entry(key).or_default().push(path.to_owned());
+        }
+    }
+
+    pub(super) fn lookup(&self, path: &Path) -> Result<Option<&str>> {
+        let Some(candidates) = Self::key(path).and_then(|key| self.0.get(&key)) else {
+            return Ok(None);
+        };
+        if candidates.iter().any(|old| Path::new(old) == path) {
+            return Ok(None);
+        }
+        let mut found = None;
+        for old in candidates {
+            // Distinct hard links can have the same inode. Compare actual
+            // names instead and never follow an obsolete leaf symlink.
+            if !std::fs::symlink_metadata(old).is_ok_and(|md| md.is_file())
+                || std::fs::canonicalize(old)? != std::fs::canonicalize(path)?
+            {
+                continue;
+            }
+            if found.replace(old.as_str()).is_some() {
+                return Err(EngineError::Unsupported(
+                    "multiple catalogue rows match the renamed original".into(),
+                ));
+            }
+        }
+        Ok(found)
+    }
+}
+
 /// Ingest one file. With `refresh`, a file already catalogued at this path is
 /// compared and updated in place (uid stays stable, `missing` is cleared);
 /// without it, content already known by uid is a duplicate.
 pub(super) fn ingest(
     ctx: &Context,
     path: &Path,
+    alias: Option<&str>,
     refresh: bool,
     folder_id: Option<i64>,
     (root, relative): (&MediaRoot, &Path),
@@ -444,6 +492,26 @@ pub(super) fn ingest(
         return Ok(Ingested::Skipped(SkipReason::NonUtf8Path));
     };
     let mut existing = ctx.catalog().asset_by_path(path_str)?;
+    if let Some(old) = alias {
+        if existing.is_some() {
+            return Ok(Ingested::Skipped(SkipReason::AmbiguousPath));
+        }
+        let Some(name) = Path::new(old).file_name() else {
+            return Ok(Ingested::Skipped(SkipReason::AmbiguousPath));
+        };
+        if root.open_file(&relative.with_file_name(name)).is_err()
+            || std::fs::canonicalize(old)? != std::fs::canonicalize(path)?
+        {
+            return Ok(Ingested::Failed);
+        }
+        let Some(row) = ctx.catalog().asset_by_path(old)? else {
+            return Ok(Ingested::Failed);
+        };
+        if row.name_raw.is_some() || ctx.catalog().asset_path_conflicts(old, row.id)? {
+            return Ok(Ingested::Skipped(SkipReason::AmbiguousPath));
+        }
+        existing = Some(row);
+    }
     if existing
         .as_ref()
         .is_some_and(|asset| super::media_root::original_path(asset).is_err())
@@ -474,13 +542,39 @@ pub(super) fn ingest(
                     ctx.check_cancelled()?;
                     asset.folder_id = Some(folder_id);
                     asset.missing = false;
+                    if alias.is_some() {
+                        adopt_spelling(asset, path_str)?;
+                    }
                     ctx.catalog().update_asset(asset)?;
                 }
             }
             return Ok(Ingested::Duplicate);
         }
     }
-    ingest_opened(ctx, file, path_str, folder_id, existing, Some(md.len()))
+    let outcome = ingest_opened(ctx, file, path_str, folder_id, existing, Some(md.len()))?;
+    // Save the new spelling only after a successful read, including the
+    // fast path where the content and thumbnail already match.
+    if let (Some(old), Ingested::Unchanged | Ingested::Changed { .. }) = (alias, &outcome) {
+        let mut asset = ctx.catalog().asset_by_path(old)?.ok_or_else(|| {
+            EngineError::Unsupported("renamed original changed during update".into())
+        })?;
+        adopt_spelling(&mut asset, path_str)?;
+        ctx.catalog().update_asset(&asset)?;
+        if matches!(outcome, Ingested::Unchanged) {
+            return Ok(Ingested::Changed { errors: 0 });
+        }
+    }
+    Ok(outcome)
+}
+
+fn adopt_spelling(asset: &mut Asset, path: &str) -> Result<()> {
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| EngineError::Unsupported("renamed original lacks a filename".into()))?;
+    asset.path = path.to_owned();
+    asset.name = name.to_owned();
+    Ok(())
 }
 
 /// Refresh the identified row, even when a legacy catalogue shares its path

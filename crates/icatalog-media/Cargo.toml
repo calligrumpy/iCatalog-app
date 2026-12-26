@@ -9,6 +9,7 @@ license = "MIT"
 workspace = true
 
 [dependencies]
+heifer = { version = "=1.11.0", default-features = false, features = ["heic", "avif"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 craft-plist = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }

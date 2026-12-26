@@ -277,7 +277,7 @@ Previews default to embedded bytes. External mode records the same hash and refe
 
 Notes (**Proposed**, per D8):
 
-- **Thumbnail sources.** For current values see [generator metadata](#craft-generator-invalidation-d105-no-migration). Proposed sources include `legacy_ivc_jfif`, `legacy_ivc_pict`, `exif_ifd1` and `mpf_preview`. The proposed legacy importer would retain embedded JPEGs unchanged.
+- **Thumbnail sources.** For current values see [generator metadata](#generator-invalidation-d105-d233). Proposed sources include `legacy_ivc_jfif`, `legacy_ivc_pict`, `exif_ifd1` and `mpf_preview`. The proposed legacy importer would retain embedded JPEGs unchanged.
 - **`metadata_raw` rows:** EXIF as one blob, XMP as one packet, IPTC one row per field, `ex??` one row per block. Legacy `tail_blocks` go to scheme `ivc_tail`. Changed-media Update replaces the `xmp_packet` scheme from the new source bytes and removes it when the replacement has no XMP (D80); user annotations remain separate.
 - **Source colour display data (D32, EXISTS):** `metadata_raw` scheme `image_info`, keys `color_model` and `icc_profile`, `seq=0`, contain UTF-8 model/profile descriptions from supported source image headers/ICC data. Empty values mean unavailable; both rows are replaced together during import/changed-file Update, so lost profiles clear. Update fills absent rows in older entries, retaining unchanged thumbnail bytes and asset identity. RAW entries store empty values rather than the embedded preview's colour. The existing integer `asset.color_space` is unchanged. No migration or whole ICC blob is needed; `metadata_raw_for_asset_scheme` reads one scheme without loading unrelated binary packets.
 - **Legacy `pict` (planned).** Retain raw PICT bytes for items without an embedded JPEG so a future pixmap decoder can generate a thumbnail.
@@ -356,10 +356,11 @@ refuse v10 catalogues; update server and clients together.
 
 D46 desktop sync uses the same v7 replica baseline and L3 commands without a migration. D99 stores URL and behavior settings outside SQLite in optional local `<catalogue>.sync.toml` preferences; token/CA file paths are stored only by opt-in, and token contents are never stored. These preferences are not catalogue data or uploaded state. Legacy `<catalogue>.sync-url` files migrate to the new settings format. The companion recovery journal is documented above and likewise does not change catalogue schema.
 
-### Craft generator invalidation (D105; no migration)
+### Generator invalidation (D105, D233)
 
-`thumbnail.generator_version` is now 3 and participates in Update's unchanged-file
-fast path. Stored preview generation records `metadata_raw` scheme
+`thumbnail.generator_version` is 4 for assets with format `heic` or `avif`
+and 3 otherwise. Update checks this value before reusing a thumbnail.
+Stored preview generation uses the same version and records `metadata_raw` scheme
 `preview_generator`, key `jpeg`, seq 0, UTF-8 value
 `<generator-version>:<preview-hash>`. It complements the unchanged source hash
 and verified stored blob; absent/older/mismatched markers cause regeneration.
@@ -368,6 +369,7 @@ and verified stored blob; absent/older/mismatched markers cause regeneration.
 
 | Value | Origin |
 |---|---|
+| `heif_thumbnail` | Decoded thumbnail linked to the primary HEIC or AVIF image (D232). A decoded primary uses `rendered`. |
 | `raw_preview` | Embedded RAW preview |
 | `psd_resource` | Photoshop thumbnail resource |
 | `clip_canvas_preview` | CLIP saved canvas |

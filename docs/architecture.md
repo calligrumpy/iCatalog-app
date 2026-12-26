@@ -41,7 +41,7 @@ replacement. The engine enforces the process media policy for both shells.
 |---|---|---|---|---|
 | `ivc` (`ivc-file-research/crates/ivc`) | L0 | nothing in the workspace | Legacy `.ivc` parser | EXISTS |
 | `icatalog-catalog` | L1 | `rusqlite` (`bundled`, `functions`) | [SQLite schema and migrations](schema.md) + model + CRUD + `AssetQuery`/`CatalogStats` (`query_assets`, `stats`) | EXISTS |
-| `icatalog-media` | L1 | `image` 0.25, `kamadak-exif`, `sha2`, [Craft libraries](media-support.md) (no workspace dependency) | Raster probe, EXIF read, grid JPEG thumbnails, content hash, RGBA decode (D8, D13); optional EXIF orientation for thumbnails/display (D31); `raw` (embedded JPEG preview of DNG/CR2/NEF/ARW/PEF/RAF/CR3) and `xmp` (packet locate + tolerant parse) modules (D17) | EXISTS |
+| `icatalog-media` | L1 | `image` 0.25, `kamadak-exif`, `heifer`, `sha2`, [Craft libraries](media-support.md) (no workspace dependency) | Raster probe, EXIF read, grid JPEG thumbnails, content hash, RGBA decode (D8, D13); optional EXIF orientation for thumbnails/display (D31); `raw` (embedded JPEG preview of DNG/CR2/NEF/ARW/PEF/RAF/CR3) and `xmp` (packet locate + tolerant parse) modules (D17) | EXISTS |
 | `icatalog-engine` | L2 | `icatalog-catalog`, `icatalog-media` | Session `Context`, application command registry and `dispatch_guarded` panic guard (D12/D23) | EXISTS |
 | `icatalog-sync` | L3 | `icatalog-catalog`, `icatalog-engine`, `tiny_http`, `ureq`, Rustls and security configuration helpers | Protocol v2 (D20/D44): NAS-side `serve`, verified replica `clone` (D45), revision-checked annotation/Collection uploads, catalogue/preview pulls, embedded replica baseline, per-entity conflict backups, verified atomic replacement; exposes its own command registry | EXISTS |
 | `icatalog-cli` | L4 | `icatalog-engine`, `icatalog-sync` | Binary `icatalog` dispatches [engine and sync commands](development.md#cli-command-reference) by ID. Catalogue creation is explicit (D72). | EXISTS |
@@ -356,6 +356,17 @@ records each format's extraction/render path and resource limits. Upstream types
 stay inside the media crate. The native unwind guard reports decoder failures;
 component budgets do not constitute process isolation.
 
+D232 adds a bounded HEIF container reader for HEIC and AVIF stills. It
+resolves the primary item and linked metadata in conventional files and
+uses Heifer to unpack compact `mif3` files. Both paths ask Heifer for a
+thumbnail or primary. D233 checks the local extents of linked alpha images
+and their tiles before decoding. For transparent primaries that need resizing,
+the adapter averages samples composited over white, keeping one row of sums
+across grid regions. The JPEG encoder honours the catalogue
+orientation without repeating the decoder's rotation or mirror. Import,
+Update, Refresh and Generate Previews share this path. See
+[coverage and limits](media-support.md#heic-and-avif-stills).
+
 D106 adds `.clip` saved canvas PNGs using craft-sqlite's pure Rust wire helpers
 at the same Craft pin. The media adapter reads bounded rowid table/overflow pages
 without executing SQL or opening a database file. Only one observed canvas and
@@ -384,7 +395,8 @@ D174 adds [Moko](moko-format.md) with fixed ZIP entry names and a typed
 ZIP preflight, entry budgets and PNG geometry checks in
 `icatalog-media::zip_preview`. Each adapter validates its own metadata.
 
-Thumbnail generator 3 participates in Update's unchanged-file checks. For
+Update checks the thumbnail generator version for the detected format
+(4 for HEIC and AVIF, 3 otherwise). For
 stored previews, Generate checks the generator marker, recorded source hash,
 preview checksum and JPEG header dimensions. It can reuse a preview without
 decoding its pixels. See [preview cache checks](media-support.md#preview-cache-checks)

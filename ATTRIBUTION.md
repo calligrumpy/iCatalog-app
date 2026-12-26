@@ -5,6 +5,7 @@ Media or Phase One source code or assets are included.
 
 | Component | Origin | Licence | Local use |
 |---|---|---|---|
+| `heifer`, `heifer-isobmff` and `heifer-hevc-dec` 1.11.0, `heifer-av1-dec` 1.10.0 and `heifer-core` 1.1.0 | [Heifer](https://github.com/HarpeLm/Heifer), [crates.io](https://crates.io/crates/heifer/1.11.0) | MIT OR Apache-2.0. iCatalog uses the [shared MIT licence](licenses/heifer/LICENSE-MIT) and retains the [HEVC decoder notice](licenses/heifer/NOTICE). | HEIC and AVIF thumbnail and preview decoding. |
 | `rcgen` 0.13.2, `getrandom` 0.3.4 and `time` 0.3.55 | [rcgen](https://crates.io/crates/rcgen), [getrandom](https://crates.io/crates/getrandom), [time](https://crates.io/crates/time) | MIT OR Apache-2.0 | Optional private HTTPS certificate issuance, random sync token generation and validity dates (D226). |
 | `tiny_http` 0.12.0 | [tiny-http/tiny-http](https://github.com/tiny-http/tiny-http), crates.io release 0.12.0 | MIT OR Apache-2.0; both licence texts retained in `vendor/tiny_http/` | Vendored HTTP server dependency, patched for bounded rejected-request handling and fallible Rustls TLS configuration. See [patch notes](vendor/tiny_http/ICATALOG-PATCH.md). |
 | `renamore` 0.3.2 | [indianakernick/renamore](https://github.com/indianakernick/renamore), crates.io release 0.3.2 | MIT OR Apache-2.0 | Windows-only exclusive rename API for original media and folders (D146). |
@@ -16,6 +17,12 @@ Media or Phase One source code or assets are included.
 | `craft-sqlite` wire helpers | Same exact craft-libs revision above | MIT OR Apache-2.0; covered by the retained Craft licence texts | Bounded SQLite byte primitives for saved `.clip` canvas PNG extraction (D106); no SQL execution. |
 | `craft-zip` and `craft-xml` | Same exact craft-libs revision above | MIT OR Apache-2.0; covered by the retained Craft licence texts | Bounded ZIP/XML reads for saved `.reb` canvas PNG extraction (D108); no layer rendering or external file access. |
 | `craft-plist` | Same exact craft-libs revision above | MIT OR Apache-2.0; covered by the retained Craft licence texts and upstream attribution | Bounded binary property-list reading for Procreate/ProCraft document geometry; existing craft-zip reads the saved QuickLook PNG (D111). No application code copied. |
+
+D232 test fixtures in `crates/icatalog-engine/tests/heif/` and
+`crates/icatalog-media/tests/heif/` use original public-domain patterns of
+red and blue halves and alternating transparent and opaque columns (white
+or red and blue). The small files were encoded once with heif-enc
+1.23.4. Builds and tests need no external encoder.
 
 D174 uses the same `craft-zip` pin and generated Rust fixtures. The supplied
 Moko document and export stay in the optional sample corpus. See

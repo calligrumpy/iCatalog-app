@@ -13,6 +13,9 @@ pub struct ColorInfo {
 
 /// Read source colour information, never infer it from an RGB thumbnail.
 pub fn read_color_info(bytes: &[u8]) -> Result<ColorInfo> {
+    if crate::heif::candidate(bytes) {
+        return Ok(crate::heif::read(bytes)?.color);
+    }
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(50_000);

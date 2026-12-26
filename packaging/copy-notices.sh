@@ -21,6 +21,16 @@ else
   mkdir -p "$1"
   cp -R licenses/craft-libs "$1/"
 fi
+if [[ -d licenses/heifer ]] || grep -Eq '^name = "heifer"$' Cargo.lock; then
+  for required in LICENSE-MIT NOTICE; do
+    if [[ ! -s "licenses/heifer/$required" ]]; then
+      echo "Missing dependency notice: licenses/heifer/$required" >&2
+      exit 1
+    fi
+  done
+  mkdir -p "$1"
+  cp -R licenses/heifer "$1/"
+fi
 # Recovery builds use the historical application's assets and notices. Releases
 # predating the bundled UI fonts do not require the new notice bundle.
 if [[ -d licenses/ui-fonts ]]; then

@@ -253,8 +253,9 @@ fn generate_asset(
     asset: &Asset,
     storage: &crate::previews::Storage,
 ) -> Result<Generated> {
+    let version = icatalog_media::generator_version(asset.format.as_deref());
     if let Some(p) = ctx.catalog().preview(asset.id)? {
-        let marker = format!("{}:{}", icatalog_media::GENERATOR_VERSION, p.hash);
+        let marker = format!("{version}:{}", p.hash);
         let current_generator = ctx
             .catalog()
             .metadata_raw_for_asset_scheme(asset.id, "preview_generator")?
@@ -311,7 +312,7 @@ fn generate_asset(
             scheme: "preview_generator".into(),
             key: "jpeg".into(),
             seq: 0,
-            value: format!("{}:{hash}", icatalog_media::GENERATOR_VERSION).into_bytes(),
+            value: format!("{version}:{hash}").into_bytes(),
         })?;
     Ok(Generated::Created)
 }

@@ -234,7 +234,7 @@ fn assert_notice_bundle(destination: &std::path::Path) {
             }
         }
     }
-    for bundle in ["craft-libs", "ui-fonts"] {
+    for bundle in ["craft-libs", "heifer", "ui-fonts"] {
         compare(
             &root().join("licenses").join(bundle),
             &destination.join(bundle),
@@ -244,7 +244,7 @@ fn assert_notice_bundle(destination: &std::path::Path) {
 
 #[cfg(unix)]
 #[test]
-fn notice_packaging_requires_the_bundle_only_for_craft_sources() {
+fn notice_packaging_requires_the_bundles_used_by_each_release() {
     let scratch = tempfile::tempdir().unwrap();
     let destination = scratch.path().join("output with spaces");
     let run = || {
@@ -258,6 +258,23 @@ fn notice_packaging_requires_the_bundle_only_for_craft_sources() {
     std::fs::write(scratch.path().join("Cargo.lock"), "version = 4\n").unwrap();
     success(run());
     assert!(!destination.exists());
+    std::fs::write(scratch.path().join("Cargo.lock"), "name = \"heifer\"\n").unwrap();
+    assert!(!run().status.success());
+    let heifer = scratch.path().join("licenses/heifer");
+    std::fs::create_dir_all(&heifer).unwrap();
+    for name in ["LICENSE-MIT", "NOTICE"] {
+        assert!(!run().status.success(), "missing {name} must fail");
+        std::fs::write(heifer.join(name), "").unwrap();
+        assert!(!run().status.success(), "empty {name} must fail");
+        std::fs::write(heifer.join(name), name).unwrap();
+    }
+    success(run());
+    for name in ["LICENSE-MIT", "NOTICE"] {
+        assert_eq!(
+            std::fs::read_to_string(destination.join("heifer").join(name)).unwrap(),
+            name
+        );
+    }
     std::fs::write(scratch.path().join("Cargo.lock"), "name = \"craft-raw\"\n").unwrap();
     assert!(!run().status.success());
     std::fs::create_dir_all(scratch.path().join("licenses/craft-libs")).unwrap();

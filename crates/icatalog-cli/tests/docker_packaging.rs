@@ -535,6 +535,12 @@ mod unix {
                 std::fs::read(notices.join("craft-libs").join(notice)).unwrap(),
             );
         }
+        for notice in ["LICENSE-MIT", "NOTICE"] {
+            assert_eq!(
+                std::fs::read(root().join("licenses/heifer").join(notice)).unwrap(),
+                std::fs::read(notices.join("heifer").join(notice)).unwrap(),
+            );
+        }
         for notice in ["README.md", "OFL-Inter.txt", "OFL-JetBrainsMono.txt"] {
             assert_eq!(
                 std::fs::read(root().join("licenses/ui-fonts").join(notice)).unwrap(),

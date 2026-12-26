@@ -16,6 +16,7 @@ are no RAW editing controls or development recipes.
 | Family | Available path | Limits of coverage |
 |---|---|---|
 | JPEG, PNG, GIF, WebP, BMP, TIFF | Existing raster decode and EXIF orientation | TIFF remains a raster unless the catalogued extension identifies RAW |
+| HEIC, HEIF, AVIF | [Embedded thumbnail or primary image](#heic-and-avif-stills), metadata and stored JPEG preview | Still images only. Skip files without usable pixels |
 | Camera RAW | Existing embedded-JPEG locator, then craft-raw preview extraction; sensor decode, bilinear demosaic, as-shot white balance and basic sRGB conversion if neither image decodes | Camera/container support depends on the pinned decoder; unsupported, oversized or damaged files are skipped. This is a catalogue rendition, not an authoring application's developed image |
 | Photoshop PSD/PSB | Saved JPEG thumbnail resource; otherwise the saved merged RGB/grayscale composite (8/16/32-bit, raw/RLE/ZIP/ZIP-prediction compression) | No layer compositor; other colour modes need a usable saved thumbnail. Declared placeholder composites are rejected |
 | Krita / OpenRaster | Saved merged PNG, then saved thumbnail | No layer rendering; a saved image must exist |
@@ -47,11 +48,62 @@ root is supported. A file or nested directory replaced by a link before
 processing causes a per-file error. If the selected or recorded root
 changes during Import, the command rolls back its catalogue changes.
 
+## HEIC and AVIF stills
+
+Import, Update and Refresh accept `.heic`, `.heif` and `.avif` regardless of case
+(D232). The primary image determines the catalogue format, `heic` or `avif`.
+Use these values in Smart Collection format rules. A JPEG named `photo.heic`
+still imports as `jpeg`.
+
+For the grid, iCatalog first tries a single linked HEVC or AV1 thumbnail
+whose displayed aspect matches the primary and whose long edge reaches the
+requested size. Otherwise it decodes the primary image, including tiled grids.
+Generate Previews prefers the primary at up to 1920 pixels. Both paths can
+fall back to the linked thumbnail at its own resolution. A file with no
+usable pixels is skipped. A failed replacement preserves the previous asset.
+Run **Update** to replace grid labels from the early development build.
+
+The reader follows primary image properties for dimensions, integer clean
+aperture, rotation, mirroring and embedded ICC profiles. Container transforms
+take precedence over EXIF orientation. Heifer applies the crop and transforms
+during decoding. It attempts sRGB conversion and falls back to the coded
+colours when conversion is unsupported. Before resizing, iCatalog composites
+transparent pixels over white so hidden colours cannot darken edges. It
+decodes large transparent grids in horizontal strips. Movie tracks and
+sequence brands are excluded.
+See the [AVIF specification](https://aomediacodec.github.io/av1-avif/) and
+[HEIF grid examples](https://github.com/nokiatech/heif/wiki/II.-HEIF-Writer-Executable-and-Configuration-Examples).
+
+In conventional files the reader limits each box list and the item table to
+8,192 entries, with 32,768 extents and 32,768 image and metadata references.
+It reads only local data. A zero or omitted extent length runs to the end of
+the file for file offsets, or the end of `idat` for offsets within that box.
+File extents must fit entirely inside one `mdat`. The same checks cover
+linked alpha masks and their tiles. Invalid mask locations disqualify the
+affected image. A bad thumbnail mask still permits primary decoding.
+EXIF can retain the JPEG `Exif\0\0` prefix at the indicated TIFF offset.
+
+Compact `mif3` stills store the image, properties and metadata together in
+one `mini` box. Heifer unpacks this layout but skips compact files with gain
+maps. Both layouts support up to 4 MiB each of uncompressed EXIF and UTF-8
+RDF XMP. Bad optional payloads can leave metadata unavailable while retaining
+a valid still.
+
+[Heifer 1.11.0](https://crates.io/crates/heifer/1.11.0) runs with one decoding
+thread and a 192 MiB pixel buffer budget. Codec scratch space is additional.
+The limits are 4 million pixels for embedded thumbnails, 24 million for
+single images or individual tiles and 64 million for streamed grid canvases.
+The workspace tests use synthetic opaque and transparent images. Local CLI checks also
+covered compact HEIC and AVIF files and an Apple-encoded tiled HEIC. Broader
+camera libraries and browser builds remain unqualified.
+
 ## Existing catalogues
 
-Run **Update** on the machine with access to originals. Thumbnail generator 3
-causes older thumbnails to be rebuilt even when file size, time and content hash
-are unchanged. **Update** and **Refresh** also check the stored JPEG before
+Run **Update** on the machine with access to originals. Generator 4 renews
+HEIC and AVIF thumbnails and metadata from earlier builds, including missed
+EXIF fields. Other formats stay on generator 3 (D233). Older thumbnails are
+rebuilt even when file size, time and content hash are unchanged.
+**Update** and **Refresh** also check the stored JPEG before
 reuse (D200). Missing, oversized (over 8 MiB), incomplete or undecodable grid
 images and mismatched dimensions trigger a rebuild. A valid thumbnail and
 unchanged source can still skip decoding the original. Asset identities and

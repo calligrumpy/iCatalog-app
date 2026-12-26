@@ -328,7 +328,7 @@ fn write_derived(
         orientation_applied: t.orientation_applied,
         bytes: t.bytes,
         derived_from: mtime.map(|time| format!("{file_size}:{time}")),
-        generator_version: icatalog_media::GENERATOR_VERSION,
+        generator_version: icatalog_media::generator_version(Some(&prepared.format)),
     })?;
     Ok(errors)
 }
@@ -602,7 +602,9 @@ fn reusable_thumbnail(ctx: &Context, asset: &Asset) -> Result<bool> {
     else {
         return Ok(false);
     };
-    Ok(t.generator_version == icatalog_media::GENERATOR_VERSION
+    let version = icatalog_media::generator_version(asset.format.as_deref());
+    Ok(t.generator_version == version
+        && t.source != "heif_placeholder"
         && t.derived_from.as_deref() == Some(format!("{size}:{time}").as_str())
         && t.format == "jpeg"
         && icatalog_media::valid_grid_jpeg(&t.bytes, t.width, t.height))
@@ -683,7 +685,17 @@ fn ingest_opened(
                 SkipReason::RawNoPreview
             } else if matches!(
                 hint.to_ascii_lowercase().as_str(),
-                "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff"
+                "jpg"
+                    | "jpeg"
+                    | "png"
+                    | "gif"
+                    | "webp"
+                    | "bmp"
+                    | "tif"
+                    | "tiff"
+                    | "heic"
+                    | "heif"
+                    | "avif"
             ) {
                 SkipReason::NotImage
             } else {

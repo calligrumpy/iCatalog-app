@@ -52,7 +52,7 @@ pub fn is_raw_extension(ext: &str) -> bool {
     )
 }
 
-/// Candidate extensions; acceptance still requires a usable, validated rendition.
+/// Candidate extensions; the adapter validates content before import.
 pub fn supported_extension(ext: &str) -> bool {
     is_raw_extension(ext)
         || matches!(
@@ -65,6 +65,9 @@ pub fn supported_extension(ext: &str) -> bool {
                 | "bmp"
                 | "tif"
                 | "tiff"
+                | "heic"
+                | "heif"
+                | "avif"
                 | "psd"
                 | "psb"
                 | "kra"
@@ -127,6 +130,9 @@ fn prepare(
     override_orientation: Option<i64>,
 ) -> Result<PreparedMedia> {
     let hint = hint.to_ascii_lowercase();
+    if crate::heif::candidate(bytes) && !is_raw_extension(&hint) {
+        return crate::heif::read(bytes)?.prepare(long_edge, override_orientation);
+    }
     let mut exif = ExifData::default();
     let mut metadata_errors = 0;
     let mut color = ColorInfo::default();
@@ -755,7 +761,7 @@ fn merge_missing(primary: &mut ExifData, other: ExifData) {
 
 // Saved document renditions use straight alpha. Preserve the existing raster
 // policy, but explicitly show new document previews on a white page background.
-fn white_background(image: DynamicImage) -> DynamicImage {
+pub(super) fn white_background(image: DynamicImage) -> DynamicImage {
     if !image.color().has_alpha() {
         return image;
     }

@@ -421,6 +421,7 @@ Implementation references: [Docker USER and exec-form ENTRYPOINT](https://docs.d
 For hosts where a container is unnecessary, the [systemd service guide](nas-service.md) provides a restricted native service and optional HTTPS configuration. D99 also passed both native architectures in [NAS run 43640244806](https://github.com/calligrumpy/iCatalog-app/actions/runs/43640244806) and [Docker/Compose run 43640244692](https://github.com/calligrumpy/iCatalog-app/actions/runs/43640244692) at `a117808` on 2026-11-14.
 
 D105 images also retain Craft dependency and embedded-font/profile notices at
-`/usr/share/licenses/icatalog/craft-libs/`. The [D121 checks](development.md#current-platform-qualification-d121)
+`/usr/share/licenses/icatalog/craft-libs/`. D232 adds the Heifer licence and
+notice in `/usr/share/licenses/icatalog/heifer/`. The [D121 checks](development.md#current-platform-qualification-d121)
 passed native x86-64 and ARM64 musl builds, synthetic media tests and
 container lifecycle tests. Real-library benchmarking remains open.

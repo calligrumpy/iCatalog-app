@@ -33,6 +33,9 @@ fn lossy(b: &[u8]) -> String {
 
 /// Locate an embedded XMP packet and return it as lossy UTF-8.
 pub fn xmp_packet(bytes: &[u8]) -> Option<String> {
+    if crate::heif::candidate(bytes) {
+        return crate::heif::read(bytes).ok()?.packet();
+    }
     if bytes.starts_with(&[0xFF, 0xD8]) {
         jpeg_packet(bytes)
     } else if bytes.starts_with(PNG_SIG) {

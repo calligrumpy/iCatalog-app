@@ -38,7 +38,17 @@ if (Test-Path -LiteralPath 'licenses/ui-fonts' -PathType Container) {
 } elseif (Test-Path -LiteralPath 'crates/icatalog-ui/assets/fonts' -PathType Container) {
     throw 'Missing licenses/ui-fonts notices required by this application source.'
 }
-if ((Test-Path -LiteralPath 'licenses/craft-libs' -PathType Container) -or (Test-Path -LiteralPath 'licenses/ui-fonts' -PathType Container)) {
+if ((Test-Path -LiteralPath 'licenses/heifer' -PathType Container) -or (Select-String -LiteralPath 'Cargo.lock' -Pattern '^name = "heifer"$' -Quiet)) {
+    foreach ($required in @('LICENSE-MIT', 'NOTICE')) {
+        $notice = "licenses/heifer/$required"
+        if (!(Test-Path -LiteralPath $notice -PathType Leaf) -or (Get-Item -LiteralPath $notice).Length -eq 0) {
+            throw "Missing dependency notice: $notice"
+        }
+    }
+}
+if ((Test-Path -LiteralPath 'licenses/craft-libs' -PathType Container) -or
+    (Test-Path -LiteralPath 'licenses/ui-fonts' -PathType Container) -or
+    (Test-Path -LiteralPath 'licenses/heifer' -PathType Container)) {
     $contents += 'licenses'
 }
 Compress-Archive -LiteralPath $contents -DestinationPath $archive -Force

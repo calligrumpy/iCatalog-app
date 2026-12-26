@@ -49,7 +49,7 @@ Decision (owner approved the direction; nothing is built, library choices are pl
    - **FilmCraft** (`storytold/filmcraft`, MIT OR Apache-2.0, pure-Rust decoders and containers, `unsafe_code = "forbid"`, no FFmpeg/GPL/LGPL; only `symphonia` MPL-2.0 for audio): planned provider of **video metadata + a single-frame thumbnail** (`filmcraft-media` `MediaSource::video_frame(FrameRequest{time,scale})`, `MediaInfo`).
    - **ffmpeg sidecar is not the default:** an optional, user-installed, native-only escape hatch; never bundled, never auto-downloaded; deferred. Phone/camera H.264/HEVC in MP4/MOV is covered by FilmCraft, keeping us LGPL/GPL-free and wasm-clean.
 5. **RAW: preview + metadata only, no demosaic**, deferred past M2. `rawler`/`rawloader` are LGPL-2.1: **banned**. Fallback if LightCraft is not ready (proposed): hand-rolled preview locators for DNG/CR2/NEF/ARW/PEF/RAF/CR3.
-6. **HEIC/AVIF: metadata only**, placeholder thumbnail; no libheif/libde265 (LGPL).
+6. **HEIC/AVIF** originally called for metadata and a placeholder. D232 supersedes that policy and requires real image pixels. The libheif/libde265 exclusion remains.
 7. **Thumbnails:** canonical grid thumbnails live in **SQLite** (the wasm client and sync cannot regenerate them). A LightCraft-style disk preview cache is derived, external, desktop-only, deferred to M4+. Decoded RGBA textures live only in an in-memory UI cache.
 8. **Metadata is stored raw-first** plus normalised columns; **user annotations are authoritative** and separate. Display/merge order (iCatalog policy): **EXIF -> IPTC fills gaps -> XMP overrides -> the user's edit wins**.
 9. **Enforcement (planned):** cargo-deny licence allow-list + bans (`rawler`, `rawloader`, `ac-ffmpeg`, `ffmpeg-sys*`, libheif, libvips); `ATTRIBUTION.md` generated and diff-checked in CI; a fuzz target per public entry point in `icatalog-media`/`ivc`; `cargo check -p ivc -p icatalog-media --target wasm32-unknown-unknown` joins the gate once the target is installed.
@@ -2707,3 +2707,33 @@ even if the server would now evaluate the rules differently. When the two
 kinds differ, resolve the entire membership or rule tree together and allow
 the name to be chosen separately. Require a fresh review of older choices
 that treated kind and membership separately. See [sync](sync.md#conflict-policy-and-retries).
+
+## D232. Require a real thumbnail for HEIC and AVIF stills
+
+The owner superseded D8 item 6. Import an image only when the grid can show
+real pixels. If neither the primary nor a linked thumbnail decodes, skip it.
+A failed replacement keeps the last good catalogue entry. Update rebuilds
+any grid labels from the interim development build.
+
+Use Heifer 1.11.0 with only its HEIC and AVIF features in `icatalog-media`.
+This extends the D8 pixel stack for these codecs. The existing JPEG encoder
+still produces the grid and stored previews. Keep D17's first-ingest XMP
+policy. Detect HEIF from the container and use Heifer to unpack compact
+`mini` boxes. Use source dimensions before rotation and apply container transforms
+once, falling back to EXIF when the container supplies no orientation.
+
+[Media support](media-support.md#heic-and-avif-stills) describes image choice
+and resource limits. The [dependency notices](../ATTRIBUTION.md) ship with
+the packages. No migration or protocol change is needed.
+
+## D233. Renew HEIC and AVIF renditions independently
+
+Use generator 4 for decoded `heic` and `avif` assets. Other formats keep
+generator 3. Base cache checks on the catalogue format so misleading file
+extensions do not affect renewal. Update and Refresh can recover missed
+EXIF fields and replace old thumbnails. Generate Previews remains explicit.
+
+Validate local image inputs including alpha masks, grid tiles and HEVC
+prediction references. Composite transparent samples over white before
+averaging them. For large tiled images, carry a row of sums between decoded
+strips to stay within the D232 limits. See [media support](media-support.md#heic-and-avif-stills).

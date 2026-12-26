@@ -2737,3 +2737,21 @@ Validate local image inputs including alpha masks, grid tiles and HEVC
 prediction references. Composite transparent samples over white before
 averaging them. For large tiled images, carry a row of sums between decoded
 strips to stay within the D232 limits. See [media support](media-support.md#heic-and-avif-stills).
+
+## D234. Use one SVG for the desktop icon and Home
+
+Keep the editable VectorCraft document and its outlined SVG export together in
+[`packaging/icons/`](../packaging/icons/). The SVG determines the appearance
+on every platform. Home renders it at the display scale beside the iCatalog
+heading. Linux installs the SVG directly. Keep the generated ICNS, Dock PNG and
+ICO under version control so ordinary builds need no artwork conversion tools.
+See [updating the icon](development.md#updating-the-desktop-icon-d234).
+
+## D235. Build desktop icons from the SVG automatically
+
+Supersede D234's checked-in derivatives. Keep the VectorCraft document for
+editing and use its outlined SVG export as the only build input for artwork.
+Cargo tracks that export. The UI build script and release helper share the
+Rust renderers in `icatalog-media`. Release packaging checks the build's copy
+of the SVG before using generated macOS and Windows icons. Linux uses the
+SVG directly. See [updating the icon](development.md#updating-the-desktop-icon-d234).

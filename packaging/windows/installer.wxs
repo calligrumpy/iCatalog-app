@@ -5,6 +5,10 @@
            Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of iCatalog is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <?ifdef IconFile?>
+    <Icon Id="icatalog.exe" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="icatalog.exe" />
+    <?endif?>
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">

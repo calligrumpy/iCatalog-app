@@ -15,6 +15,8 @@ case "${1:-}" in
 esac
 test -x /usr/bin/icatalog-ui
 test -f /usr/share/applications/icatalog.desktop
+grep -qx 'Icon=icatalog' /usr/share/applications/icatalog.desktop
+test -s /usr/share/icons/hicolor/scalable/apps/icatalog.svg
 test -f /usr/share/mime/packages/icatalog-mime.xml
 # Check direct ELF dependencies of both executables, even without a display.
 for binary in /usr/bin/icatalog /usr/bin/icatalog-ui; do

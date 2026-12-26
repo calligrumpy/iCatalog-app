@@ -120,12 +120,21 @@ tasks:
       - cargo install --quiet --locked --root target/ui-watch --version '=2.9.1' watchexec-cli
       - >-
         target/ui-watch/bin/watchexec --restart --shell=none
-        --watch-non-recursive . --watch crates
+        --watch-non-recursive . --watch crates --watch packaging/icons
         --filter 'Cargo.toml' --filter 'Cargo.lock'
         --filter 'crates/*/src/**/*.rs' --ignore 'crates/icatalog-cli/**'
         --filter 'crates/icatalog-catalog/src/*.sql'
         --filter 'crates/icatalog-ui/assets/fonts/*.ttf'
+        --filter 'packaging/icons/app-icon.svg' --filter 'crates/icatalog-ui/build.rs'
         -- {{.UI_RUN}} {{.CLI_ARGS}}
+
+  ui:icons:
+    desc: Build package icons from app-icon.svg for this release target
+    # Recovery builds may use an older application revision.
+    status:
+      - test ! -f crates/icatalog-media/examples/desktop_icons.rs
+    cmds:
+      - cargo run --locked --release -p icatalog-media --example desktop_icons --features icon-build {{.CLI_ARGS}}
 
   ui:test:
     desc: Headless UI interaction, settings, docking, persistence, viewport and HTTP sync tests (localhost access; also in task ci)
@@ -217,6 +226,8 @@ tasks:
     desc: Build the release CLI and desktop app (e.g. -- --target aarch64-apple-darwin)
     cmds:
       - cargo build --locked --release -p icatalog-cli -p icatalog-ui {{.CLI_ARGS}}
+      - task: ui:icons
+        platforms: [darwin, windows]
 
   release:package:
     desc: Package release binaries for the supplied Rust target into target/release-assets
@@ -231,6 +242,7 @@ tasks:
   release:test:
     desc: Test release versions, publication checks, archives, package metadata and NAS service commands
     cmds:
+      - cargo test --locked -p icatalog-media --features icon-build --lib icons::tests
       - cargo test --locked -p icatalog-cli --test release_packaging
       - cargo test --locked -p icatalog-cli --test nas_service
       - bash packaging/test-publish.sh

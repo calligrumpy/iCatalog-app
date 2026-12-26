@@ -51,6 +51,31 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+fn native_options() -> eframe::NativeOptions {
+    let mut options = eframe::NativeOptions::default();
+    // eframe replaces the Dock icon at launch. Use the bundle's 256 px image.
+    #[cfg(target_os = "macos")]
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/icatalog-dock.png"
+    ))) {
+        options.viewport = options.viewport.with_icon(icon);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if let Some(icon) = icatalog_media::app_icon(256) {
+        options.viewport = options.viewport.with_icon(egui::IconData {
+            rgba: icon.rgba,
+            width: icon.width,
+            height: icon.height,
+        });
+    }
+    if cfg!(target_os = "linux") {
+        // Match the desktop entry so Wayland can find the launcher icon.
+        options.viewport = options.viewport.with_app_id("icatalog");
+    }
+    options
+}
+
 fn main() -> ExitCode {
     match std::panic::catch_unwind(run) {
         Ok(Ok(())) => ExitCode::SUCCESS,
@@ -85,7 +110,7 @@ fn run() -> eframe::Result<()> {
     let protect_env = icatalog_engine::media_protection_from_env()
         .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
     let protect_launch = protect_flag || protect_env;
-    let options = eframe::NativeOptions::default();
+    let options = native_options();
     #[cfg(target_os = "macos")]
     {
         // Finder delivers documents as Apple events, often during launch and

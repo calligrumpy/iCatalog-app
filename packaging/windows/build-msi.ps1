@@ -33,6 +33,18 @@ if ($LASTEXITCODE -ne 0 -or $wixVersion -notmatch '^5\.0\.2(?:\+|$)') {
 
 $outputDir = [System.IO.Path]::GetFullPath($outputDir)
 $binaryDir = [System.IO.Path]::GetFullPath($binaryDir)
+$iconArgs = @()
+# Historical recovery builds can predate the desktop artwork helper.
+if (Test-Path -LiteralPath 'crates/icatalog-media/examples/desktop_icons.rs') {
+    $icon = Join-Path $binaryDir 'icons/icatalog.ico'
+    $source = Join-Path $binaryDir 'icons/app-icon.svg'
+    if (!(Test-Path -LiteralPath $icon -PathType Leaf) -or
+        !(Test-Path -LiteralPath $source -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath 'packaging/icons/app-icon.svg').Hash) {
+        throw "Missing or stale Windows icon. Run task release:build -- --target $Target first."
+    }
+    $iconArgs = @('-d', "IconFile=$icon")
+}
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 $fragment = Join-Path $outputDir "license-files-$arch.wxs"
 $msi = Join-Path $outputDir "icatalog-$packageVersion-windows-$arch.msi"
@@ -57,7 +69,7 @@ $lines.Add('</ComponentGroup></Fragment></Wix>')
 try {
     [System.IO.File]::WriteAllLines($fragment, $lines, [System.Text.UTF8Encoding]::new($false))
     $wixArch = if ($arch -eq 'x64') { 'x64' } else { 'arm64' }
-    & wix build packaging/windows/installer.wxs $fragment -arch $wixArch "-d" "MsiVersion=$msiVersion" "-d" "BinaryDir=$binaryDir" -pdbtype none -o $msi
+    & wix build packaging/windows/installer.wxs $fragment -arch $wixArch "-d" "MsiVersion=$msiVersion" "-d" "BinaryDir=$binaryDir" @iconArgs -pdbtype none -o $msi
     if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $msi -PathType Leaf)) {
         throw "WiX failed to build $msi"
     }

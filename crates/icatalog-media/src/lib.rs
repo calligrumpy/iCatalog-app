@@ -340,6 +340,11 @@ pub fn decode_rgba(bytes: &[u8]) -> Result<DecodedImage> {
     decode_rgba_with_orientation(bytes, None)
 }
 
+#[cfg(feature = "app-icon")]
+pub mod icons;
+#[cfg(feature = "app-icon")]
+pub use icons::app_icon;
+
 fn preview_reader(bytes: &[u8]) -> ImageReader<Cursor<&[u8]>> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg);
     let mut limits = Limits::default();

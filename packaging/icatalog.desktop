@@ -3,6 +3,7 @@ Type=Application
 Name=iCatalog
 Comment=Browse and organise media catalogues
 Exec=icatalog-ui %f
+Icon=icatalog
 MimeType=application/x-icatalog;
 Terminal=false
 Categories=Graphics;Photography;

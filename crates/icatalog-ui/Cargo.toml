@@ -16,7 +16,7 @@ path = "src/main.rs"
 icatalog-catalog = { path = "../icatalog-catalog" }
 icatalog-engine = { path = "../icatalog-engine" }
 icatalog-sync = { path = "../icatalog-sync" }
-icatalog-media = { path = "../icatalog-media" }
+icatalog-media = { path = "../icatalog-media", features = ["app-icon"] }
 eframe = "0.37"
 # Preserve the bundled symbols used by ratings and deterministic headless rendering.
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
@@ -45,6 +45,10 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "u
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.101.0", features = ["Data_Xml_Dom", "Foundation", "Globalization_DateTimeFormatting", "UI_Notifications"] }
 winreg = "0.55.0"
+
+[build-dependencies]
+icatalog-media = { path = "../icatalog-media", features = ["icon-build"] }
+embed-resource = "3.0.12"
 
 [dev-dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std", "unstable-locales"] }

@@ -5,6 +5,8 @@ Media or Phase One source code or assets are included.
 
 | Component | Origin | Licence | Local use |
 |---|---|---|---|
+| `resvg` and `usvg` 0.48.1 | [resvg](https://github.com/linebender/resvg) | MIT OR Apache-2.0 | Render the bundled iCatalog SVG at desktop display sizes (D234). |
+| `embed-resource` 3.0.12 | [embed-resource](https://crates.io/crates/embed-resource/3.0.12) | MIT | Build helper for the Windows executable icon (D234). |
 | `heifer`, `heifer-isobmff` and `heifer-hevc-dec` 1.11.0, `heifer-av1-dec` 1.10.0 and `heifer-core` 1.1.0 | [Heifer](https://github.com/HarpeLm/Heifer), [crates.io](https://crates.io/crates/heifer/1.11.0) | MIT OR Apache-2.0. iCatalog uses the [shared MIT licence](licenses/heifer/LICENSE-MIT) and retains the [HEVC decoder notice](licenses/heifer/NOTICE). | HEIC and AVIF thumbnail and preview decoding. |
 | `rcgen` 0.13.2, `getrandom` 0.3.4 and `time` 0.3.55 | [rcgen](https://crates.io/crates/rcgen), [getrandom](https://crates.io/crates/getrandom), [time](https://crates.io/crates/time) | MIT OR Apache-2.0 | Optional private HTTPS certificate issuance, random sync token generation and validity dates (D226). |
 | `tiny_http` 0.12.0 | [tiny-http/tiny-http](https://github.com/tiny-http/tiny-http), crates.io release 0.12.0 | MIT OR Apache-2.0; both licence texts retained in `vendor/tiny_http/` | Vendored HTTP server dependency, patched for bounded rejected-request handling and fallible Rustls TLS configuration. See [patch notes](vendor/tiny_http/ICATALOG-PATCH.md). |

@@ -326,6 +326,7 @@ fn linux_desktop_associates_only_icatalog_files() {
     let desktop = std::fs::read_to_string(root().join("packaging/icatalog.desktop")).unwrap();
     let mime = std::fs::read_to_string(root().join("packaging/icatalog-mime.xml")).unwrap();
     assert!(desktop.contains("Exec=icatalog-ui %f"));
+    assert!(desktop.lines().any(|line| line == "Icon=icatalog"));
     assert!(desktop.contains("MimeType=application/x-icatalog;"));
     assert!(mime.contains("type=\"application/x-icatalog\""));
     assert!(mime.contains("pattern=\"*.icatalog\""));
@@ -679,6 +680,24 @@ fn desktop_archive_contains_both_executables_and_a_working_cli() {
 
     #[cfg(target_os = "macos")]
     let (mut package, archive, cli, ui) = {
+        // Like the GUI executable, this is a stand-in for a release build output.
+        let icons = binaries.join("icons");
+        std::fs::create_dir(&icons).unwrap();
+        std::fs::write(icons.join("icatalog.icns"), b"icns\0\0\0\x08").unwrap();
+        std::fs::write(icons.join("app-icon.svg"), b"earlier export").unwrap();
+        let stale = package_unix("aarch64-apple-darwin")
+            .current_dir(root())
+            .env("ICATALOG_RELEASE_BINARY_DIR", &binaries)
+            .env("ICATALOG_RELEASE_OUTPUT_DIR", &assets)
+            .output()
+            .unwrap();
+        assert!(!stale.status.success());
+        assert!(String::from_utf8_lossy(&stale.stderr).contains("stale macOS icon"));
+        std::fs::copy(
+            root().join("packaging/icons/app-icon.svg"),
+            icons.join("app-icon.svg"),
+        )
+        .unwrap();
         (
             package_unix("aarch64-apple-darwin"),
             assets.join(format!(
@@ -746,6 +765,11 @@ fn desktop_archive_contains_both_executables_and_a_working_cli() {
         let plist =
             std::fs::read_to_string(extracted.join("iCatalog.app/Contents/Info.plist")).unwrap();
         assert!(plist.contains("<string>iCatalog</string>"));
+        assert!(plist.contains("<key>CFBundleIconFile</key><string>icatalog.icns</string>"));
+        assert_eq!(
+            std::fs::read(extracted.join("iCatalog.app/Contents/Resources/icatalog.icns")).unwrap(),
+            std::fs::read(binaries.join("icons/icatalog.icns")).unwrap()
+        );
         assert!(plist.contains("<string>org.icatalog.catalogue</string>"));
         assert!(plist.contains("<string>icatalog</string>"));
         assert!(!plist.contains("<string>sqlite</string>"));

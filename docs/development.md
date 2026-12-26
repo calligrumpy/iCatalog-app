@@ -110,12 +110,12 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task media:clip-preview -- input.clip new-output.png [export.png]`: developer corpus check; extract the saved PNG without overwriting an existing file and optionally compare a full-size export. See [CLIP format evidence](clip-format.md). Runtime import uses the existing commands.
 - `task test:corpus`: verify real application samples from the optional pinned `samples/` submodule. No downloads; absent samples are an error. This is separate from `task ci`; [local setup and updates](media-corpus.md).
 - `task ui:run` opens the iCatalog Home screen. Pass an existing catalogue with `task ui:run -- photos.icatalog` to open it directly. Cargo shows build, lock-wait and launch messages in the terminal. `task ui:visual` and `task ui:smoke` run optional visual and native checks (see below).
-- `task ui:watch` accepts the same arguments as `ui:run` and restarts the app when you save Rust sources in the UI or its application dependencies, Cargo manifests, the lockfile, catalogue SQL or bundled fonts. The first run builds Watchexec under `target/ui-watch` and needs access to crates.io. Press Ctrl+C in the terminal to stop watching.
+- `task ui:watch` accepts the same arguments as `ui:run` and restarts the app when you save Rust sources in the UI or its application dependencies, Cargo manifests, the lockfile, catalogue SQL, bundled fonts or the [desktop SVG](#updating-the-desktop-icon-d234). The first run builds Watchexec under `target/ui-watch` and needs access to crates.io. Press Ctrl+C in the terminal to stop watching.
   - To reopen the same test catalogue on every restart, use `task ui:watch -- --read-only-media "Demo set.icatalog"`. The flag protects original media. Catalogue edits are still possible.
   - **A save stops the app before rebuilding.** Unsaved edits and in-memory state are lost. Use disposable data and avoid saving source changes during file operations or sync. If compilation fails, save the corrected source to retry.
   - To check the watcher, start it at Home, save a comment in `crates/icatalog-ui/src/main.rs` and check that the old window closes and one new window opens. Undo the comment and save to check a second restart. Editing this guide should leave the window alone.
 - `task release:build -- --target <triple>`, `task release:package -- <triple>`: build the locked release CLI + desktop app and package them under `target/release-assets` (section 8).
-- `task release:test` runs the Rust release packaging and NAS service tests covered by `task ci`, then uses Bash for the separate draft publication checks in `packaging/test-publish.sh`. It also checks workflow triggers and simulates new drafts with a fake GitHub CLI on Unix. The service tests need localhost access.
+- `task release:test` checks the build-only icon encoders, runs the release packaging and NAS service tests covered by `task ci`, then uses Bash for the draft publication checks in `packaging/test-publish.sh`. It also checks workflow triggers and simulates new drafts with a fake GitHub CLI on Unix. The service tests need localhost access.
 - `task docker:build -- <musl-triple> [image]`: package a verified static CLI into a local image; requires Docker/Podman and `readelf`.
 - `task docker:test -- [image]`: disposable container permissions, preview, clone/edit/sync and restart checks. With the Docker CLI and Compose v2, `ICATALOG_TEST_COMPOSE=1` adds Compose checks. See [NAS Docker setup](nas-docker.md).
 
@@ -788,6 +788,28 @@ Hosted recovery has passed all four desktop builds, all three Linux
 installation checks and the final upload. See [the release history](https://github.com/calligrumpy/iCatalog-app/releases)
 for published assets. Section 8a covers the NAS archives and section 8b
 covers container packaging.
+
+### Updating the desktop icon (D234)
+
+1. Edit [`app-icon.vectorcraft`](../packaging/icons/app-icon.vectorcraft). Export
+   the square artboard to [`app-icon.svg`](../packaging/icons/app-icon.svg)
+   with text converted to paths. The app uses that SVG directly. Home draws it
+   at 40 points beside the iCatalog title and hides it when space is tight.
+2. Build normally (D235). Cargo regenerates the Dock PNG or Windows executable
+   resource when the SVG changes. `task ui:watch` also picks up SVG exports.
+   Keep the two source files in version control. Generated icons stay in Cargo's
+   build directory.
+3. Run `task ui:visual` and inspect the Home screenshots before updating
+   baselines. Run `task release:test` for the host packaging checks.
+
+On macOS and Windows, `task release:build -- --target <triple>` automatically
+runs `task ui:icons` for the same target. The helper writes package icons
+beside the binaries in `release/icons/`. It uses Apple's `iconutil` on macOS
+and checks all ten sizes after unpacking the ICNS. The MSI and Windows
+executable use the same seven ICO sizes. Windows builds need the SDK resource
+compiler. Linux installs the SVG as `/usr/share/icons/hicolor/scalable/apps/icatalog.svg`.
+If you export again before packaging, rerun the release build so the executable
+and package use the same artwork.
 
 ## 8a. Static NAS CLI builds (D58)
 

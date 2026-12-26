@@ -34,8 +34,19 @@ if [[ "$target" == *-linux-musl ]]; then
   COPYFILE_DISABLE=1 tar -czf "$output_dir/icatalog-$version-$target.tar.gz" -C "$stage" "${entries[@]}"
 elif [[ "$target" == aarch64-apple-darwin ]]; then
   bundle="$stage/iCatalog.app/Contents"
-  mkdir -p "$bundle/MacOS"
+  mkdir -p "$bundle/MacOS" "$bundle/Resources"
   install -m 755 "$binary_dir/icatalog-ui" "$bundle/MacOS/icatalog-ui"
+  icon_key=
+  # Historical recovery builds can predate the desktop artwork helper.
+  if [[ -f crates/icatalog-media/examples/desktop_icons.rs ]]; then
+    if ! cmp -s packaging/icons/app-icon.svg "$binary_dir/icons/app-icon.svg" ||
+        [[ ! -s "$binary_dir/icons/icatalog.icns" ]]; then
+      echo "Missing or stale macOS icon; run $build_hint first." >&2
+      exit 1
+    fi
+    install -m 644 "$binary_dir/icons/icatalog.icns" "$bundle/Resources/"
+    icon_key='<key>CFBundleIconFile</key><string>icatalog.icns</string>'
+  fi
   install -m 755 "$binary_dir/icatalog" "$stage/icatalog"
   bash packaging/copy-notices.sh "$stage/licenses"
   bash packaging/copy-notices.sh "$bundle/Resources/licenses"
@@ -47,6 +58,7 @@ elif [[ "$target" == aarch64-apple-darwin ]]; then
   <key>CFBundleDisplayName</key><string>iCatalog</string>
   <key>CFBundleIdentifier</key><string>org.icatalog.desktop</string>
   <key>CFBundleExecutable</key><string>icatalog-ui</string>
+  $icon_key
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
   <key>CFBundleVersion</key><string>${version%%-*}</string>
@@ -67,6 +79,9 @@ else
   install -d "$stage/usr/bin" "$stage/usr/share/applications" "$stage/usr/share/mime/packages"
   install -m 755 "$binary_dir/icatalog" "$binary_dir/icatalog-ui" "$stage/usr/bin/"
   install -m 644 packaging/icatalog.desktop "$stage/usr/share/applications/"
+  icons="$stage/usr/share/icons/hicolor/scalable/apps"
+  install -d "$icons"
+  install -m 644 packaging/icons/app-icon.svg "$icons/icatalog.svg"
   install -m 644 packaging/icatalog-mime.xml "$stage/usr/share/mime/packages/"
   bash packaging/copy-notices.sh "$stage/usr/share/licenses/icatalog"
   # Debian/RPM use ~ for prereleases; Arch forbids '-' in pkgver.

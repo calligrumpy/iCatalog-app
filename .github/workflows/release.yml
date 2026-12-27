@@ -132,7 +132,12 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
         run: |
           git fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
-          git restore --source=FETCH_HEAD -- packaging Taskfile.yml
+          # The app embeds the tagged SVG. Older tags need a Linux launcher fallback.
+          tooling=(packaging Taskfile.yml)
+          if [[ -f packaging/icons/app-icon.svg ]]; then
+            tooling+=(':(exclude)packaging/icons')
+          fi
+          git restore --source=FETCH_HEAD -- "${tooling[@]}"
       - name: Install Task
         shell: bash
         run: bash packaging/install-ci-task.sh
@@ -217,7 +222,12 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
         run: |
           git fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
-          git restore --source=FETCH_HEAD -- packaging Taskfile.yml
+          # The app embeds the tagged SVG. Older tags need a Linux launcher fallback.
+          tooling=(packaging Taskfile.yml)
+          if [[ -f packaging/icons/app-icon.svg ]]; then
+            tooling+=(':(exclude)packaging/icons')
+          fi
+          git restore --source=FETCH_HEAD -- "${tooling[@]}"
       - uses: actions/download-artifact@v4
         with:
           name: release-x86_64-unknown-linux-gnu

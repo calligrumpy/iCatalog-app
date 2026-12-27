@@ -2755,3 +2755,15 @@ Cargo tracks that export. The UI build script and release helper share the
 Rust renderers in `icatalog-media`. Release packaging checks the build's copy
 of the SVG before using generated macOS and Windows icons. Linux uses the
 SVG directly. See [updating the icon](development.md#updating-the-desktop-icon-d234).
+
+## D236. Keep release artwork with the executable and its tag
+
+The SVG is application source even though it lives under `packaging/`.
+Preserve the tagged artwork when overlaying updated release tooling. Check
+the SVG embedded in the desktop binary before staging icons and record the
+binary's SHA-256 so a later replacement cannot reuse those checks.
+
+Write the ten ICNS slots in Rust. Apple's PNG conversion can lose colour
+at translucent edges in the small non-Retina slots. Encode those two slots
+as premultiplied ARGB and verify the decoded samples in that representation.
+Unpack with `iconutil` in a fresh directory and check only the expected files.

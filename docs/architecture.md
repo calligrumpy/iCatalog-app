@@ -189,16 +189,18 @@ under File, Catalogue, Server and View (D169). The [desktop menu guide](developm
 lists the actions. The shell routes both menus to the existing handlers.
 
 - **EXISTS (D135):** A no-argument native desktop launch shows a catalogue-free, two-column home screen: a narrow action rail with primary Open and secondary New, and a wide pane for recent catalogues. Recent rows show a full-width contrasting hover background and remain unframed at rest. New uses the existing `init` command and safe publication path; Open and recent entries validate an existing, initialized catalogue before switching. Explicit command-line paths and Finder document events open directly. A bounded recent list is stored atomically in local desktop settings, outside catalogue and sync data. Missing or invalid recent entries leave the home screen usable and show an error.
-- **Desktop icon (D234/D235).** The UI enables the `app-icon` feature of
+- **Desktop icon (D234–D236).** The UI enables the `app-icon` feature of
   `icatalog-media`. Only the build script and package helper enable
   `icon-build`, keeping the ICO codec out of the runtime media feature set.
   Its bounded renderer takes only a pixel size and uses the embedded `app-icon.svg`
   with resvg's font and raster image features disabled. The native viewport gets
   a 256-pixel rendering. On macOS it uses the same PNG as the bundle's 256-pixel
   icon to preserve the Dock margin. The build script writes this PNG or the
-  Windows ICO to `OUT_DIR`. The release helper uses the same renderers and
-  records the source SVG beside the package icons so packaging can detect
-  a later export. Home caches its own texture until the physical size
+  Windows ICO to `OUT_DIR`. The release helper uses the same renderers.
+  It writes premultiplied ARGB for the two small non-Retina ICNS slots
+  and PNGs for the other eight. It verifies the embedded SVG and records
+  the executable checksum alongside a copy of that SVG. Desktop packaging
+  checks both before using the icons. Home caches its own texture until the physical size
   changes. The decorative icon leaves the heading's accessible name intact.
   Catalogue import support is unchanged.
 - **EXISTS (D136):** File → Close releases the current desktop catalogue and returns to Home in the same window. The native macOS menu and in-app menu route to shell navigation, guarded against pending commands and drafts. Home retains the menu receiver, Finder event inbox and local appearance, workspace and recent-list controllers. A catalogue reopen failure also offers Close on its recovery screen; no engine command or catalogue write is involved.

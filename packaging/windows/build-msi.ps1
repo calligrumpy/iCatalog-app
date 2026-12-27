@@ -35,12 +35,11 @@ $outputDir = [System.IO.Path]::GetFullPath($outputDir)
 $binaryDir = [System.IO.Path]::GetFullPath($binaryDir)
 $iconArgs = @()
 # Historical recovery builds can predate the desktop artwork helper.
-if (Test-Path -LiteralPath 'crates/icatalog-media/examples/desktop_icons.rs') {
+if ((Test-Path -LiteralPath 'crates/icatalog-media/examples/desktop_icons/main.rs') -or
+    (Test-Path -LiteralPath 'crates/icatalog-media/examples/desktop_icons.rs')) {
+    & "$PSScriptRoot/check-artwork.ps1" -BinaryDir $binaryDir -Target $Target -Installer
     $icon = Join-Path $binaryDir 'icons/icatalog.ico'
-    $source = Join-Path $binaryDir 'icons/app-icon.svg'
-    if (!(Test-Path -LiteralPath $icon -PathType Leaf) -or
-        !(Test-Path -LiteralPath $source -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath 'packaging/icons/app-icon.svg').Hash) {
+    if (!(Test-Path -LiteralPath $icon -PathType Leaf)) {
         throw "Missing or stale Windows icon. Run task release:build -- --target $Target first."
     }
     $iconArgs = @('-d', "IconFile=$icon")

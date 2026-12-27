@@ -129,10 +129,10 @@ tasks:
         -- {{.UI_RUN}} {{.CLI_ARGS}}
 
   ui:icons:
-    desc: Build package icons from app-icon.svg for this release target
+    desc: Verify the release desktop executable and stage its package icons
     # Recovery builds may use an older application revision.
     status:
-      - test ! -f crates/icatalog-media/examples/desktop_icons.rs
+      - test ! -f crates/icatalog-media/examples/desktop_icons/main.rs && test ! -f crates/icatalog-media/examples/desktop_icons.rs
     cmds:
       - cargo run --locked --release -p icatalog-media --example desktop_icons --features icon-build {{.CLI_ARGS}}
 
@@ -227,7 +227,6 @@ tasks:
     cmds:
       - cargo build --locked --release -p icatalog-cli -p icatalog-ui {{.CLI_ARGS}}
       - task: ui:icons
-        platforms: [darwin, windows]
 
   release:package:
     desc: Package release binaries for the supplied Rust target into target/release-assets
@@ -243,7 +242,8 @@ tasks:
     desc: Test release versions, publication checks, archives, package metadata and NAS service commands
     cmds:
       - cargo test --locked -p icatalog-media --features icon-build --lib icons::tests
-      - cargo test --locked -p icatalog-cli --test release_packaging
+      - cargo test --locked -p icatalog-media --features icon-build --example desktop_icons
+      - cargo test --locked -p icatalog-cli --test release_packaging --test recovery_artwork
       - cargo test --locked -p icatalog-cli --test nas_service
       - bash packaging/test-publish.sh
 

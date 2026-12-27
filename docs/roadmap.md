@@ -10,10 +10,11 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 ## 2. Done
 
-- **Desktop app icon (D234/D235)** — Home shows the SVG beside the iCatalog heading
+- **Desktop app icon (D234–D236)** — Home shows the SVG beside the iCatalog heading
   in the right pane. The same artwork supplies the window icon, macOS app,
   Windows executable and installer, and Linux launcher. Desktop builds and
-  release builds automatically pick up changes to the SVG.
+  release builds automatically pick up changes to the SVG. Packaging checks
+  that the artwork matches the executable. Recovery preserves tagged artwork.
 
 - **Desktop menus (D169)** — File opens and closes catalogues. Catalogue groups scans, results and whole-catalogue preview actions. Server groups connection and sync. View controls panels and layout. The native macOS and in-app menus share these groups. Headless interaction and visual checks passed. An in-process AppKit check verified all seven moved menu events. The full click-through test still needs macOS Accessibility access.
 

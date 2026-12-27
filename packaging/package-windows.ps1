@@ -14,6 +14,7 @@ if ($version -cne $uiVersion -or $version -cnotmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z
 $binaryDir = if ($env:ICATALOG_RELEASE_BINARY_DIR) { $env:ICATALOG_RELEASE_BINARY_DIR } else { "target/$Target/release" }
 $outputDir = if ($env:ICATALOG_RELEASE_OUTPUT_DIR) { $env:ICATALOG_RELEASE_OUTPUT_DIR } else { 'target/release-assets' }
 $arch = if ($Target -eq 'x86_64-pc-windows-msvc') { 'x64' } else { 'arm64' }
+& "$PSScriptRoot/windows/check-artwork.ps1" -BinaryDir $binaryDir -Target $Target
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 $archive = Join-Path $outputDir "icatalog-$version-windows-$arch.zip"
 # Build with the static MSVC runtime (see release.yml), so no redistributable is required.

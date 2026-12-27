@@ -2,7 +2,8 @@
 use crate::{DecodedImage, MediaError, Result};
 use resvg::{tiny_skia, usvg};
 
-const SVG: &[u8] = include_bytes!("../../../packaging/icons/app-icon.svg");
+/// The exact bytes embedded in the desktop app and staged for packaging.
+pub const SVG: &[u8] = include_bytes!("../../../packaging/icons/app-icon.svg");
 
 fn invalid() -> MediaError {
     MediaError::Decode("expected a square app-icon.svg and a size from 1 to 1024".into())
@@ -26,9 +27,7 @@ fn render(svg: &[u8], edge: u32, mac: bool) -> Result<DecodedImage> {
     let mut pixels = tiny_skia::Pixmap::new(edge, edge).ok_or_else(invalid)?;
     resvg::render(&tree, transform, &mut pixels.as_mut());
 
-    // Keep the two smallest macOS sizes square. iconutil loses colour at
-    // translucent edges when encoding the legacy 16 and 32 px representations.
-    if mac && edge > 32 {
+    if mac {
         let radius = inner / 5;
         let rect = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{edge}" height="{edge}"><rect x="{pad}" y="{pad}" width="{inner}" height="{inner}" rx="{radius}"/></svg>"#

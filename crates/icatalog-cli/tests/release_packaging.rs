@@ -442,6 +442,38 @@ fn unix_packaging_rejects_unsupported_targets_and_missing_binaries() {
 }
 
 #[cfg(unix)]
+#[test]
+fn desktop_packages_reject_another_executable_with_the_current_svg() {
+    let scratch = tempfile::tempdir().unwrap();
+    let binaries = scratch.path();
+    let icons = binaries.join("icons");
+    std::fs::create_dir(&icons).unwrap();
+    for name in ["icatalog", "icatalog-ui"] {
+        std::fs::copy("/bin/sh", binaries.join(name)).unwrap();
+    }
+    std::fs::copy(
+        root().join("packaging/icons/app-icon.svg"),
+        icons.join("app-icon.svg"),
+    )
+    .unwrap();
+    std::fs::write(icons.join("icatalog.icns"), b"stand-in").unwrap();
+    std::fs::write(icons.join("icatalog-ui.sha256"), b"sha256:older").unwrap();
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"] {
+        let output = package_unix(target)
+            .current_dir(root())
+            .env("ICATALOG_RELEASE_BINARY_DIR", binaries)
+            .env("ICATALOG_RELEASE_OUTPUT_DIR", binaries.join("assets"))
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("stale desktop artwork"),
+            "{output:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
 fn package_unix(target: &str) -> Command {
     let mut package = Command::new("bash");
     package
@@ -678,11 +710,10 @@ fn desktop_archive_contains_both_executables_and_a_working_cli() {
     )
     .unwrap();
 
+    let icons = binaries.join("icons");
+    std::fs::create_dir(&icons).unwrap();
     #[cfg(target_os = "macos")]
     let (mut package, archive, cli, ui) = {
-        // Like the GUI executable, this is a stand-in for a release build output.
-        let icons = binaries.join("icons");
-        std::fs::create_dir(&icons).unwrap();
         std::fs::write(icons.join("icatalog.icns"), b"icns\0\0\0\x08").unwrap();
         std::fs::write(icons.join("app-icon.svg"), b"earlier export").unwrap();
         let stale = package_unix("aarch64-apple-darwin")
@@ -693,11 +724,6 @@ fn desktop_archive_contains_both_executables_and_a_working_cli() {
             .unwrap();
         assert!(!stale.status.success());
         assert!(String::from_utf8_lossy(&stale.stderr).contains("stale macOS icon"));
-        std::fs::copy(
-            root().join("packaging/icons/app-icon.svg"),
-            icons.join("app-icon.svg"),
-        )
-        .unwrap();
         (
             package_unix("aarch64-apple-darwin"),
             assets.join(format!(
@@ -733,6 +759,37 @@ fn desktop_archive_contains_both_executables_and_a_working_cli() {
             extracted.join("icatalog-ui.exe"),
         )
     };
+    std::fs::copy(
+        root().join("packaging/icons/app-icon.svg"),
+        icons.join("app-icon.svg"),
+    )
+    .unwrap();
+    #[cfg(target_os = "macos")]
+    let digest = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(binaries.join("icatalog-ui"))
+        .output()
+        .unwrap();
+    #[cfg(windows)]
+    let digest = Command::new("pwsh")
+        .current_dir(&binaries)
+        .args([
+            "-NoProfile",
+            "-Command",
+            "(Get-FileHash icatalog-ui.exe).Hash",
+        ])
+        .output()
+        .unwrap();
+    assert!(digest.status.success());
+    let hash = String::from_utf8(digest.stdout).unwrap();
+    std::fs::write(
+        icons.join("icatalog-ui.sha256"),
+        format!(
+            "sha256:{}",
+            hash.split_whitespace().next().unwrap().to_lowercase()
+        ),
+    )
+    .unwrap();
     success(
         package
             .current_dir(root())

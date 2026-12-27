@@ -115,7 +115,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
   - **A save stops the app before rebuilding.** Unsaved edits and in-memory state are lost. Use disposable data and avoid saving source changes during file operations or sync. If compilation fails, save the corrected source to retry.
   - To check the watcher, start it at Home, save a comment in `crates/icatalog-ui/src/main.rs` and check that the old window closes and one new window opens. Undo the comment and save to check a second restart. Editing this guide should leave the window alone.
 - `task release:build -- --target <triple>`, `task release:package -- <triple>`: build the locked release CLI + desktop app and package them under `target/release-assets` (section 8).
-- `task release:test` checks the build-only icon encoders, runs the release packaging and NAS service tests covered by `task ci`, then uses Bash for the draft publication checks in `packaging/test-publish.sh`. It also checks workflow triggers and simulates new drafts with a fake GitHub CLI on Unix. The service tests need localhost access.
+- `task release:test` checks the icon encoders and executable match, runs the release packaging and NAS service tests covered by `task ci`, then uses Bash for the draft publication checks in `packaging/test-publish.sh`. It also checks workflow triggers and simulates draft creation and recovery with local repositories on Unix. The service tests need localhost access.
 - `task docker:build -- <musl-triple> [image]`: package a verified static CLI into a local image; requires Docker/Podman and `readelf`.
 - `task docker:test -- [image]`: disposable container permissions, preview, clone/edit/sync and restart checks. With the Docker CLI and Compose v2, `ICATALOG_TEST_COMPOSE=1` adds Compose checks. See [NAS Docker setup](nas-docker.md).
 
@@ -747,7 +747,7 @@ Use the local task with your GitHub account or the GitHub UI because
 [GitHub suppresses release events from the built-in workflow token](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
 See `.codex/skills/icatalog-publish/SKILL.md` for the complete procedure.
 
-To recover an existing release after fixing the workflow or packaging, push the fix, select **Actions → Release builds → Run workflow** on `main`, enter the existing tag and explicitly select `recovery`. Recovery permits upload to published releases and replacement of same-named assets; use it only when that replacement is intended. The workflow checks the tag and pins application source to its resolved commit. Build/install jobs overlay only `packaging/` and `Taskfile.yml` from the dispatched workflow revision, keeping package fixes independent of tagged application code. There is no need to move the tag or delete the release. **Re-run failed jobs** on the original run uses its original workflow and cannot pick up the setup fix.
+To recover an existing release after fixing the workflow or packaging, push the fix, select **Actions → Release builds → Run workflow** on `main`, enter the existing tag and explicitly select `recovery`. Recovery permits upload to published releases and replacement of same-named assets; use it only when that replacement is intended. The workflow checks the tag and pins application source to its resolved commit. Build and install jobs take `packaging/` and `Taskfile.yml` from the dispatched workflow revision but preserve `packaging/icons/` when the tag contains the SVG. For older tags without artwork, the Linux launcher uses the workflow revision’s icon. There is no need to move the tag or delete the release. **Re-run failed jobs** on the original run uses its original workflow and cannot pick up the setup fix.
 
 If creating a tag outside **Create draft release**, first set the versions in both `crates/icatalog-cli/Cargo.toml` and `crates/icatalog-ui/Cargo.toml` to the release version and update `Cargo.lock`. Tags must be `vX.Y.Z` or `X.Y.Z`, optionally with a prerelease suffix (e.g. `v0.2.0-rc.1`); build metadata (`+...`) is not supported. Windows MSI prereleases use `alpha.N`, `beta.N` or `rc.N`, with N from 1 to 199. The MSI numeric version maps X.Y.Z to X.Y.(1000×Z+999), alpha.N to X.Y.(1000×Z+N), beta.N to X.Y.(1000×Z+200+N), and rc.N to X.Y.(1000×Z+400+N). X and Y must be at most 255 and Z at most 64. This ordering lets stable upgrade an RC and blocks an older RC from replacing stable. Mismatches and unsupported MSI versions fail before packaging. Other crates can retain their own versions.
 
@@ -802,14 +802,16 @@ covers container packaging.
 3. Run `task ui:visual` and inspect the Home screenshots before updating
    baselines. Run `task release:test` for the host packaging checks.
 
-On macOS and Windows, `task release:build -- --target <triple>` automatically
-runs `task ui:icons` for the same target. The helper writes package icons
-beside the binaries in `release/icons/`. It uses Apple's `iconutil` on macOS
-and checks all ten sizes after unpacking the ICNS. The MSI and Windows
+On each desktop platform, `task release:build -- --target <triple>` automatically
+runs `task ui:icons` for the same target. The helper checks that the release
+executable embeds the SVG, then stages the artwork and executable checksum
+in `release/icons/`. Packaging rejects a changed SVG or a replaced executable.
+After a new export, rerun the complete release build before packaging.
+
+On macOS the helper uses Apple's `iconutil` to unpack the generated ICNS
+and check all ten sizes in a fresh directory. The MSI and Windows
 executable use the same seven ICO sizes. Windows builds need the SDK resource
 compiler. Linux installs the SVG as `/usr/share/icons/hicolor/scalable/apps/icatalog.svg`.
-If you export again before packaging, rerun the release build so the executable
-and package use the same artwork.
 
 ## 8a. Static NAS CLI builds (D58)
 

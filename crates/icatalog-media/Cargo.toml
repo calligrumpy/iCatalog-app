@@ -38,6 +38,7 @@ craft-affinity = { git = "https://github.com/storytold/craft-libs", rev = "249a4
 craft-eps = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }
 
 [dev-dependencies]
+tempfile = "3"
 toml = "1"
 rusqlite = { version = "0.32", features = ["bundled", "serialize"] }
 

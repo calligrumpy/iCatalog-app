@@ -1,5 +1,5 @@
 //! Shared, bounded source adapter for import, update and stored previews.
-use crate::{ColorInfo, ExifData, MediaError, Result, Thumbnail};
+use crate::{is_raw_extension, ColorInfo, ExifData, MediaError, Result, Thumbnail};
 use image::DynamicImage;
 use std::io::Cursor;
 
@@ -19,78 +19,6 @@ pub struct PreparedMedia {
     pub xmp_packet: Option<String>,
     pub thumbnail: Thumbnail,
     pub source: &'static str,
-}
-
-/// Extensions whose camera containers are read for saved previews before sensor decoding.
-pub fn is_raw_extension(ext: &str) -> bool {
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "dng"
-            | "cr2"
-            | "cr3"
-            | "crw"
-            | "nef"
-            | "nrw"
-            | "arw"
-            | "sr2"
-            | "srf"
-            | "pef"
-            | "raf"
-            | "rwl"
-            | "rw2"
-            | "orf"
-            | "srw"
-            | "mrw"
-            | "erf"
-            | "mef"
-            | "mos"
-            | "3fr"
-            | "fff"
-            | "dcr"
-            | "kdc"
-            | "raw"
-    )
-}
-
-/// Candidate extensions; the adapter validates content before import.
-pub fn supported_extension(ext: &str) -> bool {
-    is_raw_extension(ext)
-        || matches!(
-            ext.to_ascii_lowercase().as_str(),
-            "jpg"
-                | "jpeg"
-                | "png"
-                | "gif"
-                | "webp"
-                | "bmp"
-                | "tif"
-                | "tiff"
-                | "heic"
-                | "heif"
-                | "avif"
-                | "psd"
-                | "psb"
-                | "kra"
-                | "ora"
-                | "afphoto"
-                | "afdesign"
-                | "afpub"
-                | "af"
-                | "eps"
-                | "pdf"
-                | "indd"
-                | "indt"
-                | "ai"
-                | "pcraft"
-                | "vectorcraft"
-                | "ecproj"
-                | "clip"
-                | "reb"
-                | "ptg"
-                | "moko"
-                | "procreate"
-                | "procraft"
-        )
 }
 
 pub fn prepare_media(bytes: &[u8], format_hint: &str, long_edge: u32) -> Result<PreparedMedia> {

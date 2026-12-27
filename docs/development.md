@@ -128,6 +128,15 @@ Preview cache tests use small synthetic images, while the two resize and
 orientation workflows still start with 2400×1200 originals. Unix archive tests
 use fast gzip compression and exercise the compiled CLI after extraction.
 
+When adding or removing an extension, update the [media guide](media-support.md)
+and `crates/icatalog-media/src/extensions.rs` together. In the guide's
+**Extensions** column, write each suffix as inline code with a leading dot
+and separate entries with spaces. Run
+`cargo test -p icatalog-media --lib documented_extensions_match_importer`
+to check the lists, counts, RAW classification and unsupported examples.
+`task test:media` and `task ci` include this check. Decoder coverage still
+requires format-specific fixtures.
+
 Creative-document tests share two executables to avoid linking the media stack
 once per format. To run one format, pass its module name as a test filter.
 For example, `cargo test -p icatalog-media --test documents reb::` runs the Rebelle

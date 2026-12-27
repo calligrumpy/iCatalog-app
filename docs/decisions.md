@@ -2788,3 +2788,12 @@ Skip files without a usable preview and preserve previous catalogue data
 on failed updates. Avoid copying potentially many page images into raw
 metadata. No document conversion, page renderer or schema change is required.
 See [InDesign coverage and limits](media-support.md#indesign-documents-and-templates).
+
+## D238. Check documented extensions against file discovery
+
+Keep the extension lists in `icatalog-media` alongside the lookup functions
+used by Import and Update. A unit test compares those lists with the
+[media guide](media-support.md) and checks that the importer still rejects
+the unsupported examples. Recognition includes files such as EffectCraft
+projects that can be identified but have no usable preview. Format-specific
+tests cover actual decoding.

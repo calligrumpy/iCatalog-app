@@ -4,6 +4,7 @@
 pub mod clip;
 mod color;
 mod craft_documents;
+mod extensions;
 mod heif;
 mod indesign;
 pub mod moko;
@@ -12,10 +13,8 @@ pub mod procreate;
 pub mod ptg;
 pub mod reb;
 mod zip_preview;
-pub use prepare::{
-    is_raw_extension, prepare_media, prepare_media_with_orientation, supported_extension,
-    PreparedMedia,
-};
+pub use extensions::{is_raw_extension, supported_extension};
+pub use prepare::{prepare_media, prepare_media_with_orientation, PreparedMedia};
 mod raw;
 pub use color::{read_color_info, ColorInfo};
 pub use raw::{is_raw, raw_dimensions, raw_preview};

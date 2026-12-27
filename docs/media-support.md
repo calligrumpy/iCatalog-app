@@ -1,36 +1,119 @@
-# Media previews and craft-libs (D105)
+# Supported Media Formats
 
-iCatalog uses craft-libs commit
-[`249a41bd9306a1b34330ac94e596a1a8b881378a`](https://github.com/storytold/craft-libs/tree/249a41bd9306a1b34330ac94e596a1a8b881378a)
-(2026-11-23). This is an exact source revision, not the unreleased `v0.1.0`
-tag advertised in upstream documentation. Cargo.lock records the resolved graph.
+Use **Import** to scan a folder or **Update** to rescan it. iCatalog recognises
+57 file extensions, including 24 for camera RAW. It ignores letter case
+and checks the file contents when decoding. A recognised extension alone
+does not guarantee a usable image. The scan results report skipped files.
 
-Import, Update and Generate Previews share the same `icatalog-media` adapter.
-Saved images are preferred; supported formats can fall back to a basic conversion.
-The result is an oriented JPEG: at most 256 pixels for grid thumbnails or 1920
-pixels for stored previews, without upscaling saved raster images. New document
-previews composite straight-alpha saved images over white; PSD merged colour
-planes already carry their saved matte. Original files are never modified. There
-are no RAW editing controls or development recipes.
+- [Standard images](#standard-images) include JPEG, TIFF, HEIC and AVIF.
+- [Creative documents](#creative-documents) often need a preview saved by the authoring app.
+- [Camera RAW](#camera-raw) lists extensions by manufacturer.
+- [Unsupported formats](#unsupported-formats) lists common examples.
 
-| Family | Available path | Limits of coverage |
+Grid thumbnails are JPEGs up to 256 pixels on the long edge. **Generate Previews**
+creates JPEGs up to 1,920 pixels for offline viewing. A smaller saved image
+stays at its original size. These operations leave the original files untouched.
+The general input limit is 512 MiB. Some formats have
+[lower limits](#dependency-and-resource-policy).
+
+## Standard images
+
+| Format | Extensions | How iCatalog obtains the image |
 |---|---|---|
-| JPEG, PNG, GIF, WebP, BMP, TIFF | Existing raster decode and EXIF orientation | TIFF remains a raster unless the catalogued extension identifies RAW |
-| HEIC, HEIF, AVIF | [Embedded thumbnail or primary image](#heic-and-avif-stills), metadata and stored JPEG preview | Still images only. Skip files without usable pixels |
-| Camera RAW | Existing embedded-JPEG locator, then craft-raw preview extraction; sensor decode, bilinear demosaic, as-shot white balance and basic sRGB conversion if neither image decodes | Camera/container support depends on the pinned decoder; unsupported, oversized or damaged files are skipped. This is a catalogue rendition, not an authoring application's developed image |
-| Photoshop PSD/PSB | Saved JPEG thumbnail resource; otherwise the saved merged RGB/grayscale composite (8/16/32-bit, raw/RLE/ZIP/ZIP-prediction compression) | No layer compositor; other colour modes need a usable saved thumbnail. Declared placeholder composites are rejected |
-| Krita / OpenRaster | Saved merged PNG, then saved thumbnail | No layer rendering; a saved image must exist |
-| Clip Studio Paint `.clip` | Saved `CanvasPreview` PNG from the embedded SQLite database (D106) | Validated with one supplied v1 file; single canvas, observed schema/type/unit only. No layer rendering or animation selection; [format evidence and limits](clip-format.md) |
-| Rebelle `.reb` | Saved root `canvas.png` with canvas geometry from `artwork.xml` (D108) | One supplied 8.3.4/format-8 file validated; units 1, zero/absent safe boundary only. No layer rendering; [evidence and limits](reb-format.md) |
-| ArtRage Vitae `.ptg` | Saved full-canvas PNG from the observed chunk container (D110) | One supplied Vitae file validated; exact observed producer/header and full-canvas geometry only. No layer rendering or thumbnail fallback; [evidence and limits](ptg-format.md) |
-| Moko `.moko` | Saved root `preview.png` and canvas dimensions from `manifest.json` (D174) | One v1 sample validated with manifest version 25 and codec `native-half-v3`. No layer rendering. [Evidence and limits](moko-format.md) |
-| Procreate `.procreate` / ProCraft `.procraft` | Saved `QuickLook/Thumbnail.png` with displayed canvas geometry from `Document.archive` (D111) | One private real Procreate document and two owner-authorized ProCraft 0.8.0 saves validated; observed document versions 1/2, units 0 and orientations 1/4 only. No layer rendering; [evidence and limits](procreate-format.md) |
-| Affinity `.afphoto`, `.afdesign`, `.afpub`, `.af` | Saved PNG preview recognized by craft-affinity | No layer rendering; acceptance of an extension does not establish coverage of every application generation. Source canvas dimensions remain unknown |
-| PDF / PDF-compatible Illustrator | First-page render, including page crop/rotation, onto white | No embedded `/Thumb` extraction yet. Password-protected documents are unsupported. Reported omitted/budget-limited content rejects the result; unreported fidelity loss remains possible |
-| EPS / older Illustrator | Saved TIFF or EPSI preview | No PostScript execution; source canvas dimensions remain unknown |
-| InDesign `.indd` / `.indt` | [Saved XMP JPEG](#indesign-documents-and-templates) (D237) | One image per document. Requires a usable saved preview. No IDML or page rendering. |
-| PhotoCraft / VectorCraft | Saved composite or thumbnail; VectorCraft saved compatible PDF as fallback | Supported upstream envelope versions only; no document/layer renderer |
-| EffectCraft | Envelope recognized, but no usable rendition is currently exposed | Skipped; no animation renderer |
+| JPEG | `.jpg` `.jpeg` | Decodes the image and applies EXIF orientation when available |
+| PNG | `.png` | Decodes a still image |
+| GIF | `.gif` | Uses a still frame |
+| WebP | `.webp` | Uses a still frame |
+| Windows bitmap | `.bmp` | Decodes the bitmap |
+| TIFF | `.tif` `.tiff` | Treats the file as a raster image |
+| HEIC / HEIF | `.heic` `.heif` | Uses a [linked thumbnail or primary still](#heic-and-avif-stills) |
+| AVIF | `.avif` | Uses a [linked thumbnail or primary still](#heic-and-avif-stills) |
+
+## Creative documents
+
+iCatalog produces one image per document. It can use a saved thumbnail,
+a composite that the original app made by merging layers, or a rendered PDF
+page. It does not reconstruct layers. If a document needs a saved image and
+none is usable, iCatalog skips it. A failed update preserves the last good
+catalogue entry.
+
+| Application or format | Extensions | Preview and limits |
+|---|---|---|
+| Adobe Photoshop | `.psd` `.psb` | Saved JPEG thumbnail, then a merged RGB or greyscale composite. Supports 8, 16 and 32 bits with raw, RLE, ZIP or ZIP prediction compression. Other colour modes need a thumbnail. Declared placeholders are rejected. |
+| Adobe Illustrator | `.ai` | Renders the first page of a PDF-compatible file. Older files need a saved TIFF or EPSI preview. |
+| Adobe InDesign | `.indd` `.indt` | [Saved XMP JPEG](#indesign-documents-and-templates) from a document or template. No page rendering. |
+| PDF | `.pdf` | Renders the first page on white with crop and rotation. No password support or embedded `/Thumb` extraction. |
+| Encapsulated PostScript | `.eps` | Saved TIFF or EPSI preview. No PostScript execution. |
+| Affinity Photo | `.afphoto` | Saved PNG preview |
+| Affinity Designer | `.afdesign` | Saved PNG preview |
+| Affinity Publisher | `.afpub` | Saved PNG preview |
+| Affinity | `.af` | Saved PNG preview where recognised. Coverage varies by application generation. |
+| Krita | `.kra` | Saved merged PNG, then a thumbnail |
+| OpenRaster | `.ora` | Saved merged PNG, then a thumbnail |
+| Clip Studio Paint | `.clip` | Saved `CanvasPreview` PNG from the embedded SQLite database. [Single-canvas v1 sample](clip-format.md) only. |
+| Rebelle | `.reb` | Saved `canvas.png` and geometry from `artwork.xml`. [Rebelle 8.3.4, format 8](reb-format.md), with `units=1` and zero or absent safe boundary. |
+| ArtRage Vitae | `.ptg` | Saved full-canvas PNG in the [observed Vitae layout](ptg-format.md). No thumbnail fallback. |
+| Moko | `.moko` | Saved `preview.png` and dimensions from `manifest.json`. [Moko v1](moko-format.md), manifest version 25 and codec `native-half-v3`. |
+| Procreate | `.procreate` | Saved QuickLook PNG and geometry from `Document.archive`. [Observed versions 1 and 2](procreate-format.md) with units 0 and orientations 1 and 4. |
+| ProCraft | `.procraft` | Same QuickLook path as Procreate. [Tested with ProCraft 0.8.0](procreate-format.md). |
+| PhotoCraft | `.pcraft` | Saved composite or thumbnail in a supported document version |
+| VectorCraft | `.vectorcraft` | Saved composite or thumbnail, then a compatible PDF if present |
+| EffectCraft | `.ecproj` | **Recognised and skipped.** The reader currently exposes no usable preview. |
+
+PDF rendering can omit content. iCatalog rejects a render when the renderer
+reports omissions or exceeded limits. For saved images with straight alpha,
+iCatalog composites transparent pixels over white. Photoshop merged colour
+planes already include their saved matte.
+
+## Camera RAW
+
+iCatalog looks for an embedded JPEG first. If no saved image decodes, it
+tries basic sensor conversion with bilinear demosaicing, as-shot white balance
+and sRGB output. Camera model, file variant and image size affect which path
+works. The catalogue preview can differ from a camera or RAW editor's rendering.
+iCatalog has no interactive RAW development controls.
+
+The manufacturer names follow common [RAW file associations](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool.pm).
+Several camera makers use DNG.
+
+| Manufacturer or format | Extensions |
+|---|---|
+| Adobe Digital Negative | `.dng` |
+| Canon | `.cr2` `.cr3` `.crw` |
+| Epson | `.erf` |
+| Fujifilm | `.raf` |
+| Hasselblad | `.3fr` `.fff` |
+| Kodak | `.dcr` `.kdc` |
+| Leaf | `.mos` |
+| Leica | `.rwl` |
+| Mamiya | `.mef` |
+| Minolta | `.mrw` |
+| Nikon | `.nef` `.nrw` |
+| Olympus | `.orf` |
+| Panasonic | `.rw2` |
+| Pentax | `.pef` |
+| Samsung | `.srw` |
+| Sony | `.arw` `.sr2` `.srf` |
+| Generic RAW | `.raw` |
+
+## Unsupported formats
+
+Import counts these files as scanned and skips them as unsupported file types.
+Embedded XMP can supply metadata for some supported files. Separate XMP
+sidecars are ignored.
+
+| Family | Extensions |
+|---|---|
+| Video | `.mp4` `.mov` `.avi` `.mkv` |
+| Audio | `.mp3` `.wav` `.flac` |
+| SVG and CorelDRAW | `.svg` `.cdr` |
+| JPEG XL, JPEG 2000, OpenEXR, Radiance HDR and Targa | `.jxl` `.jp2` `.j2k` `.exr` `.hdr` `.tga` |
+| InDesign Markup and QuarkXPress | `.idml` `.qxp` |
+| Word, Excel and PowerPoint | `.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` |
+| XMP sidecars | `.xmp` |
+| Legacy catalogues | `.ivc` `.mpcatalog` |
+
+## Metadata and original files
 
 Source dimensions are stored only when the source supplies meaningful pixel
 dimensions. PDF points and small embedded-preview dimensions are not substituted
@@ -165,6 +248,10 @@ can fetch external previews explicitly. Generate previews on the server or
 in a standalone catalogue.
 
 ## Dependency and resource policy
+
+iCatalog uses craft-libs commit
+[`249a41bd9306a1b34330ac94e596a1a8b881378a`](https://github.com/storytold/craft-libs/tree/249a41bd9306a1b34330ac94e596a1a8b881378a)
+(2026-11-23, D105). Cargo.lock records the resolved dependencies.
 
 Only `icatalog-media` depends on the Craft media crates. The desktop uses
 `craft-ui` icon buttons and section layout, plus `craft-dialogs` queued native

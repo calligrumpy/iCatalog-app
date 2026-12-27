@@ -6,11 +6,15 @@ use rusqlite::types::Value;
 
 use crate::{asset_from_row, Asset, Catalog, Result};
 
-/// Filters for [`Catalog::query_assets`]. All set fields are ANDed together.
+/// Filters for [`Catalog::query_assets`]. All filters intersect except that
+/// `ranked` and `text_like` match either set of assets.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AssetQuery {
     /// Case-insensitive substring matched against name, path or current generated description.
     pub text_like: Option<String>,
+    /// Up to 100 unique positive asset IDs in relevance order. These precede
+    /// remaining text matches. Resolve IDs and query in the same read snapshot.
+    pub ranked: Vec<i64>,
     /// Case-insensitive substring matched against the current generated description alone.
     pub description_like: Option<String>,
     /// Case-insensitive substring matched against `asset.name`.
@@ -60,7 +64,7 @@ pub struct CatalogStats {
     pub schema_version: i64,
 }
 
-/// One bounded, id-ordered window and the number of assets matching its filters.
+/// One bounded result window and the number of assets matching its filters.
 #[derive(Debug, Clone)]
 pub struct AssetPage {
     pub assets: Vec<Asset>,
@@ -72,14 +76,32 @@ pub struct AssetPage {
 fn asset_filter(catalog: &Catalog, q: &AssetQuery) -> Result<(String, Vec<Value>)> {
     let mut where_sql = String::from("WHERE 1=1");
     let mut args: Vec<Value> = Vec::new();
-    if let Some(t) = &q.text_like {
-        where_sql
-            .push_str(" AND (icatalog_contains_ci(name, ?) OR icatalog_contains_ci(path, ?) OR ");
-        where_sql.push_str(&catalog.description_match_sql()?);
+    if !q.ranked.is_empty() || q.text_like.is_some() {
+        where_sql.push_str(" AND (");
+        if !q.ranked.is_empty() {
+            let mut seen = std::collections::HashSet::new();
+            if q.ranked.len() > 100 || q.ranked.iter().any(|&id| id <= 0 || !seen.insert(id)) {
+                return Err(crate::CatalogError::InvalidQuery(
+                    "ranked search requires at most 100 distinct positive asset IDs",
+                ));
+            }
+            // Only decimal i64 literals. Leave SQLite's bound variables for
+            // large multi-Collection and device selections.
+            let ids = q.ranked.iter().map(i64::to_string).collect::<Vec<_>>();
+            where_sql.push_str(&format!("asset.id IN ({})", ids.join(",")));
+            if q.text_like.is_some() {
+                where_sql.push_str(" OR ");
+            }
+        }
+        if let Some(t) = &q.text_like {
+            where_sql
+                .push_str("icatalog_contains_ci(name, ?) OR icatalog_contains_ci(path, ?) OR ");
+            where_sql.push_str(&catalog.description_match_sql()?);
+            args.push(Value::Text(t.clone()));
+            args.push(Value::Text(t.clone()));
+            args.push(Value::Text(t.clone()));
+        }
         where_sql.push(')');
-        args.push(Value::Text(t.clone()));
-        args.push(Value::Text(t.clone()));
-        args.push(Value::Text(t.clone()));
     }
     if let Some(t) = &q.description_like {
         where_sql.push_str(" AND ");
@@ -187,7 +209,15 @@ const ASSET_COLUMNS: &str = "id, uid, folder_id, path, path_raw, name, name_raw,
 
 fn asset_select(catalog: &Catalog, q: &AssetQuery, columns: &str) -> Result<(String, Vec<Value>)> {
     let (where_sql, mut args) = asset_filter(catalog, q)?;
-    let mut sql = format!("SELECT {columns} FROM asset {where_sql} ORDER BY id");
+    let mut sql = format!("SELECT {columns} FROM asset {where_sql} ORDER BY ");
+    if !q.ranked.is_empty() {
+        sql.push_str("CASE asset.id");
+        for (rank, id) in q.ranked.iter().enumerate() {
+            sql.push_str(&format!(" WHEN {id} THEN {rank}"));
+        }
+        sql.push_str(&format!(" ELSE {} END, ", q.ranked.len()));
+    }
+    sql.push_str("asset.id");
     let limit = q.limit.filter(|n| *n >= 0);
     let offset = q.offset.filter(|o| *o > 0);
     match (limit, offset) {
@@ -210,6 +240,36 @@ fn asset_select(catalog: &Catalog, q: &AssetQuery, columns: &str) -> Result<(Str
 }
 
 impl Catalog {
+    /// Stream current embedding identities for matching assets before paging.
+    /// Callers ranking a scope omit `text_like` and `ranked` from this query.
+    pub fn visit_embedding_keys(
+        &self,
+        q: &AssetQuery,
+        model: &str,
+        mut visit: impl FnMut(i64, &[u8; 32]),
+    ) -> Result<()> {
+        if self.schema_version()? < 13 {
+            return Ok(());
+        }
+        let (where_sql, mut args) = asset_filter(self, q)?;
+        args.push(Value::Text(model.to_owned()));
+        let sql = format!(
+            "SELECT asset.id, e.checksum {} {where_sql} AND asset.id > 0 AND e.model=?",
+            crate::embedding::CURRENT
+        );
+        let mut stmt = self.connection().prepare(&sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
+        while let Some(row) = rows.next()? {
+            let Ok(bytes) = row.get_ref(1)?.as_blob() else {
+                continue;
+            };
+            if let Ok(key) = bytes.try_into() {
+                visit(row.get(0)?, key);
+            }
+        }
+        Ok(())
+    }
+
     /// Count assets matching the same predicates as [`Self::query_assets`].
     /// The query's row limit and offset do not affect this count.
     pub fn count_assets(&self, q: &AssetQuery) -> Result<i64> {
@@ -222,7 +282,7 @@ impl Catalog {
             })?)
     }
 
-    /// Return at most 512 assets from a stable id-ordered query window.
+    /// Return at most 512 assets from a stable query window in result order.
     /// The explicit offset and limit replace any paging fields in `q`.
     pub fn query_assets_page(&self, q: &AssetQuery, offset: i64, limit: i64) -> Result<AssetPage> {
         if offset < 0 || !(1..=512).contains(&limit) {
@@ -258,7 +318,7 @@ impl Catalog {
         })
     }
 
-    /// List assets matching all set filters, ordered by id.
+    /// List matching assets, ranked IDs first and remaining matches by ID.
     pub fn query_assets(&self, q: &AssetQuery) -> Result<Vec<Asset>> {
         let (sql, args) = asset_select(self, q, ASSET_COLUMNS)?;
         let mut stmt = self.connection().prepare(&sql)?;
@@ -397,6 +457,127 @@ mod tests {
     fn no_filters_returns_all_ordered() {
         let (c, i) = setup();
         assert_eq!(ids(c.query_assets(&AssetQuery::default()).unwrap()), i);
+    }
+
+    #[test]
+    fn ranked_search_combines_literal_matches_before_paging_and_respects_scope() {
+        let (c, i) = setup();
+        let mut q = AssetQuery {
+            ranked: vec![i[2], i[1]],
+            ..Default::default()
+        };
+        assert_eq!(ids(c.query_assets(&q).unwrap()), vec![i[2], i[1]]);
+        q.text_like = Some("pics".into());
+        assert_eq!(ids(c.query_assets(&q).unwrap()), vec![i[2], i[1], i[0]]);
+        q.limit = Some(1);
+        q.offset = Some(1);
+        assert_eq!(ids(c.query_assets(&q).unwrap()), vec![i[1]]);
+        assert_eq!(c.count_assets(&q).unwrap(), 3);
+        let album = c.insert_collection("subset").unwrap();
+        for id in [i[0], i[2]] {
+            c.add_to_collection(album, id).unwrap();
+        }
+        q.collection_ids = Some(vec![album]);
+        let first = c.query_assets_page(&q, 0, 1).unwrap();
+        assert_eq!(first.total, 2);
+        assert_eq!(ids(first.assets), vec![i[2]]);
+        assert_eq!(
+            ids(c.query_assets_page(&q, 1, 1).unwrap().assets),
+            vec![i[0]]
+        );
+        c.set_annotation(&ann(i[0], 5, 1)).unwrap();
+        q.min_rating = Some(4);
+        assert_eq!(
+            ids(c.query_assets_page(&q, 0, 1).unwrap().assets),
+            vec![i[0]]
+        );
+    }
+
+    #[test]
+    fn ranked_search_validates_ids_and_preserves_large_collection_selections() {
+        let (c, i) = setup();
+        for ranked in [vec![0], vec![-1], vec![i[0], i[0]], (1..=101).collect()] {
+            let q = AssetQuery {
+                ranked,
+                ..Default::default()
+            };
+            assert!(matches!(
+                c.count_assets(&q),
+                Err(crate::CatalogError::InvalidQuery(_))
+            ));
+        }
+        let album = c.insert_collection("subset").unwrap();
+        c.add_to_collection(album, i[0]).unwrap();
+        let q = AssetQuery {
+            collection_ids: Some(vec![album; 32_000]),
+            ranked: (1..=100).collect(),
+            text_like: Some("none".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            ids(c.query_assets_page(&q, 0, 1).unwrap().assets),
+            vec![i[0]]
+        );
+    }
+
+    #[test]
+    fn search_streams_matching_current_embeddings_before_paging() {
+        let (c, i) = setup();
+        let hash = "ab".repeat(32);
+        c.store_preview_blob(&hash, None).unwrap();
+        for &id in &i {
+            let mut a = c.asset(id).unwrap().unwrap();
+            a.content_hash = Some(format!("source-{id}"));
+            c.update_asset(&a).unwrap();
+            c.store_preview(&crate::Preview {
+                asset_id: id,
+                hash: hash.clone(),
+                width: 1,
+                height: 1,
+                source_hash: format!("source-{id}"),
+            })
+            .unwrap();
+            let mut vector = [0.; crate::EMBEDDING_DIMENSIONS];
+            vector[0] = 1.;
+            c.store_embedding(
+                id,
+                &a.uid,
+                &format!("source-{id}"),
+                &hash,
+                "fixture",
+                &vector,
+            )
+            .unwrap();
+        }
+        c.connection()
+            .execute(
+                "UPDATE preview SET source_hash='stale' WHERE asset_id=?1",
+                [i[1]],
+            )
+            .unwrap();
+        let mut q = AssetQuery {
+            limit: Some(0),
+            offset: Some(10),
+            ..Default::default()
+        };
+        let visit = |q: &AssetQuery| {
+            let mut found = Vec::new();
+            c.visit_embedding_keys(q, "fixture", |id, _| {
+                found.push(id);
+            })
+            .unwrap();
+            found.sort_unstable();
+            found
+        };
+        assert_eq!(visit(&q), vec![i[0], i[2]]);
+        let album = c.insert_collection("subset").unwrap();
+        c.add_to_collection(album, i[0]).unwrap();
+        q.collection_id = Some(album);
+        assert_eq!(visit(&q), vec![i[0]]);
+        c.connection()
+            .execute_batch("PRAGMA foreign_keys=OFF; UPDATE preview SET hash='bad'")
+            .unwrap();
+        assert!(visit(&q).is_empty());
     }
 
     #[test]
@@ -731,6 +912,6 @@ mod tests {
         assert_eq!(s.keywords, 1);
         assert_eq!(s.thumbnails, 1);
         assert_eq!(s.generation, c.generation().unwrap());
-        assert_eq!(s.schema_version, 12);
+        assert_eq!(s.schema_version, 13);
     }
 }

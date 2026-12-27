@@ -26,6 +26,7 @@ const GUI: &[&str] = &[
     "craft-window",
 ];
 const MEDIA: &[&str] = &[
+    "ort",
     "resvg",
     "heifer",
     "craft-raw",

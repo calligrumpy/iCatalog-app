@@ -102,6 +102,53 @@ fn generated_text_is_searchable_before_paging_and_separate_from_annotations_and_
 }
 
 #[test]
+fn ranked_hits_and_current_description_matches_stay_in_the_smart_scope() {
+    let (c, d) = fixture();
+    c.store_description(1, &d).unwrap();
+    c.set_smart_rules(
+        2,
+        &SmartRules {
+            text: Some("one".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut query = AssetQuery {
+        ranked: vec![2],
+        text_like: Some("CAFÉ".into()),
+        ..Default::default()
+    };
+    let page = c.query_assets_page(&query, 0, 2).unwrap();
+    assert_eq!(page.total, 2);
+    assert_eq!(page.assets[0].id, 2);
+    assert_eq!(page.assets[1].id, 1);
+    query.collection_ids = Some(vec![2]);
+    assert_eq!(c.count_assets(&query).unwrap(), 1);
+    assert_eq!(c.query_assets(&query).unwrap()[0].id, 1);
+    let mut found = Vec::new();
+    let scope = AssetQuery {
+        collection_ids: Some(vec![2]),
+        ..Default::default()
+    };
+    let mut vector = [0.; icatalog_catalog::EMBEDDING_DIMENSIONS];
+    vector[0] = 1.;
+    c.store_embedding(
+        1,
+        &d.asset_uid,
+        &d.source_hash,
+        &d.preview_hash,
+        "fixture",
+        &vector,
+    )
+    .unwrap();
+    c.visit_embedding_keys(&scope, "fixture", |id, _| found.push(id))
+        .unwrap();
+    assert_eq!(found, [1]);
+    c.connection().execute("DELETE FROM preview", []).unwrap();
+    assert_eq!(c.count_assets(&query).unwrap(), 0);
+}
+
+#[test]
 fn old_results_cannot_be_found_or_saved_after_identity_or_pixels_change() {
     for change in [
         "UPDATE asset SET uid='replacement' WHERE id=1",

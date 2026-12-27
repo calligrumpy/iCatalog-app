@@ -2,7 +2,7 @@
 
 For setup and everyday use, start with [Using iCatalog sync](sync-user-guide.md). This document describes the protocol and recovery guarantees.
 
-D20 is implemented in HTTP protocol v2, including Collection edits requested in D44. Schema v7 introduced sync state; schema v8 adds Maximum Rating rules (D57), schema v9 adds grouped All/Any rules (D117), schema v10 adds Collection deletion tombstones (D125), and schema v11 adds ten color categories (D152). Schema v12 repairs oversized legacy Collection UIDs (D198) within the existing protocol limits. Update both peers before upgrading a catalogue. The server owns media-derived catalogue data; replicas upload ratings, labels, keywords and Collections, including revision-checked deletions. Catalogues and previews travel server to client. D18/D19 snapshot uploads and fingerprint sidecars are retired. Desktop check-on-open and durable conflict recovery are described below (D99); D162 adds incremental catalogue pulls for established replicas. D101 provides a native stored-preview viewer.
+D20 is implemented in HTTP protocol v2, including Collection edits requested in D44. Schema v7 introduced sync state; schema v8 adds Maximum Rating rules (D57), schema v9 adds grouped All/Any rules (D117), schema v10 adds Collection deletion tombstones (D125), and schema v11 adds ten color categories (D152). Schema v12 repairs oversized legacy Collection UIDs (D198) within the existing protocol limits. Schema v13 adds server-owned image embeddings (D240). Update both peers before upgrading a catalogue. The server owns media-derived catalogue data; replicas upload ratings, labels, keywords and Collections, including revision-checked deletions. Catalogues and previews travel server to client. D18/D19 snapshot uploads and fingerprint sidecars are retired. Desktop check-on-open and durable conflict recovery are described below (D99); D162 adds incremental catalogue pulls for established replicas. D101 provides a native stored-preview viewer.
 
 An interrupted local file operation (D146) must be recovered before a sync
 can replace that catalogue. On the machine that can access the originals, inspect
@@ -462,6 +462,12 @@ travel with regular catalogue pulls, including incremental pulls. Replicas
 can search and inspect text offline even when external JPEGs are absent.
 They cannot generate or upload descriptions. Model files stay outside the
 catalogue. [People](roadmap.md#image-analysis-follow-ons) remains proposed.
+
+The same ownership and transfer rules apply to image embeddings (D240).
+Indexing changes catalogue generation while preserving edit baselines.
+Full and incremental pulls include the vectors even for external previews.
+Replicas use the local text encoder to search. Allow for the added database
+size in snapshot limits and backup storage.
 
 The CLI `serve` session opens an existing on-disk catalogue without SQLite's create
 flag (D60). Missing paths fail without creating a replacement catalogue, including

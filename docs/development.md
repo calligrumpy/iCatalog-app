@@ -102,6 +102,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task test:scale`: opt-in 10,000-image workflow and 10,000-asset HTTP sync round trip; prints timings and needs localhost listener permission. Uses generated media in temporary directories; run separately from the normal gate.
 - `task cli:run -- <args>`: run the `icatalog` CLI, e.g. `task cli:run -- init my.sqlite` or `task cli:run -- collection my.sqlite list`.
 - `task cli:clone -- local.sqlite --url http://nas:8080`: initialise a new local replica from the server.
+- [Semantic search](#semantic-search) uses `task model:siglip2`, `task cli:semantic`, `task cli:find` and `task ui:descriptions`.
 - [Local image descriptions](#local-image-descriptions) use `task model:blip`, `task model:florence2` or `task model:smolvlm`, then `task cli:describe`, `task ui:descriptions` and `task benchmark:descriptions`.
 - `task cli:previews -- <catalogue> status|generate|remove|external|embed`: generate, remove and manage previews. Use `generate --assets 1,2` for a selection.
 - `task media:ptg-preview -- input.ptg new-output.png [export.png]`: extract a saved PTG canvas PNG to a new file and optionally compare an export; [format evidence](ptg-format.md).
@@ -236,7 +237,7 @@ task cli:run -- sync local.icatalog --url http://127.0.0.1:8080
 ```
 
 For separate machines, follow the [NAS listener and HTTPS instructions](sync-user-guide.md#2-start-the-service-on-the-server).
-Use compatible builds on both peers for protocol v2 and schema v12. A clone
+Use compatible builds on both peers for protocol v2 and schema v13. A clone
 establishes a baseline immediately. A [manual copy](sync-user-guide.md#4-alternative-copy-an-existing-server-catalogue-then-sync)
 needs an initial sync before editing. Pre-existing local changes survive in
 the backup and require manual re-entry.
@@ -311,7 +312,8 @@ The global flag protects originals while allowing catalogue edits.
 | `open` | `icatalog open photos.sqlite` | Validate an existing catalogue and print a summary; a missing file is an error |
 | `check-updates` | `icatalog check-updates` | Check published GitHub releases on request without a catalogue (D142); report release status with a releases link, or an error. No installation. |
 | `import` | `icatalog import photos.sqlite --path ~/Pictures --kind removable` | Build a source and folder tree from a directory of [supported media](media-support.md) (D21). Source kinds are `local`, `optical`, `removable` and `network`. Omit the kind to retain an existing one or default to local. `--recursive` accepts `true`/`1`/`yes` or `false`/`0`/`no` (default true). Other values fail before import (D79). Legacy catalogue import remains planned. |
-| `list` / `find` | `icatalog find photos.sqlite beach` | Browse and search. Name/path/description substring matching handles Unicode case variants such as `CAFÉ`/`café` (D83) |
+| `list` / `find` | `icatalog find photos.sqlite beach --show-scores` | Rank qualifying images with SigLIP 2 when available, then include literal matches. Use `--min-similarity 0.09` for stricter visual matching, `--text-only` for Unicode name/path/description substring matching (D83) or `--description-only` for saved descriptions alone. |
+| `semantic` | `icatalog semantic photos.icatalog index` | Save or update the visual index in the catalogue. Use `search --query "snowy peak"` for up to 20 qualifying visual matches alone. Search accepts `--min-similarity` and `--show-scores`. Requires the native `descriptions` feature (D239–D241). |
 | `update` | `icatalog update photos.sqlite` | Rescan folders containing catalogued files (D14). Add `--path /path/to/photos` for a recursive scan including new folders. An absent source root is reported `offline` and never marked missing (D21). A path is marked missing only after a `NotFound` probe; access errors are counted and preserve its prior state (D77). Unreadable files are counted/skipped; a catalogue write failure aborts and rolls back the rescan. A decodable replacement is required before its asset and thumbnail advance. Changed media refreshes or removes stored raw XMP without changing user edits (D80). |
 | `refresh` | `icatalog refresh photos.icatalog --id 3` | Check one original and update its metadata and grid thumbnail if needed (D144). |
 | `original` | `icatalog original photos.icatalog --id 3` | Print the path to an accessible original (D145). |
@@ -545,8 +547,8 @@ JSON groups use `{"all":[...]}` or `{"any":[...]}`. Leaves use `{"field":"keywor
 
 In the desktop's **New Collection…** modal, select **Smart Collection**. Choose **All (AND)** or **Any (OR)** for the root group, then use **Add Rule** to choose a field and value. **Add Group** nests another All/Any group. Remove unwanted rows or groups with their removal controls. The same field can appear more than once, for example Keyword is painting OR Keyword is drawing. New groups default to All. Older flat rules migrate to equivalent All groups. The editor preserves existing All/Any groups and nesting. The rule area scrolls while Name, preview, and actions remain outside it. A monochrome **sparkle icon** identifies Smart Collection rows and a **briefcase icon** identifies manual Collections (D116); tooltips and screen readers retain the Smart Collection type. Double-click a Smart Collection or right-click it and choose **Edit Rules…** to edit its name and rules together. **Save**, or Enter from Name, saves both atomically; Cancel/Escape dismisses without changes. Blank names disable Save, and validation or write failures preserve both inputs for retry. On macOS, double-click timing follows the system preference (D39), with a 500 ms fallback when unavailable. An already selected Smart Collection stays selected between the two clicks (D40). A single plain click deselects it after the double-click interval; new selections and modifier gestures stay immediate. Another pointer/keyboard/scroll action cancels a pending deselection. Double-click selects the targeted Smart Collection; normal Collections open Rename on double-click (D41), and dialogs cannot open during a pending command (D38). Rules use the normal background command worker with disabled pending controls and inline errors that preserve inputs for retry. Membership and counts update after import/update/annotation edits. Smart and manual collections can be selected together using the existing modifiers, and search further narrows the result. Smart rows accept no membership drops and are omitted from the asset membership-checkbox menu.
 
-Opening an older catalogue for writing normally upgrades it to [schema v12](schema.md#v12-legacy-collection-uids-d198).
-Smart rules originated in v6 and grouped rules in v9. Builds without v12 support
+Opening an older catalogue for writing normally upgrades it to [schema v13](schema.md#v13-image-embeddings-d240).
+Smart rules originated in v6 and grouped rules in v9. Builds without v13 support
 refuse upgraded catalogues. Update both server and clients before syncing.
 
 Create/Edit Rules shows a live count across the whole catalogue and a plain-language summary showing **AND**, **OR**, and parentheses for groups (D37/D117). Previews update after a short typing pause without saving or changing the catalogue; they ignore the current sidebar/search filter. Invalid rules show a preview error rather than zero matches. Long summaries scroll within the preview area. The CLI opens the catalogue read-only for `collection preview-smart`. It evaluates the supplied rules without saving them or migrating the file. No Collection name or ID is needed.
@@ -554,6 +556,115 @@ Create/Edit Rules shows a live count across the whole catalogue and a plain-lang
 **Minimum Rating** includes that rating and higher; **Maximum Rating** includes that rating and lower (D57). Either may stand alone. Within an All group, equal bounds select an exact rating. Legacy CLI field options reject a minimum above the maximum; grouped predicates are validated independently, so `Minimum Rating 4 OR Maximum Rating 2` is valid. A maximum of 0 matches unrated assets, including those without annotations. Remove the rule row to remove its restriction; a cleared rating row is incomplete until a value is chosen or the row is removed. CLI examples: `task cli:run -- collection my.sqlite preview-smart --max-rating 2` or `task cli:run -- collection my.sqlite set-rules --id SMART_ID --min-rating 2 --max-rating 4`. Both use the same stored rating displayed in the inspector. Ratings may be seeded from embedded XMP on import or assigned in iCatalog. For example, a photo rated 4 with no camera metadata matches a rating-only minimum of 4, but does not match a minimum of 5 or a combined camera rule such as Sony. For a rating-only collection, add only the desired rating rule rows. All requires every child to match; Any requires at least one child to match.
 
 Ratings (D56/D57) share five-star components across List, Details and the Minimum/Maximum Rating fields in Create/Edit Smart Collection. List stars remain read-only so row clicks/drags retain their existing behavior. In the editors, click a star to set 1–5; click the current star again or press Delete/Backspace while a star is focused to clear. Details clearing means unrated (0); clearing a rating rule leaves an incomplete row until it is filled or removed. Keys 0–5 set a value, arrows adjust within bounds, and Home/End select 0/5. An explicit bound of 0 remains distinct from no rule and survives save/reopen. Each star has a 24-point target and accessible name/value grouping; pending saves disable editing. Existing command/preview validation, persistence and cancellation paths are unchanged. Headless checks cover pointer/keyboard/clear/disabled behavior in both themes at 1×/1.5×/2×, all persisted asset ratings, optional/zero Smart rules, cancellation, live counts and existing write-failure guards. No Taskfile command/gate change.
+
+### Semantic search
+
+SigLIP 2 is the default image search model in the optional native
+`descriptions` build. The first build may download the CPU ONNX Runtime.
+Install the pinned 1.54 GB model once. Index a writable standalone or
+authoritative server catalogue on this machine. Skip preview generation
+if current previews are already available.
+
+```sh
+task model:siglip2
+task cli:previews -- photos.icatalog generate
+task cli:semantic -- photos.icatalog index
+task cli:find -- photos.icatalog "woman in a space suit"
+task cli:find -- photos.icatalog "birds" --min-similarity 0.09 --show-scores
+task cli:semantic -- photos.icatalog search --query "woman in a space suit"
+task cli:semantic -- photos.icatalog search --query "birds" --min-similarity -1 --show-scores
+task cli:find -- photos.icatalog "holiday" --text-only
+task ui:descriptions -- photos.icatalog
+```
+
+In the desktop choose **Catalogue → Index images for search**, then submit
+your query in the search box. Indexing uses stored previews only. Cancel
+between images and rerun to resume, or rerun after adding images or updating
+previews. No caption model is needed. **Settings → Descriptions → Search
+image content with SigLIP 2** starts enabled. Turn it off for text only
+until you quit.
+
+Under **Settings → Descriptions → Image Search**, choose a minimum similarity.
+Each preset takes effect immediately. For **Custom**, enter a finite value
+from −1 to 1 and press Enter or **Apply**. **Reset to Balanced** restores
+the default. The desktop saves sensitivity on this computer across launches
+and catalogues. It updates the last submitted search using the existing
+scores and leaves draft text alone. No reindexing is required.
+
+In Grid and List, the bottom status bar shows when SigLIP 2 is searching,
+when it finds visual matches and when none meet the current minimum.
+If visual search fails, hover over the text-only message for details.
+Clearing the search removes its status.
+
+| Sensitivity | Minimum cosine score | When to use it |
+|---|---:|---|
+| Broad | 0.050 | Explore weaker matches or recover missing subjects |
+| Balanced (default) | 0.075 | Start here for general searches |
+| Strict | 0.090 | Reduce unrelated results |
+
+The score measures similarity. It cannot confirm that a subject is present.
+See the [study and false positives](siglip2-study.md#search-sensitivity).
+Select a result and look under **Search match** in Details to see the
+submitted query and primary match reason. Visual hits also show their
+score and minimum. Non-default sensitivity adds an optional field to
+`settings.json`. Older builds may warn about this setting. Reset to Balanced
+before switching back to an older build to remove the field.
+
+Search ranks up to 20 images meeting or exceeding the minimum within the
+selected scope. Remaining name, path and generated description matches
+follow once each, regardless of the minimum. An empty result is valid.
+CLI filters apply before ranking and `--limit` applies afterwards. Both
+`find` and `semantic search` default to 0.075 independently of the desktop.
+Use `--min-similarity` to override it for one invocation. A value of `-1`
+restores the previous nearest-20 behaviour. Omit the option for text-only
+and description-only searches. Use `--show-scores` to append the primary
+reason, score and minimum. Dashes mark literal hits without a qualifying
+visual rank. A visual hit that also matches text appears once as visual.
+
+Without the feature, model or usable index, ordinary search still finds
+text. Use the explicit
+`semantic` search command to diagnose model or index errors. Queries accept
+up to 4096 bytes and 64 tokens including the end marker.
+
+The [index](schema.md#v13-image-embeddings-d240) lives in the SQLite
+catalogue. Backups and sync pulls include it. Each indexed image adds
+3 KiB of vector data plus metadata and SQLite overhead. Removing a preview
+hides the search result but retains the vector, which can reveal information
+about the photo. Keep catalogue copies and backups private.
+
+**Upgrading an existing index.** Back up the catalogue and update all peers
+to builds supporting schema v13 before opening it. Ordinary CLI `find`
+can run the migration, which creates an empty table. The explicit
+`semantic search` command opens read-only.
+Run **Index images for search** once on the standalone or server catalogue
+with the old `index-*` directory still in the model directory. Indexing
+imports matching, verified `.vec` files and leaves the files untouched.
+It uses current previews to regenerate missing or invalid entries. The
+summary reports how many files it imported. Rerun after generating any
+missing previews.
+
+To inspect the stored rows, including stale entries, run
+
+```sh
+sqlite3 -readonly photos.icatalog 'SELECT model, count(*) AS images, sum(length(embedding)) AS vector_bytes FROM image_embedding GROUP BY model;'
+```
+
+Model files stay in `target/siglip2` by default. Set `ICATALOG_SIGLIP2_DIR`
+for setup, indexing and search to use another private location. Cleaning
+the build directory removes the default model cache and old index files.
+The saved SQLite index survives. After sync, clients need only the text
+model and tokenizer for search. Run `task model:siglip2` to install the
+complete pair.
+
+To replay the [120-query study](siglip2-study.md) after installing SigLIP 2
+and caching the [50 benchmark images](description-samples.md), run
+`cargo test --release -p icatalog-engine --features descriptions --test semantic -- --ignored`.
+The test uses a temporary catalogue, withholds filenames and originals from
+inference, checks resumption and verifies unfiltered ranks, Balanced
+retention, empty searches and multi-image queries. Add `--nocapture` after
+`--ignored` for the additional probe results and ranking differences.
+For the headless desktop workflow run
+`cargo test --release -p icatalog-ui --features descriptions real_siglip2_indexes_then_searches_on_the_desktop -- --ignored`.
 
 ### Local image descriptions
 
@@ -570,7 +681,8 @@ downloads missing files. Use the same directory override for setup and use.
 
 BLIP uses about 990 MB of temporary disk space to verify and read a private
 weights copy. Florence-2 and SmolVLM verify their weights in memory. The
-`descriptions` feature and `ui:descriptions` task enable all three models.
+`descriptions` feature and `ui:descriptions` task enable all three captioners
+and SigLIP 2 search.
 Generation runs offline and uses only verified, oriented stored previews.
 
 For model maintenance, edit [caption constants](../crates/icatalog-media/src/caption_model/constants.rs).
@@ -594,7 +706,7 @@ task ui:descriptions -- photos.icatalog
 
 Preview generation needs access to the originals. Skip that step if the
 catalogue already has current previews. Each launch starts with
-**SmolVLM-500M-Instruct**. In **Settings → Descriptions**, you can choose
+**SmolVLM-500M-Instruct** for captions. In **Settings → Descriptions**, you can choose
 **BLIP Base** for faster batches or **Florence-2 Base FT** for detailed
 captions. The choice applies across catalogues until you quit.
 Select one image in Grid or List. If it has no
@@ -679,7 +791,7 @@ and checks that rerunning generation performs zero writes. See the
 results and a review of the captions.
 
 For feature checks, run `cargo test -p icatalog-ui --features descriptions description_tests`.
-With the samples and all three models installed, run
+With the samples, SigLIP 2 and all three caption models installed, run
 `cargo test --release -p icatalog-ui --features descriptions description_tests::real_ -- --ignored --test-threads=1`
 to generate with each model, reopen the catalogue and search through the
 headless desktop widgets.
@@ -718,14 +830,14 @@ With a catalogue open, the native macOS and in-app menus use the same groups (D1
 | Menu | Actions |
 |---|---|
 | File | New…, Open…, Close. The in-app menu also includes Settings… |
-| Catalogue | Import… picks a folder. Update rescans folders containing catalogued files without recursing. Last scan result reopens the summary. Preview generation and removal apply to the entire catalogue. The optional descriptions build also offers Generate descriptions for all images. |
+| Catalogue | Import… picks a folder. Update rescans folders containing catalogued files without recursing. Last scan result reopens the summary. Preview generation and removal apply to the entire catalogue. The optional descriptions build also offers Index images for search and Generate descriptions for all images. |
 | Server | Connect to Server… creates a local replica. Sync… works with the open catalogue. |
 | View | Panels, Reset Layout |
 
 On Home and in an open catalogue, hovering over status bar text keeps the
 standard arrow cursor. You can still select and copy the text.
 
-The left panel holds a source-rooted folder tree grouped under device headers such as "This Mac" or a volume/share name (D21), with collapsible device sections; clicking a device name lists every asset on that device, plus an "Unassigned" entry; the centre has a full-width toolbar with the grid/list switch on the left and the search box (name/path/generated description, Enter or Search to apply, × to clear) on the right, above the thumbnails; selecting an asset shows its stored grid thumbnail, basic metadata (including the device and source it was imported from), EXIF and an **Annotations** section (rating 0–5, color category, keyword add/remove/clear) in the right panel. Each annotation click/save dispatches the `edit` command. The status bar shows non-scan command outcomes and the catalogue's file name at its right end (full path on hover). Import, Update, batch preview generation and description generation metrics appear in a dismissible card and can be reopened through Catalogue → Last scan result. A system alert announces completion when the window is in the background. Native desktop only; the wasm build is PLANNED.
+The left panel holds a source-rooted folder tree grouped under device headers such as "This Mac" or a volume/share name (D21), with collapsible device sections; clicking a device name lists every asset on that device, plus an "Unassigned" entry; the centre has a full-width toolbar with the grid/list switch on the left and the search box (indexed images, names, paths and generated descriptions, Enter or Search to apply, × to clear) on the right, above the thumbnails; selecting an asset shows its stored grid thumbnail, basic metadata (including the device and source it was imported from), EXIF and an **Annotations** section (rating 0–5, color category, keyword add/remove/clear) in the right panel. Each annotation click/save dispatches the `edit` command. The status bar shows non-scan command outcomes and the catalogue's file name at its right end (full path on hover). Import, Update, batch preview generation and description generation metrics appear in a dismissible card and can be reopened through Catalogue → Last scan result. A system alert announces completion when the window is in the background. Native desktop only; the wasm build is PLANNED.
 
 About (D142) shows the installed version on Home and in an open catalogue. Use **iCatalog → About iCatalog** on macOS or **Help → About** on Windows/Linux. **Check for Updates** contacts GitHub only when clicked, compares published releases for the installed stable or prerelease channel, and offers a releases link for manual download. The request runs on a worker with a timeout and response-size limit; it does not install an update.
 

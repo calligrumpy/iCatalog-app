@@ -1,5 +1,89 @@
 use super::*;
 
+pub(super) fn assert_search_footer(h: &Harness<'_, App>, label: &str) {
+    let message = h.query_by_label_contains(label).unwrap().rect();
+    let file = h.get_by_label("fixture.sqlite").rect();
+    assert!(
+        (message.center().y - file.center().y).abs() <= 2.0,
+        "{message:?} {file:?}"
+    );
+    assert!(message.right() <= file.left());
+    assert!(h.ctx.viewport_rect().contains_rect(message.union(file)));
+}
+
+#[test]
+fn search_status_shares_the_footer_without_shifting_grid_or_list() {
+    let fixture = Fixture::new();
+    for mode in [ViewMode::Grid, ViewMode::List] {
+        for (size, scale, theme) in [
+            ([800., 600.], 1., egui::Theme::Dark),
+            ([800., 600.], 1.5, egui::Theme::Light),
+            ([1100., 720.], 2., egui::Theme::Dark),
+        ] {
+            let mut h = fixture.harness_with_display(size, scale, theme);
+            let app = h.state_mut();
+            app.view_mode = mode;
+            app.protect_launch = true;
+            app.semantic_enabled = true;
+            app.search = "Red".into();
+            app.submit_search();
+            settle(&mut h);
+            let before = asset_rect(&h, "Red.bmp");
+            let file = h.get_by_label("fixture.sqlite").rect();
+            h.state_mut().semantic.running = true;
+            h.run_steps(4);
+            assert_search_footer(&h, "Searching with SigLIP 2");
+            assert_eq!(asset_rect(&h, "Red.bmp"), before);
+            assert!(h.query_by_label("Ready").is_none());
+
+            h.state_mut().status = "Opened catalogue.".into();
+            h.state_mut()
+                .finish_semantic_search(Err(icatalog_engine::EngineError::Unsupported(
+                    "Unavailable model ".repeat(50),
+                )));
+            settle(&mut h);
+            assert_search_footer(&h, "Text matches only");
+            let error = h
+                .query_by_label_contains("Text matches only")
+                .unwrap()
+                .rect();
+            let protected = h.get_by_label("Originals protected").rect();
+            assert!(h.get_by_label("Opened catalogue.").rect().right() <= error.left());
+            assert!(error.right() <= protected.left());
+            assert!(file.left() - protected.right() < 20.);
+            assert_eq!(asset_rect(&h, "Red.bmp"), before);
+            assert_eq!(h.get_by_label("fixture.sqlite").rect(), file);
+
+            h.get_by_label("Clear search").click();
+            settle(&mut h);
+            assert!(h.query_by_label_contains("Text matches only").is_none());
+            assert!(h.query_by_label("Opened catalogue.").is_some());
+        }
+    }
+}
+
+#[test]
+fn indexing_progress_takes_priority_over_search_status() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().semantic_enabled = true;
+    h.state_mut().search = "Red".into();
+    h.state_mut().submit_search();
+    settle(&mut h);
+    let app = h.state_mut();
+    app.finish_semantic_search(Err(icatalog_engine::EngineError::Unsupported(
+        "Model offline".into(),
+    )));
+    let (release, receiver) = std::sync::mpsc::channel();
+    app.worker = Some(worker::Worker::blocked_for_test(receiver));
+    app.scan_command = Some("semantic");
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Text matches only").is_none());
+    assert!(h.query_by_label("Cancel indexing").is_some());
+    release.send(()).unwrap();
+    settle(&mut h);
+}
+
 #[test]
 fn rating_refresh_keeps_the_submitted_query_and_the_search_draft() {
     for (prefix, count) in [("", 3), ("Photos/", 2)] {

@@ -1,0 +1,121 @@
+set	query	target	rank	target_cosine	first	first_cosine	second	third
+subject	astronaut	astronaut	1	0.106707	astronaut	0.106707	rocket	clock
+subject	camera	camera	1	0.085404	camera	0.085404	clock	cat
+subject	cat	cat	1	0.122770	cat	0.122770	horse	squirrel
+subject	clock	clock	1	0.069561	clock	0.069561	piano	bicycle
+subject	coffee	coffee	1	0.123741	coffee	0.123741	teapot	cat
+subject	horse	horse	1	0.134038	horse	0.134038	zebra	giraffe
+subject	stars	stars	1	0.107999	stars	0.107999	horse	rocket
+subject	rocket	rocket	1	0.123893	rocket	0.123893	lighthouse	astronaut
+subject	mountain	mountain	2	0.116969	volcano	0.118549	mountain	canyon
+subject	waterfall	waterfall	1	0.124541	waterfall	0.124541	fountain	canyon
+subject	desert	desert	1	0.126891	desert	0.126891	canyon	volcano
+subject	volcano	volcano	1	0.140530	volcano	0.140530	desert	pagoda
+subject	beach	beach	1	0.109955	beach	0.109955	flamingo	sailboat
+subject	forest	forest	1	0.107449	forest	0.107449	waterfall	mountain
+subject	canyon	canyon	1	0.138038	canyon	0.138038	waterfall	desert
+subject	iceberg	iceberg	1	0.136299	iceberg	0.136299	sailboat	volcano
+subject	rainbow	rainbow	1	0.136733	rainbow	0.136733	iceberg	clock
+subject	lighthouse	lighthouse	1	0.130729	lighthouse	0.130729	bridge	pagoda
+subject	castle	castle	1	0.132787	castle	0.132787	pagoda	church
+subject	bridge	bridge	1	0.128422	bridge	0.128422	iceberg	guitar
+subject	windmill	windmill	1	0.131521	windmill	0.131521	umbrella	sailboat
+subject	church	church	1	0.112606	church	0.112606	pagoda	mountain
+subject	skyscraper	skyscraper	1	0.131466	skyscraper	0.131466	pagoda	bridge
+subject	pagoda	pagoda	1	0.163328	pagoda	0.163328	castle	bridge
+subject	fountain	fountain	1	0.131413	fountain	0.131413	waterfall	bicycle
+subject	giraffe	giraffe	1	0.141285	giraffe	0.141285	zebra	elephant
+subject	elephant	elephant	1	0.128745	elephant	0.128745	giraffe	zebra
+subject	zebra	zebra	1	0.150191	zebra	0.150191	horse	giraffe
+subject	butterfly	butterfly	1	0.124879	butterfly	0.124879	cat	umbrella
+subject	eagle	eagle	1	0.133899	eagle	0.133899	owl	horse
+subject	owl	owl	1	0.125088	owl	0.125088	eagle	cat
+subject	squirrel	squirrel	1	0.137994	squirrel	0.137994	cat	owl
+subject	flamingo	flamingo	1	0.134962	flamingo	0.134962	giraffe	horse
+subject	panda	panda	1	0.136267	panda	0.136267	zebra	giraffe
+subject	bicycle	bicycle	1	0.114344	bicycle	0.114344	motorcycle	forest
+subject	motorcycle	motorcycle	1	0.106828	motorcycle	0.106828	bicycle	helicopter
+subject	train	train	1	0.114172	train	0.114172	bicycle	bridge
+subject	helicopter	helicopter	1	0.141987	helicopter	0.141987	rocket	sailboat
+subject	airplane	airplane	1	0.114416	airplane	0.114416	helicopter	sailboat
+subject	tractor	tractor	1	0.129995	tractor	0.129995	horse	train
+subject	sailboat	sailboat	1	0.152357	sailboat	0.152357	bridge	windmill
+subject	balloon	balloon	1	0.121864	balloon	0.121864	clock	umbrella
+subject	apple	apple	1	0.132674	apple	0.132674	clock	sailboat
+subject	teapot	teapot	1	0.155345	teapot	0.155345	clock	coffee
+subject	guitar	guitar	1	0.139120	guitar	0.139120	violin	piano
+subject	piano	piano	1	0.120280	piano	0.120280	violin	guitar
+subject	violin	violin	1	0.149385	violin	0.149385	guitar	piano
+subject	umbrella	umbrella	1	0.132883	umbrella	0.132883	bicycle	clock
+subject	scissors	scissors	1	0.146805	scissors	0.146805	helicopter	violin
+subject	chair	chair	1	0.118360	chair	0.118360	umbrella	scissors
+phrase	woman in a space suit	astronaut	1	0.147167	astronaut	0.147167	rocket	camera
+phrase	photographer with a tripod	camera	1	0.143353	camera	0.143353	bicycle	bridge
+phrase	pet with whiskers and green eyes	cat	1	0.140591	cat	0.140591	squirrel	zebra
+phrase	blurry timepiece	clock	1	0.135965	clock	0.135965	bicycle	violin
+phrase	hot drink on a saucer	coffee	1	0.125007	coffee	0.125007	apple	clock
+phrase	silhouette of an animal you can ride	horse	1	0.140684	horse	0.140684	giraffe	zebra
+phrase	distant galaxies in outer space	stars	1	0.139422	stars	0.139422	rocket	clock
+phrase	spacecraft on a launch pad	rocket	1	0.151698	rocket	0.151698	astronaut	sailboat
+phrase	peaks reflected in a lake	mountain	1	0.152208	mountain	0.152208	sailboat	volcano
+phrase	water tumbling down rocks	waterfall	1	0.144504	waterfall	0.144504	fountain	canyon
+phrase	dry tree in a sandy landscape	desert	1	0.172271	desert	0.172271	canyon	forest
+phrase	snowy peak that can erupt	volcano	1	0.140640	volcano	0.140640	iceberg	mountain
+phrase	people by the seaside	beach	1	0.134412	beach	0.134412	rainbow	flamingo
+phrase	path through the woods	forest	1	0.138147	forest	0.138147	waterfall	castle
+phrase	deep valley with layers of rock	canyon	1	0.121476	canyon	0.121476	waterfall	volcano
+phrase	floating arch of ice	iceberg	1	0.172073	iceberg	0.172073	fountain	mountain
+phrase	arc of colours in the sky	rainbow	1	0.107159	rainbow	0.107159	iceberg	volcano
+phrase	tower that guides ships	lighthouse	4	0.090892	pagoda	0.110378	bridge	skyscraper
+phrase	fairytale palace	castle	1	0.118942	castle	0.118942	pagoda	windmill
+phrase	san francisco bay crossing	bridge	1	0.154643	bridge	0.154643	bicycle	skyscraper
+phrase	building with rotating sails	windmill	2	0.084235	skyscraper	0.108164	windmill	sailboat
+phrase	place of worship with a steeple	church	1	0.079704	church	0.079704	pagoda	skyscraper
+phrase	modern high rise building	skyscraper	1	0.131181	skyscraper	0.131181	pagoda	bridge
+phrase	tiered asian tower	pagoda	1	0.176766	pagoda	0.176766	skyscraper	lighthouse
+phrase	decorative water feature	fountain	1	0.103910	fountain	0.103910	waterfall	sailboat
+phrase	spotted animal with a very long neck	giraffe	1	0.129024	giraffe	0.129024	zebra	horse
+phrase	large animal with a trunk	elephant	1	0.130434	elephant	0.130434	giraffe	zebra
+phrase	black and white striped animal	zebra	1	0.145268	zebra	0.145268	cat	violin
+phrase	insect with colourful wings	butterfly	1	0.089359	butterfly	0.089359	helicopter	owl
+phrase	bird of prey with a white head	eagle	1	0.108453	eagle	0.108453	owl	zebra
+phrase	nocturnal bird with big eyes	owl	1	0.089084	owl	0.089084	cat	squirrel
+phrase	rodent with a bushy tail	squirrel	1	0.117323	squirrel	0.117323	cat	zebra
+phrase	pink birds on long legs	flamingo	1	0.121149	flamingo	0.121149	butterfly	camera
+phrase	black and white bear	panda	1	0.099273	panda	0.099273	zebra	butterfly
+phrase	two wheels and pedals	bicycle	1	0.094446	bicycle	0.094446	motorcycle	helicopter
+phrase	harley davidson	motorcycle	1	0.131166	motorcycle	0.131166	bicycle	eagle
+phrase	steam locomotive	train	1	0.123866	train	0.123866	castle	windmill
+phrase	aircraft with rotor blades	helicopter	1	0.116812	helicopter	0.116812	airplane	rocket
+phrase	passenger jet in the sky	airplane	1	0.115075	airplane	0.115075	helicopter	clock
+phrase	agricultural machinery	tractor	1	0.101613	tractor	0.101613	helicopter	windmill
+phrase	wind powered vessel	sailboat	1	0.104499	sailboat	0.104499	windmill	iceberg
+phrase	hot air festival	balloon	1	0.140483	balloon	0.140483	helicopter	camera
+phrase	red fruit on a plate	apple	1	0.120582	apple	0.120582	clock	coffee
+phrase	vessel with a spout and lid	teapot	1	0.143873	teapot	0.143873	clock	canyon
+phrase	six string instrument	guitar	1	0.126313	guitar	0.126313	violin	piano
+phrase	musical instrument with black and white keys	piano	2	0.088769	violin	0.103549	piano	guitar
+phrase	bowed string instrument	violin	1	0.128574	violin	0.128574	guitar	piano
+phrase	something to keep the rain off	umbrella	1	0.091982	umbrella	0.091982	rainbow	bicycle
+phrase	tool for cutting paper	scissors	1	0.108394	scissors	0.108394	clock	umbrella
+phrase	ornate furniture for sitting	chair	1	0.091095	chair	0.091095	piano	teapot
+language	chat aux yeux verts	cat	1	0.118880	cat	0.118880	clock	butterfly
+language	tasse de café	coffee	1	0.121202	coffee	0.121202	clock	teapot
+language	photographe	camera	1	0.127849	camera	0.127849	beach	clock
+language	schloss	castle	1	0.157409	castle	0.157409	pagoda	train
+language	schmetterling	butterfly	1	0.120602	butterfly	0.120602	castle	clock
+language	dampflokomotive	train	1	0.132518	train	0.132518	castle	clock
+language	faro junto al mar	lighthouse	1	0.102416	lighthouse	0.102416	beach	bridge
+language	manzana roja	apple	1	0.114063	apple	0.114063	clock	horse
+language	傘	umbrella	1	0.123394	umbrella	0.123394	clock	camera
+language	自転車	bicycle	1	0.062628	bicycle	0.062628	umbrella	motorcycle
+control	pizza	-	-	-	clock	0.042292	bicycle	cat
+control	snowman	-	-	-	iceberg	0.051433	clock	airplane
+control	tennis racket	-	-	-	clock	0.056162	umbrella	scissors
+control	dolphin	-	-	-	iceberg	0.054578	fountain	beach
+control	wedding cake	-	-	-	sailboat	0.025939	fountain	canyon
+control	laptop	-	-	-	sailboat	0.044783	skyscraper	clock
+control	fire engine	-	-	-	helicopter	0.073653	bicycle	train
+control	penguin	-	-	-	iceberg	0.070648	giraffe	camera
+control	strawberry	-	-	-	apple	0.073969	horse	teapot
+control	toothbrush	-	-	-	panda	0.051051	clock	scissors

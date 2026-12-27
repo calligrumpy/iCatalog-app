@@ -102,12 +102,14 @@ L0  ivc                (standalone legacy parser, no application dependants)
 The engine owns the session `Context` and a static registry of commands
 keyed by ID (D12). Commands validate string-keyed `Params` and return a
 [typed outcome](../crates/icatalog-engine/src/command.rs) or an error. The
-`Outcome` variants are `Text`, `Table`, `Sync`, `Preview` and `PreviewGeneration`.
+`Outcome` variants are `Text`, `Table`, `Sync`, `Preview`, `PreviewGeneration` and `Semantic`.
 The desktop consumes structured results directly and the CLI renders text.
 `dispatch` normally runs each engine command in a [SQLite transaction](schema.md#2-migrations-philosophy)
 and rolls back uncommitted SQL writes on error, panic or failed commit (D23).
 Resumable description generation snapshots the selection and commits each
 verified result in its own transaction (D163).
+Semantic indexing and search also keep inference outside SQLite transactions.
+The final scoped lookup in `find` runs in one read snapshot (D239).
 Originals may already have moved. Journal cleanup runs after commit and can
 report an error even when the catalogue and files are already in place.
 [Inspect pending operations](development.md#organise-originals-on-disk-d146) before retrying.
@@ -274,7 +276,9 @@ The UI-only `fieldset::show` component (D48) groups related controls with inset 
 The shared `footer::show` component (D173) draws the bottom panel and sets
 the hover cursor after the screen draws its content. Home shows the footer
 only for messages or warnings. The catalogue always shows it and owns its
-progress, sync controls and file details.
+progress, sync controls and file details. Grid and List share the same
+footer for semantic search feedback (D243). The browser toolbar keeps
+its height when a search starts or completes.
 
 App modal headings use the UI-only `dialog::header` component (D50): the title and a right-aligned, accessible X button. Collection and sync shells merge its click with their existing Cancel/Close signal; pending writes/transfers disable the button. Dismissal does not dispatch a command or cancel a running worker. Native picker controls are unchanged.
 
@@ -322,7 +326,7 @@ Schema v7 introduced revision, replica and preview tables (D20/D44). Catalogue t
 
 Preview byte decoding/hashing stays in `icatalog-media`; the engine's shared `previews` module manages embedded/external files and verification, and the `previews` command generates, removes and converts stored previews. Generation uses the imported asset format to select the shared adapter, distinguishing raster TIFF decoding from RAW preview extraction/basic conversion because TIFF signatures alone do not distinguish them. Sync calls that same storage seam to serve/cache referenced previews using GET only.
 
-D57 keeps the v2 envelope and legacy records intact, adding Collection kind 3 only for rules with a maximum; new readers still decode kind 2 baselines with no maximum. Older readers reject kind 3 before applying a batch, preserving the client draft. D117 adds grouped Collection kind 4 and schema v9; D125 adds deletion kind 5 and schema v10. D152 adds ten colour categories in schema v11. D198 repairs oversized legacy Collection UIDs in schema v12. Server and clients need v12 support to exchange current catalogues, even though the protocol remains v2.
+D57 keeps the v2 envelope and legacy records intact, adding Collection kind 3 only for rules with a maximum; new readers still decode kind 2 baselines with no maximum. Older readers reject kind 3 before applying a batch, preserving the client draft. D117 adds grouped Collection kind 4 and schema v9; D125 adds deletion kind 5 and schema v10. D152 adds ten colour categories in schema v11. D198 repairs oversized legacy Collection UIDs in schema v12. D240 adds image embeddings in schema v13. Server and clients need v13 support to exchange current catalogues, even though the protocol remains v2.
 
 The native viewer reads stored previews (D101). Established replicas support
 annotation and Collection edits. Media generation and removal run on the
@@ -451,6 +455,46 @@ Picker results carry typed intent and are applied only while the originating
 interaction remains valid. Existing engine command dispatch and annotation/replica
 permissions remain authoritative. egui/eframe and kittest remain at 0.37 with the
 existing pinned egui/winit patches; no media dependency revision changes.
+
+### Semantic search (D239)
+
+The native `descriptions` build uses Immich's SigLIP 2 Base export in
+`icatalog-media`. Rust `ort` loads each pinned ONNX graph from verified
+in-memory bytes. The image encoder uses the full oriented preview resized
+to 224 × 224 RGB. The text encoder lowercases, removes ASCII punctuation,
+collapses whitespace and pads to 64 tokens. Both return unit vectors.
+One text encoder stays warm across submitted searches in a process.
+
+`semantic index` snapshots the same bounded asset identities as caption
+generation. It checks the source hash and format-specific generator marker
+and skips current [SQLite embeddings](schema.md#v13-image-embeddings-d240).
+It can import an old D239 file when the catalogue, model, preview digest,
+file checksum and vector validation agree. Otherwise it reads a verified
+JPEG and releases the reader for inference. Under a writer reservation
+it rechecks the open file, catalogue, asset UID, source and preview before
+committing each result. Cancellation retains completed rows. Only standalone
+and server catalogues can index. Replicas receive the rows through sync.
+
+`semantic search` and default `find` stream up to one million current
+vectors from SQLite and score by dot product. Searches need the text
+encoder and tokenizer, with no access to originals or preview files.
+On desktop a background command returns scores keyed by asset ID and
+embedding checksum. Submitting another search or clearing it discards any
+late result. Scope and sensitivity changes reuse the scores, even when
+the current cutoff rejects every image. Within the same snapshot as paging, the engine
+checks the catalogue ID and joins current source and preview references.
+It compares unrounded scores to the inclusive minimum (D241), then keeps
+up to 20 qualifying images in scope, breaking ties by ascending asset ID.
+`AssetQuery` preserves that order and adds remaining literal hits by ID
+before counting and paging. An empty visual-only result bypasses the asset
+query because an empty ID list alone would select all assets. A fresh
+search is needed for newly indexed previews.
+
+The desktop saves non-default sensitivity in the optional `image_search`
+field of `settings.json` using the same lock and merge as appearance and
+originals protection. Details displays the reason and any qualifying score
+from the last successfully loaded page. CLI overrides last one invocation.
+See [setup and limitations](development.md#semantic-search).
 
 ### Local descriptions (D161/D163/D164/D165)
 

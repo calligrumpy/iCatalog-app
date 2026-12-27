@@ -19,6 +19,8 @@ pub mod procreate;
 pub mod ptg;
 pub mod reb;
 #[cfg(all(feature = "descriptions", not(target_arch = "wasm32")))]
+pub mod siglip2;
+#[cfg(all(feature = "descriptions", not(target_arch = "wasm32")))]
 pub mod smolvlm;
 mod zip_preview;
 pub use extensions::{is_raw_extension, supported_extension};

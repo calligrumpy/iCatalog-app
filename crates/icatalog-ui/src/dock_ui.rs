@@ -18,6 +18,7 @@ impl App {
             }
             menu.reset_layout.set_enabled(enabled);
             menu.describe.set_enabled(self.can_describe());
+            menu.index_images.set_enabled(self.can_describe());
         }
     }
 

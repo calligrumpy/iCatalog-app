@@ -137,7 +137,7 @@ impl ModelFile {
         self.copy_verified(path, io::sink())
     }
 
-    fn copy_verified(&self, path: &Path, mut output: impl Write) -> io::Result<()> {
+    pub(crate) fn copy_verified(&self, path: &Path, mut output: impl Write) -> io::Result<()> {
         let metadata = path.symlink_metadata()?;
         if !metadata.is_file() || metadata.len() != self.size {
             return Err(io::Error::new(

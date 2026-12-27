@@ -118,6 +118,21 @@ tasks:
     cmds:
       - cargo run --release -p icatalog-media --features descriptions --example fetch_blip -- florence2
 
+  model:siglip2:
+    desc: Download and verify SigLIP 2 for local visual search
+    cmds:
+      - cargo run --release -p icatalog-media --features descriptions --example fetch_blip -- siglip2
+
+  cli:semantic:
+    desc: Index verified previews or search with SigLIP 2 (e.g. -- photos.icatalog index)
+    cmds:
+      - cargo run -q --release -p icatalog-cli --features descriptions -- semantic {{.CLI_ARGS}}
+
+  cli:find:
+    desc: Rank indexed images with SigLIP 2 and include literal matches
+    cmds:
+      - cargo run -q --release -p icatalog-cli --features descriptions -- find {{.CLI_ARGS}}
+
   model:smolvlm:
     desc: Download and verify SmolVLM-500M-Instruct (default) for local descriptions
     cmds:
@@ -134,7 +149,7 @@ tasks:
       - cargo run --release -p icatalog-engine --features descriptions --example benchmark_descriptions -- {{.CLI_ARGS}}
 
   ui:descriptions:
-    desc: Run the native desktop with SmolVLM (default), BLIP and Florence-2 generation enabled
+    desc: Run the native desktop with SigLIP 2 search and local caption generation
     cmds:
       - cargo run --release -p icatalog-ui --features descriptions -- {{.CLI_ARGS}}
 

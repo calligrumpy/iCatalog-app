@@ -25,11 +25,12 @@ pub fn dispatch(ctx: &mut Context, id: &str, params: &Params) -> Result<Outcome>
     let read_only = matches!(
         id,
         "open" | "status" | "list" | "find" | "preview" | "original"
-    ) || (id == "collection"
-        && matches!(
-            params.get("action"),
-            Some("list" | "rules" | "show" | "preview-smart")
-        ))
+    ) || (id == "semantic" && params.get("action") == Some("search"))
+        || (id == "collection"
+            && matches!(
+                params.get("action"),
+                Some("list" | "rules" | "show" | "preview-smart")
+            ))
         || (id == "describe" && params.get("action") == Some("show"))
         || (id == "previews" && params.get("action") == Some("status"))
         || (id == "source" && matches!(params.get("action"), Some("list" | "show")))
@@ -46,7 +47,9 @@ pub fn dispatch(ctx: &mut Context, id: &str, params: &Params) -> Result<Outcome>
     }
     // Inference must release the SQLite reader between the selection snapshot
     // and the individual, independently resumable commits.
-    if id == "describe" && params.get("action") == Some("generate") {
+    if matches!(id, "semantic" | "find")
+        || (id == "describe" && params.get("action") == Some("generate"))
+    {
         return cmd.run(ctx, params);
     }
     let writes_media = media_operation::writes_media(id, params);

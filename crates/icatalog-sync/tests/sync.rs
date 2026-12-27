@@ -4002,12 +4002,8 @@ fn clone_downloads_a_ready_replica_and_the_first_edit_is_uploaded() {
     assert!(temp_files(&dir).is_empty());
 }
 
-#[test]
-fn generated_descriptions_follow_catalogue_pulls_and_leave_annotation_edits_independent() {
-    use icatalog_catalog::{AssetQuery, Description};
-
-    let dir = temp_dir("descriptions");
-    let server = make_catalogue(&dir, "server.sqlite", "descriptions", 0);
+fn server_with_external_preview(dir: &Path, id: &str) -> (PathBuf, Context) {
+    let server = make_catalogue(dir, "server.sqlite", id, 0);
     let media = dir.join("media");
     std::fs::create_dir(&media).unwrap();
     std::fs::write(media.join("generated.bmp"), bmp()).unwrap();
@@ -4015,6 +4011,82 @@ fn generated_descriptions_follow_catalogue_pulls_and_leave_annotation_edits_inde
     command(&mut nas, "import", &[("path", media.to_str().unwrap())]);
     command(&mut nas, "previews", &[("action", "external")]);
     command(&mut nas, "previews", &[("action", "generate")]);
+    (server, nas)
+}
+
+#[test]
+fn embeddings_follow_clone_and_incremental_pull_without_external_preview_bytes() {
+    use icatalog_catalog::EMBEDDING_DIMENSIONS;
+
+    const MODEL: &str = "fixture-v1";
+    let dir = temp_dir("embeddings");
+    let (server, nas) = server_with_external_preview(&dir, "embeddings");
+    let uid = nas.catalog().asset(1).unwrap().unwrap().uid;
+    let preview = nas.catalog().preview(1).unwrap().unwrap();
+    let store = |ctx: &Context, vector: &[f32]| {
+        ctx.catalog()
+            .store_embedding(1, &uid, &preview.source_hash, &preview.hash, MODEL, vector)
+    };
+    let check = |ctx: &Context, expected: &[f32]| {
+        let mut count = 0;
+        ctx.catalog()
+            .visit_embeddings(MODEL, |id, _, vector| {
+                assert_eq!(id, 1);
+                assert_eq!(vector, expected);
+                count += 1;
+                true
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+    };
+    let mut original = [0.0; EMBEDDING_DIMENSIONS];
+    original[0] = 1.0;
+    let mut changed = [0.0; EMBEDDING_DIMENSIONS];
+    changed[1] = 1.0;
+    assert!(store(&nas, &original).unwrap());
+    let url = format!("http://127.0.0.1:{}", start_server(server));
+    let client_dir = dir.join("client");
+    std::fs::create_dir(&client_dir).unwrap();
+    let mut client = Context::for_destination(client_dir.join("client.sqlite")).unwrap();
+    icatalog_sync::clone_catalogue(&mut client, &UreqTransport::new(), &url).unwrap();
+    check(&client, &original);
+    let (_, baseline) = client.catalog().replica_base().unwrap().unwrap();
+    assert!(store(&client, &changed).is_err());
+    assert!(!store(&nas, &original).unwrap());
+    assert_eq!(sync(&mut client, &url).action, SyncAction::UpToDate);
+
+    assert!(store(&nas, &changed).unwrap());
+    let report = sync(&mut client, &url);
+    assert!(matches!(report.action, SyncAction::Pulled { .. }));
+    assert!(report.incremental);
+    assert_eq!(report.sent_bytes, 0);
+    let (_, updated_baseline) = client.catalog().replica_base().unwrap().unwrap();
+    assert_eq!(updated_baseline, baseline);
+    check(
+        &Context::open_read_only(report.backup.unwrap()).unwrap(),
+        &original,
+    );
+    let offline = Context::open_read_only(client.path()).unwrap();
+    assert!(
+        icatalog_engine::previews::read(offline.catalog(), offline.path(), &preview.hash)
+            .unwrap()
+            .is_none()
+    );
+    check(&offline, &changed);
+    drop(offline);
+
+    command(&mut client, "edit", &[("id", "1"), ("rating", "5")]);
+    assert_eq!(sync(&mut client, &url).action, SyncAction::Pushed);
+    check(&nas, &changed);
+    check(&client, &changed);
+}
+
+#[test]
+fn generated_descriptions_follow_catalogue_pulls_and_leave_annotation_edits_independent() {
+    use icatalog_catalog::{AssetQuery, Description};
+
+    let dir = temp_dir("descriptions");
+    let (server, nas) = server_with_external_preview(&dir, "descriptions");
     nas.catalog()
         .connection()
         .execute(

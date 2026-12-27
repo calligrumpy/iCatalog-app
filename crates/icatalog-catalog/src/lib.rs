@@ -11,7 +11,9 @@ pub use annotation::AnnotationSelection;
 mod category;
 pub use category::{category_name, CATEGORY_NAMES, MAX_LABEL};
 mod description;
+mod embedding;
 pub use description::Description;
+pub use embedding::EMBEDDING_DIMENSIONS;
 mod folder;
 mod metadata;
 mod model;
@@ -59,6 +61,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("v10.sql"),
     include_str!("v11.sql"),
     include_str!("v12.sql"),
+    include_str!("v13.sql"),
 ];
 
 /// Errors from opening, migrating or querying a catalogue.
@@ -737,6 +740,111 @@ mod tests {
     }
 
     #[test]
+    fn v13_trigger_collision_rolls_back_then_retries_without_losing_edits() {
+        let mut c = Catalog {
+            conn: legacy_collection(11, "upgrade"),
+        };
+        // Let v12 commit, then fail midway through the v13 DDL.
+        c.conn
+            .execute_batch(
+                "INSERT INTO annotation(asset_id,rating) VALUES(1,4);
+                 CREATE TRIGGER image_embedding_generation_update AFTER UPDATE ON asset
+                 BEGIN SELECT 1; END;",
+            )
+            .unwrap();
+        c.set_replica_base(4, b"baseline").unwrap();
+        let annotations = c.annotation_states().unwrap();
+        let collections = c.collection_states().unwrap();
+        let before = c.generation().unwrap().unwrap();
+        assert!(migrate(&mut c.conn)
+            .unwrap_err()
+            .to_string()
+            .contains("image_embedding_generation_update"));
+        assert_eq!(c.schema_version().unwrap(), 12);
+        let (version, tables): (i64, i64) = c
+            .conn
+            .query_row(
+                "SELECT schema_version,
+                  (SELECT count(*) FROM sqlite_schema WHERE name='image_embedding')
+                 FROM catalogue",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((version, tables), (12, 0));
+        assert_eq!(c.generation().unwrap(), Some(before + 1));
+
+        c.conn
+            .execute("DROP TRIGGER image_embedding_generation_update", [])
+            .unwrap();
+        let c = Catalog::from_conn(c.conn, true).unwrap();
+        assert_eq!(c.schema_version().unwrap(), 13);
+        assert_eq!(c.generation().unwrap(), Some(before + 2));
+        let reopened = Catalog::from_conn(c.conn, true).unwrap();
+        assert_eq!(reopened.generation().unwrap(), Some(before + 2));
+        assert_eq!(reopened.annotation_states().unwrap(), annotations);
+        assert_eq!(reopened.collection_states().unwrap(), collections);
+        assert_eq!(
+            reopened.replica_base().unwrap(),
+            Some((4, b"baseline".to_vec()))
+        );
+    }
+
+    #[test]
+    fn v13_embedding_constraints_and_transactional_generation() {
+        let c = Catalog::from_conn(legacy_collection(11, "vectors"), true).unwrap();
+        let annotations = c.annotation_states().unwrap();
+        let before = c.generation().unwrap().unwrap();
+        let insert = "INSERT INTO image_embedding VALUES(
+            1,'stable','source',lower(hex(zeroblob(32))),'model',zeroblob(3072),zeroblob(32))";
+        c.conn.execute(insert, []).unwrap();
+        assert_eq!(c.generation().unwrap(), Some(before + 1));
+        for invalid in [
+            "asset_id=2",
+            "asset_uid=''",
+            "source_hash=hex(zeroblob(513))",
+            "preview_hash=printf('%064X',15)",
+            "preview_hash=char(0)||printf('%063d',0)",
+            "model=hex(zeroblob(129))",
+            "embedding=zeroblob(3071)",
+            "embedding=printf('%03072d',0)",
+            "checksum=zeroblob(33)",
+            "checksum=hex(zeroblob(16))",
+        ] {
+            assert!(
+                c.conn
+                    .execute(&format!("UPDATE image_embedding SET {invalid}"), [])
+                    .is_err(),
+                "{invalid}"
+            );
+        }
+        c.conn
+            .execute("UPDATE image_embedding SET embedding=zeroblob(3072)", [])
+            .unwrap();
+        assert_eq!(c.generation().unwrap(), Some(before + 1));
+        c.conn
+            .execute_batch(
+                "BEGIN; UPDATE image_embedding SET model='changed'; DELETE FROM image_embedding;",
+            )
+            .unwrap();
+        assert_eq!(c.generation().unwrap(), Some(before + 3));
+        assert_eq!(c.annotation_states().unwrap(), annotations);
+        c.conn.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(c.generation().unwrap(), Some(before + 1));
+        assert_eq!(
+            c.conn
+                .execute("UPDATE image_embedding SET model='model'", [])
+                .unwrap(),
+            1
+        );
+        c.conn.execute("DELETE FROM asset WHERE id=1", []).unwrap();
+        assert_eq!(
+            c.conn.execute("DELETE FROM image_embedding", []).unwrap(),
+            0
+        );
+    }
+
+    #[test]
     fn v12_repairs_only_oversized_v7_ids_across_independent_upgrades() {
         for len in [1015, 1016, 1024] {
             let id = "a".repeat(len);
@@ -755,7 +863,7 @@ mod tests {
                 assert_eq!(states[0].revision, 0);
                 assert_eq!(c.collection_assets(1).unwrap(), vec![1]);
                 let generation = c.generation().unwrap();
-                assert_eq!(generation, Some(if len == 1015 { 15 } else { 16 }));
+                assert_eq!(generation, Some(if len == 1015 { 16 } else { 17 }));
                 let reopened = Catalog::from_conn(c.conn, true).unwrap();
                 assert_eq!(reopened.generation().unwrap(), generation);
                 assert_eq!(reopened.collection_states().unwrap(), states);
@@ -863,7 +971,7 @@ mod tests {
         let before = generation(&conn);
         let revisions = states(&conn);
         let c = Catalog::from_conn(conn, true).unwrap();
-        assert_eq!(generation(c.connection()), before + 2);
+        assert_eq!(generation(c.connection()), before + 3);
         assert_eq!(states(c.connection()), revisions);
         assert_eq!(c.replica_base().unwrap(), Some((12, vec![1, 2])));
         assert_eq!(c.collection_assets(1).unwrap(), vec![1]);
@@ -892,7 +1000,7 @@ mod tests {
                 []
             )
             .is_err());
-        assert_eq!(generation(c.connection()), before + 4);
+        assert_eq!(generation(c.connection()), before + 5);
         assert_eq!(
             states(c.connection()),
             revisions

@@ -1149,3 +1149,100 @@ fn cli_reviews_and_accepts_server_asset_and_collection_deletion() {
     assert!(canonical.catalog().all_collections().unwrap().is_empty());
     assert!(!run(&["list", name]).contains("Photo.jpg"));
 }
+
+#[test]
+fn semantic_search_is_explicitly_indexed_and_text_search_works_without_it() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("test.icatalog");
+    let name = path.to_str().unwrap();
+    assert!(icatalog(&["init", name]).status.success());
+    let before = std::fs::read(&path).unwrap();
+    let search = icatalog(&["semantic", name, "search", "--query", "tree"]);
+    assert!(!search.status.success());
+    assert!(s(&search.stderr).contains("SigLIP 2"));
+    for args in [
+        vec!["semantic", name, "index", "--query", "oops"],
+        vec!["semantic", name, "search"],
+        vec!["semantic", name, "index", "--catalogue-id", "different"],
+        vec!["find", name, "tree", "--text-only", "--description-only"],
+    ] {
+        assert!(!icatalog(&args).status.success());
+    }
+    let literal = icatalog(&["find", name, "tree", "--text-only"]);
+    assert!(literal.status.success());
+    assert_eq!(icatalog(&["find", name, "tree"]).stdout, literal.stdout);
+    let index = icatalog(&["semantic", name, "index"]);
+    assert_eq!(index.status.success(), cfg!(feature = "descriptions"));
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[test]
+fn search_score_options_validate_before_inference_and_explain_text_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("search.icatalog");
+    let p = path.to_str().unwrap();
+    assert!(icatalog(&["init", p]).status.success());
+    let ctx = icatalog_engine::Context::open_existing(&path).unwrap();
+    ctx.catalog()
+        .connection()
+        .execute(
+            "INSERT INTO asset(id,uid,path,name) VALUES(1,'a','/Folder/Straße.jpg','Straße.jpg')",
+            [],
+        )
+        .unwrap();
+    drop(ctx);
+    let before = std::fs::read(&path).unwrap();
+    for invalid in ["NaN", "inf", "-inf", "-1.1", "1.01", "garbage", ""] {
+        for args in [
+            vec!["find", p, "x", "--min-similarity", invalid],
+            vec![
+                "semantic",
+                p,
+                "search",
+                "--query",
+                "x",
+                "--min-similarity",
+                invalid,
+            ],
+        ] {
+            let out = icatalog(&args);
+            assert!(!out.status.success());
+            assert!(s(&out.stderr).contains("min-similarity"));
+        }
+    }
+    for args in [
+        vec!["semantic", p, "index", "--show-scores"],
+        vec!["semantic", p, "index", "--min-similarity", "0.05"],
+        vec!["find", p, "x", "--text-only", "--min-similarity", "0.05"],
+        vec![
+            "find",
+            p,
+            "x",
+            "--description-only",
+            "--min-similarity",
+            "0.05",
+        ],
+        vec!["find", p, "x", "--min-similarity", "--show-scores"],
+    ] {
+        assert!(!icatalog(&args).status.success());
+    }
+    for value in ["-1", "0", "0.075", "1"] {
+        let out = icatalog(&[
+            "find",
+            p,
+            "STRASSE",
+            "--min-similarity",
+            value,
+            "--show-scores",
+        ]);
+        assert!(out.status.success(), "{}", s(&out.stderr));
+        let rendered = s(&out.stdout);
+        assert!(rendered.contains("minimum") && rendered.contains("Filename"));
+    }
+    assert!(!s(&icatalog(&["find", p, "Folder"]).stdout).contains("minimum"));
+    assert!(
+        s(&icatalog(&["find", p, "Folder", "--show-scores", "--text-only"]).stdout)
+            .contains("Path")
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}

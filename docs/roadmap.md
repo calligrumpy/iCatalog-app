@@ -30,7 +30,7 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 - **M0 housekeeping** — repo under git; root `.gitignore` (`target/`, `log/`, `*.sqlite`, `*.icatalog`); `crates/*` workspace members; `log/devlog.md` (local, gitignored).
 - **Shared Clippy policy (D155)** — all workspace crates, including `ivc`, inherit the panic lints and use one root `clippy.toml` for test allowances. The CI gate checks all targets, including executable examples.
 - **Development agents (D59/D120/D132/D149/D150/D153/D225)** — ten project-scoped Codex roles in `.codex/agents/` cover legacy-format research, media formats, catalogue/sync, native UI, release/deployment, independent change, codebase, accessibility and security review, and test coverage and verification. [Security review](agents.md#choosing-a-reviewer-d225) is a separate pass on explicit request. Roles run on demand and do not change feature priorities.
-- **M1 schema** — `icatalog-catalog`: [schema and migrations](schema.md) through v12 (D198), the model + CRUD for every table (including `source` with device provenance and source-rooted folders, D21), `AssetQuery`/`CatalogStats`; round-trip, FK-cascade, constraint, raw-bytes, migration and never-panic tests. The one open piece — the `ivc` import mapping — is M2 work, not schema work.
+- **M1 schema** — `icatalog-catalog`: [schema and migrations](schema.md) through v13 (D240), the model + CRUD for every table (including `source` with device provenance and source-rooted folders, D21), `AssetQuery`/`CatalogStats`; round-trip, FK-cascade, constraint, raw-bytes, migration and never-panic tests. The one open piece — the `ivc` import mapping — is M2 work, not schema work.
 - **Native platform qualification (D121)** — expanded migration/media/engine suites passed on Windows x64/ARM64, macOS ARM64, desktop Linux x64 and NAS musl x64/ARM64, alongside grouped Collection container persistence and three Linux package installation checks. [Evidence and limits](development.md#current-platform-qualification-d121). This covers builds, synthetic tests and packaging; browser, real-library benchmarks and native Windows/Linux GUI interaction remain open.
 - **Desktop Settings (D124)** — Appearance System/Light/Dark with computer-local persistence; explicit per-catalogue connection settings, opening-check and opt-in security paths; native menu and Command-comma shortcut. Saving preferences does not start sync.
 - **Browsing and scan responsiveness (D122)** — 512-item desktop paging, background visible-thumbnail decoding, and per-file Import/Update progress with cooperative cancellation and transactional rollback are implemented.
@@ -38,9 +38,21 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 Desktop asset context menus can open an accessible original in the system default application (D126); double-click continues to show the stored preview. The read-only `original <catalogue> --id <asset>` command reports an accessible local path. Open With adds computer-local preferred applications managed in a Settings table with editable names and paths (D127/D128), plus an Other… chooser or native application picker.
 
+**Semantic image search (D239–D241 prototype).** In the optional native
+`descriptions` build, SigLIP 2 ranks indexed images first in CLI and
+desktop searches. Explicit, resumable indexing writes to the standalone
+or server catalogue. Backups and sync pulls include the vectors. Text search
+works without an index. Desktop sensitivity settings and CLI overrides
+filter visual matches and can return zero results. Grid and List show search
+status in the catalogue footer (D243). Details and CLI diagnostics explain
+matches. On the [50-image replay](siglip2-study.md#search-sensitivity),
+Balanced retained 108 of 110 intended targets and rejected the ten original
+absent subjects. Two additional probes still gave false positives.
+See [setup](development.md#semantic-search).
+
 **Searchable image descriptions (D163–D166 prototype).** CLI and desktop
 generate English descriptions from verified previews in the optional CPU
-build. SmolVLM-500M-Instruct is the default. BLIP Base and Florence-2 Base FT
+build. SmolVLM-500M-Instruct is the default captioner. BLIP Base and Florence-2 Base FT
 remain available.
 Details offers generation and regeneration for one image on writable
 standalone or server catalogues. All builds
@@ -225,6 +237,11 @@ these remaining tasks.
 
 ### Image analysis follow-ons
 
+- Compare [adaptive thresholds](decisions.md#d242--evaluate-adaptive-thresholds-later-2026-12-27)
+  with the fixed SigLIP 2 presets on independent larger libraries, near
+  matches, multiple relevant images and absent subjects (D242, deferred).
+  CPU-only NAS evaluation, native runtime packaging and
+  redistribution review remain open.
 - Benchmark BLIP Base, Florence-2 and SmolVLM on CPU-only NAS hardware.
   Evaluate larger libraries, indexing, licensing and packaging
   before selecting a production model and runtime.

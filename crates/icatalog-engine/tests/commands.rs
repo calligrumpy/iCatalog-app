@@ -63,7 +63,8 @@ fn ids() {
             "folder",
             "previews",
             "preview",
-            "describe"
+            "describe",
+            "semantic"
         ]
     );
 }

@@ -1,4 +1,5 @@
 //! Computer-local desktop preferences, independent of catalogues and sync.
+use super::semantic::Sensitivity;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
@@ -15,13 +16,15 @@ pub(super) enum Preference {
     Dark,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Saved {
     version: u32,
     appearance: Preference,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     protect_originals: bool,
+    #[serde(default, skip_serializing_if = "Sensitivity::is_default")]
+    image_search: Sensitivity,
 }
 
 /// Default is intentionally in-memory so headless fixtures never use real settings.
@@ -29,6 +32,7 @@ struct Saved {
 pub(super) struct Controller {
     preference: Preference,
     protect_originals: bool,
+    image_search: Sensitivity,
     path: Option<PathBuf>,
     unavailable: bool,
     repair_invalid: bool,
@@ -57,6 +61,7 @@ impl Controller {
             Ok(Some(saved)) => {
                 controller.preference = saved.appearance;
                 controller.protect_originals = saved.protect_originals;
+                controller.image_search = saved.image_search;
             }
             Ok(None) => {}
             Err(error) => {
@@ -78,6 +83,10 @@ impl Controller {
         self.protect_originals
     }
 
+    pub fn image_search(&self) -> Sensitivity {
+        self.image_search
+    }
+
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
     }
@@ -85,58 +94,48 @@ impl Controller {
     /// Only an explicit user selection writes, including replacing invalid settings.
     /// On failure both the previous file and the active preference are retained.
     pub fn set(&mut self, preference: Preference) -> Result<(), String> {
-        self.save(Some(preference), None)
+        self.save(|settings| settings.appearance = preference)
     }
 
     pub fn set_protect_originals(&mut self, protect_originals: bool) -> Result<(), String> {
-        self.save(None, Some(protect_originals))
+        self.save(|settings| settings.protect_originals = protect_originals)
     }
 
-    fn save(
-        &mut self,
-        preference: Option<Preference>,
-        protect_originals: Option<bool>,
-    ) -> Result<(), String> {
+    pub fn set_image_search(&mut self, sensitivity: Sensitivity) -> Result<(), String> {
+        self.save(|settings| settings.image_search = sensitivity)
+    }
+
+    fn save(&mut self, change: impl FnOnce(&mut Saved)) -> Result<(), String> {
         let mut settings = Saved {
             version: 1,
             appearance: self.preference,
             protect_originals: self.protect_originals,
+            image_search: self.image_search,
         };
-        let saved = if self.unavailable {
-            Err("Cannot locate an absolute desktop settings directory.".into())
-        } else if let Some(path) = &self.path {
-            (|| {
-                let _lock = SettingsLock::for_settings(path)?;
+        let saved = (|| {
+            if self.unavailable {
+                return Err("Cannot locate an absolute desktop settings directory.".into());
+            }
+            let _lock = self
+                .path
+                .as_deref()
+                .map(SettingsLock::for_settings)
+                .transpose()?;
+            if let Some(path) = &self.path {
                 match read_settings(path) {
                     Ok(Some(current)) => settings = current,
                     Ok(None) => {}
                     Err(error) if !self.repair_invalid => return Err(error),
                     Err(_) => {}
                 }
-                if let Some(value) = preference {
-                    settings.appearance = value;
-                }
-                if let Some(value) = protect_originals {
-                    settings.protect_originals = value;
-                }
-                save_settings(
-                    path,
-                    Saved {
-                        version: 1,
-                        appearance: settings.appearance,
-                        protect_originals: settings.protect_originals,
-                    },
-                )
-            })()
-        } else {
-            if let Some(value) = preference {
-                settings.appearance = value;
             }
-            if let Some(value) = protect_originals {
-                settings.protect_originals = value;
+            change(&mut settings);
+            settings.image_search.validate()?;
+            if let Some(path) = &self.path {
+                save_settings(path, settings)?;
             }
-            Ok(())
-        };
+            Ok::<_, String>(())
+        })();
         if let Err(error) = saved {
             let message = format!("Cannot save desktop settings: {error}");
             self.warning = Some(message.clone());
@@ -144,6 +143,7 @@ impl Controller {
         }
         self.preference = settings.appearance;
         self.protect_originals = settings.protect_originals;
+        self.image_search = settings.image_search;
         self.repair_invalid = false;
         self.warning = None;
         Ok(())
@@ -275,6 +275,7 @@ fn read_settings(path: &Path) -> Result<Option<Saved>, String> {
     if saved.version != 1 {
         return Err("unsupported desktop settings version".into());
     }
+    saved.image_search.validate()?;
     Ok(Some(saved))
 }
 
@@ -330,6 +331,7 @@ mod tests {
             br#"{"version":2,"appearance":"dark"}"#.to_vec(),
             br#"{"version":1,"appearance":"unknown"}"#.to_vec(),
             br#"{"version":1,"appearance":"dark","unexpected":true}"#.to_vec(),
+            br#"{"version":1,"appearance":"dark","image_search":{"custom":1.1}}"#.to_vec(),
             vec![b' '; 4097],
         ] {
             std::fs::write(&path, &bytes)?;
@@ -449,10 +451,46 @@ mod tests {
         let mut first = Controller::load(path.clone());
         let mut second = Controller::load(path.clone());
         first.set_protect_originals(true)?;
+        second.set_image_search(Sensitivity::Strict)?;
+        first.set_image_search(Sensitivity::Custom(0.0625))?;
         second.set(Preference::Dark)?;
         let restored = Controller::load(path);
         assert!(restored.protect_originals());
         assert_eq!(restored.preference(), Preference::Dark);
+        assert_eq!(restored.image_search(), Sensitivity::Custom(0.0625));
+        Ok(())
+    }
+
+    #[test]
+    fn sensitivity_validates_and_round_trips_old_and_new_preferences(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("settings.json");
+        let old = br#"{"version":1,"appearance":"dark","protect_originals":true}"#;
+        std::fs::write(&path, old)?;
+        let mut controller = Controller::load(path.clone());
+        assert_eq!(controller.image_search(), Sensitivity::Balanced);
+        for value in [f32::NAN, f32::INFINITY, -1.001, 1.001] {
+            assert!(controller
+                .set_image_search(Sensitivity::Custom(value))
+                .is_err());
+            assert_eq!(controller.image_search(), Sensitivity::Balanced);
+            assert_eq!(std::fs::read(&path)?, old);
+        }
+        for choice in [
+            Sensitivity::Broad,
+            Sensitivity::Strict,
+            Sensitivity::Custom(-1.0),
+            Sensitivity::Custom(1.0),
+            Sensitivity::Balanced,
+        ] {
+            controller.set_image_search(choice)?;
+            let reopened = Controller::load(path.clone());
+            assert_eq!(reopened.image_search(), choice);
+            assert_eq!(reopened.preference(), Preference::Dark);
+            assert!(reopened.protect_originals());
+        }
+        assert_eq!(std::fs::read(path)?, old);
         Ok(())
     }
 

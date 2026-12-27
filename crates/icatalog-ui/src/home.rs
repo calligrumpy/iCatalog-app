@@ -12,6 +12,7 @@ pub(super) struct Home {
     workspace: workspace::Controller,
     appearance: appearance::Controller,
     description_model: descriptions::Model,
+    semantic_enabled: bool,
     protect_launch: bool,
     applications: applications::Controller,
     pub(super) status: String,
@@ -33,6 +34,7 @@ impl Home {
             workspace: std::mem::take(&mut app.workspace),
             appearance: std::mem::take(&mut app.appearance),
             description_model: app.description_model,
+            semantic_enabled: app.semantic_enabled,
             protect_launch: app.protect_launch,
             applications: std::mem::take(&mut app.applications),
             status: "Closed catalogue.".into(),
@@ -60,6 +62,7 @@ impl Home {
             workspace: workspace::Controller::default(),
             appearance: appearance::Controller::default(),
             description_model: descriptions::Model::default(),
+            semantic_enabled: cfg!(feature = "descriptions"),
             protect_launch: false,
             applications: applications::Controller::default(),
             status: String::new(),
@@ -85,6 +88,7 @@ impl Home {
             workspace: workspace::Controller::load_default(),
             appearance,
             description_model: descriptions::Model::default(),
+            semantic_enabled: cfg!(feature = "descriptions"),
             protect_launch,
             applications: applications::Controller::load_default(),
             status: String::new(),
@@ -136,6 +140,7 @@ impl Home {
             menu.import.set_enabled(false);
             menu.update.set_enabled(false);
             menu.describe.set_enabled(false);
+            menu.index_images.set_enabled(false);
             menu.generate_previews.set_enabled(false);
             menu.remove_previews.set_enabled(false);
             menu.connect.set_enabled(false);
@@ -192,6 +197,7 @@ impl Home {
         app.workspace = std::mem::take(&mut self.workspace);
         app.appearance = std::mem::take(&mut self.appearance);
         app.description_model = self.description_model;
+        app.semantic_enabled = self.semantic_enabled;
         app.protect_launch = self.protect_launch;
         app.apply_media_protection();
         app.applications = std::mem::take(&mut self.applications);

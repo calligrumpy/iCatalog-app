@@ -1,6 +1,6 @@
 # iCatalog SQLite schema
 
-Purpose: catalogue schema and migrations. Status vocabulary: **Decided** (owner decision or golden rule), **Proposed** (designed here), **Open** (unresolved). Migrations v1 through v12 are **implemented** in `crates/icatalog-catalog` (EXISTS, tested); the Rust model and CRUD cover every table below.
+Purpose: catalogue schema and migrations. Status vocabulary: **Decided** (owner decision or golden rule), **Proposed** (designed here), **Open** (unresolved). Migrations v1 through v13 are **implemented** in `crates/icatalog-catalog` (EXISTS, tested); the Rust model and CRUD cover every table below.
 
 ## 1. Basis
 
@@ -17,7 +17,7 @@ filename or SQLite header alone is not a catalogue identity check.
 
 - Versioned, **forward-only**, each migration in a single transaction.
 - A `schema_migrations` table records applied versions; it is created in code (not in a migration file) before migrations run.
-- Migrations: `v1.sql` (catalogue, folder, asset, thumbnail, metadata_raw, asset_meta, collection, collection_asset) `v2.sql` (keyword, asset_keyword, annotation, `find` indexes), `v3.sql` (`asset.missing` + index, D14), `v4.sql` (`source`, `folder.source_id`/`folder.path`, D21), `v5.sql` (`source.device_id`/`device_label`, D21), `v6.sql` (`smart_collection` typed rules and membership guards, D35), `v7.sql` (stable Collection UIDs, transactional revisions/generations, replica baseline and previews, D20/D44), `v8.sql` (inclusive maximum rating and ordered rating bounds, D57), `v9.sql` (grouped All/Any rules, D117), `v10.sql` (Collection deletion tombstones and replica deletion, D125), `v11.sql` (ten color categories, D152) and `v12.sql` (oversized legacy Collection UIDs, D198). `foreign_keys` is ON for every connection.
+- Migrations: `v1.sql` (catalogue, folder, asset, thumbnail, metadata_raw, asset_meta, collection, collection_asset) `v2.sql` (keyword, asset_keyword, annotation, `find` indexes), `v3.sql` (`asset.missing` + index, D14), `v4.sql` (`source`, `folder.source_id`/`folder.path`, D21), `v5.sql` (`source.device_id`/`device_label`, D21), `v6.sql` (`smart_collection` typed rules and membership guards, D35), `v7.sql` (stable Collection UIDs, transactional revisions/generations, replica baseline and previews, D20/D44), `v8.sql` (inclusive maximum rating and ordered rating bounds, D57), `v9.sql` (grouped All/Any rules, D117), `v10.sql` (Collection deletion tombstones and replica deletion, D125), `v11.sql` (ten color categories, D152), `v12.sql` (oversized legacy Collection UIDs, D198) and `v13.sql` (image embeddings, D240). `foreign_keys` is ON for every connection.
 - A catalogue with a newer schema version than the app knows is refused with an actionable error before migrations write.
 - Every migration has a round-trip test on synthetic data; a never-panic test feeds corrupt or truncated files.
 - Back up before migrating a user catalogue (**Open**: exact mechanism).
@@ -25,9 +25,10 @@ filename or SQLite header alone is not a catalogue identity check.
 Most engine commands run in one SQLite transaction (D23). Dispatch uses
 `BEGIN IMMEDIATE` on writable connections for import, update, refresh, source
 rename, confirmed relink and forget, and folder operations that change or
-recover files (including cancel). Resumable `describe generate` takes a
-deferred selection snapshot and uses a separate immediate transaction for
-each result (D163). Other commands use `BEGIN DEFERRED`.
+recover files (including cancel). Resumable `describe generate` and
+`semantic index` take a deferred selection snapshot and use a separate
+immediate transaction for each result (D163, D240). Search scores images
+before the final read snapshot. Other commands use `BEGIN DEFERRED`.
 A command error, panic or failed commit rolls back uncommitted SQL writes.
 An original may already have moved, and journal cleanup can fail after commit.
 [Check pending operations](development.md#organise-originals-on-disk-d146)
@@ -203,6 +204,25 @@ CREATE INDEX idx_annotation_label ON annotation(label);
 ```
 
 `AssetQuery` and `find` treat an absent annotation row as rating 0 and label 0. A minimum rating of 0 includes every asset; an exact label of 0 includes both explicitly unlabelled assets and assets without annotations. Smart Collection rules use the same zero defaults.
+
+### v13 image embeddings (D240)
+
+The migration creates an empty `image_embedding` table. The primary key
+`asset_id` references `asset.id` with cascading deletion. Each row stores
+`asset_uid` and `source_hash` (1–1024 bytes each), `preview_hash` (64 lowercase
+hex digits), `model` (1–256 bytes identifying the model and processing
+version), `embedding` (3072 bytes, 768 little-endian f32 values) and
+`checksum` (32 bytes). SHA-256 covers the little-endian i64 asset ID,
+the four text fields in that order, each prefixed with its little-endian
+u64 byte length, then the vector bytes.
+
+Search checks the asset UID, content hash, current preview reference, model,
+checksum and unit length. A stale or damaged vector is skipped. Removing a
+preview hides its result, and restoring the exact reference allows reuse.
+[Indexing](development.md#semantic-search) replaces obsolete or damaged
+entries. Inserts, changed updates and deletions advance generation without
+changing annotation revisions. Identical writes leave generation unchanged.
+Read-only access to older schemas reports no index.
 
 ### v12 legacy Collection UIDs (D198)
 

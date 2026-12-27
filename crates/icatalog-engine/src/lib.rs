@@ -16,6 +16,10 @@ pub use command::{
     SyncFieldConflict, SyncOutcome, SyncPhase, SyncProgress, SyncResolveResult, SyncRules,
     SyncRunResult, SyncSharedField, SyncValue,
 };
+pub use commands::semantic::{
+    search_reason, semantic_available, SemanticMatches, BROAD_SIMILARITY, DEFAULT_SIMILARITY,
+    STRICT_SIMILARITY,
+};
 pub use context::{media_protection_from_env, CatalogueFileIdentity, Context};
 pub use error::{EngineError, Result};
 pub use params::Params;

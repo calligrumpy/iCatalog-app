@@ -8,6 +8,7 @@ fn choose_model(h: &mut Harness<'_, App>, label: &str) {
     settle(h);
     h.get_by_label(label).click();
     settle(h);
+    assert_eq!(h.state().description_model.label(), label);
     h.get_by_label("Close").click();
     settle(h);
 }
@@ -153,7 +154,7 @@ fn search_and_inspect_generated_text_without_originals_or_model() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         for scale in [1.0, 1.5, 2.0] {
             let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
-            let field = h.get_by_label("Search names, paths and generated descriptions");
+            let field = h.get_by_label(search_control::SEARCH_HELP);
             field.click();
             field.type_text("BICYCLE");
             h.key_press(egui::Key::Enter);
@@ -162,6 +163,9 @@ fn search_and_inspect_generated_text_without_originals_or_model() {
             h.get_by_label("Red.bmp").click();
             settle(&mut h);
             assert!(h.query_by_label("Generated description").is_some());
+            assert!(h
+                .query_by_label("Generated description · “BICYCLE”")
+                .is_some());
             assert!(h
                 .ctx
                 .viewport_rect()
@@ -303,6 +307,7 @@ fn description_model_settings_are_available_only_with_generation() {
             h.get_by_label("Descriptions").click();
             settle(&mut h);
             for label in [
+                semantic::SETTING,
                 "BLIP Base",
                 "Florence-2 Base FT",
                 "SmolVLM-500M-Instruct",
@@ -315,6 +320,12 @@ fn description_model_settings_are_available_only_with_generation() {
                 );
             }
             assert_eq!(h.state().description_model.id(), "smolvlm");
+            assert!(h.state().semantic_enabled);
+            h.get_by_label(semantic::SETTING).focus();
+            h.run_steps(2);
+            h.key_press(egui::Key::Space);
+            settle(&mut h);
+            assert!(!h.state().semantic_enabled);
             h.get_by_label("Florence-2 Base FT").focus();
             h.run_steps(2);
             h.key_press(egui::Key::Space);
@@ -334,6 +345,7 @@ fn description_model_settings_are_available_only_with_generation() {
             h.state_mut()
                 .open_selected_catalogue(fixture.path(), false, false);
             assert_eq!(h.state().description_model.id(), "blip");
+            assert!(!h.state().semantic_enabled);
         }
     }
 }
@@ -498,4 +510,277 @@ fn generation_actions_use_the_session_model_for_the_requested_scope() {
     fresh.get_by_label("Catalogue").click();
     fresh.run_steps(3);
     generate(&mut fresh, descriptions::ALL, 2);
+}
+
+#[cfg(feature = "descriptions")]
+#[test]
+fn index_menu_protects_keyword_and_search_drafts() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().search = "Red".into();
+    h.state_mut().submit_search();
+    settle(&mut h);
+    h.state_mut().search = "new draft".into();
+    h.state_mut().keyword_input = "draft".into();
+    h.get_by_label("Catalogue").click();
+    h.run_steps(3);
+    assert!(h
+        .get_by_label(semantic::INDEX)
+        .accesskit_node()
+        .is_disabled());
+    h.state_mut().keyword_input.clear();
+    h.run_steps(2);
+    h.get_by_label(semantic::INDEX).click();
+    settle(&mut h);
+    let result = h.state().last_scan_result.as_ref().unwrap();
+    assert_eq!(result.title, "SigLIP 2 search index", "{}", result.details);
+    assert!(result.details.contains("unavailable"), "{}", result.details);
+    assert_eq!(h.state().submitted_search.as_deref(), Some("Red"));
+    assert_eq!(h.state().search, "new draft");
+    assert_eq!(h.state().assets.len(), 1);
+    assert_eq!(h.state().assets[0].name, "Red.bmp");
+}
+
+#[cfg(all(feature = "descriptions", unix))]
+#[test]
+fn indexing_rejects_a_catalogue_copy_with_the_same_id() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.get_by_label("Catalogue").click();
+    h.run_steps(3);
+    let copy = fixture.dir.path().join("copy.icatalog");
+    std::fs::copy(fixture.path(), &copy).unwrap();
+    std::fs::rename(copy, fixture.path()).unwrap();
+    h.get_by_label(semantic::INDEX).click();
+    settle(&mut h);
+    let result = h.state().last_scan_result.as_ref().unwrap();
+    assert_eq!(result.title, "Search indexing failed");
+    assert!(
+        result.details.contains("catalogue changed"),
+        "{}",
+        result.details
+    );
+}
+
+#[cfg(feature = "descriptions")]
+#[test]
+fn resubmit_and_clear_discard_late_semantic_results() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    for replacement in ["Blue", ""] {
+        let (release, receiver) = std::sync::mpsc::channel();
+        let app = h.state_mut();
+        app.search = "Red".into();
+        app.submit_search();
+        settle(&mut h);
+        let app = h.state_mut();
+        app.worker = Some(worker::Worker::blocked_for_test(receiver));
+        app.semantic.running = true;
+        app.search = replacement.into();
+        app.submit_search();
+        app.search = "new draft".into();
+        release.send(()).unwrap();
+        settle(&mut h);
+        assert!(!h.state().semantic.running);
+        assert_eq!(h.state().search, "new draft");
+        assert_eq!(
+            h.state().assets.len(),
+            if replacement.is_empty() { 3 } else { 1 }
+        );
+        if !replacement.is_empty() {
+            assert_eq!(h.state().assets[0].name, "Blue.bmp");
+        }
+        assert!(h.query_by_label_contains("Text matches only").is_none());
+    }
+}
+
+#[cfg(feature = "descriptions")]
+#[test]
+fn search_sensitivity_saves_recovers_from_failure_and_preserves_drafts() {
+    use semantic::Sensitivity;
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    let path = fixture.dir.path().join("settings.json");
+    h.state_mut().appearance = appearance::Controller::load(path.clone());
+    h.state_mut().search = "Red".into();
+    h.state_mut().submit_search();
+    settle(&mut h);
+    h.state_mut().search = "draft".into();
+    h.state_mut().open_settings();
+    settle(&mut h);
+    h.get_by_label("Descriptions").click();
+    settle(&mut h);
+    for (label, expected) in [
+        ("Broad (0.050)", Sensitivity::Broad),
+        ("Strict (0.090)", Sensitivity::Strict),
+        ("Custom", Sensitivity::Custom(0.090)),
+    ] {
+        h.get_by_label(label).click();
+        settle(&mut h);
+        assert_eq!(
+            appearance::Controller::load(path.clone()).image_search(),
+            expected
+        );
+    }
+    h.state_mut()
+        .settings_dialog
+        .as_mut()
+        .unwrap()
+        .sensitivity
+        .custom = "NaN".into();
+    h.get_by_label("Apply").click();
+    settle(&mut h);
+    assert!(h
+        .query_by_label_contains("Enter a minimum similarity")
+        .is_some());
+    assert_eq!(
+        h.state().appearance.image_search(),
+        Sensitivity::Custom(0.090)
+    );
+    let lock = appearance::SettingsLock::for_settings(&path).unwrap();
+    h.state_mut()
+        .settings_dialog
+        .as_mut()
+        .unwrap()
+        .sensitivity
+        .custom = "-0.03".into();
+    h.get_by_label("Apply").click();
+    settle(&mut h);
+    assert!(h
+        .query_by_label_contains("Cannot save desktop settings")
+        .is_some());
+    assert_eq!(
+        h.state()
+            .settings_dialog
+            .as_ref()
+            .unwrap()
+            .sensitivity
+            .custom,
+        "-0.03"
+    );
+    assert_eq!(
+        h.state().appearance.image_search(),
+        Sensitivity::Custom(0.090)
+    );
+    drop(lock);
+    h.get_by_label("Apply").click();
+    settle(&mut h);
+    assert_eq!(
+        appearance::Controller::load(path.clone()).image_search(),
+        Sensitivity::Custom(-0.03)
+    );
+    h.get_by_label("Reset to Balanced").click();
+    settle(&mut h);
+    assert_eq!(
+        appearance::Controller::load(path).image_search(),
+        Sensitivity::Balanced
+    );
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    assert_eq!(h.state().assets.len(), 1);
+    assert_eq!(h.state().submitted_search.as_deref(), Some("Red"));
+    assert_eq!(h.state().search, "draft");
+}
+
+#[cfg(feature = "descriptions")]
+#[test]
+#[ignore = "requires task model:siglip2 and the description benchmark images"]
+fn real_siglip2_indexes_then_searches_on_the_desktop() {
+    let fixture = Fixture {
+        dir: tempfile::tempdir().unwrap(),
+    };
+    let originals = fixture.dir.path().join("images");
+    std::fs::create_dir(&originals).unwrap();
+    for (source, dest, digest) in [
+        (
+            "astronaut.png",
+            "01.png",
+            "88431cd9653ccd539741b555fb0a46b61558b301d4110412b5bc28b5e3ea6cb5",
+        ),
+        (
+            "chelsea.png",
+            "02.png",
+            "596aa1e7cb875eb79f437e310381d26b338a81c2da23439704a73c4651e8c4bb",
+        ),
+    ] {
+        let bytes = std::fs::read(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/description-images")
+                .join(source),
+        )
+        .unwrap();
+        assert_eq!(icatalog_engine::previews::hash(&bytes), digest);
+        std::fs::write(originals.join(dest), bytes).unwrap();
+    }
+    let mut ctx = open_catalogue(&fixture.path()).unwrap();
+    dispatch_guarded(
+        &mut ctx,
+        "import",
+        Params::new().set("path", originals.to_str().unwrap()),
+    )
+    .unwrap();
+    dispatch_guarded(
+        &mut ctx,
+        "previews",
+        Params::new().set("action", "generate"),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(originals).unwrap();
+    drop(ctx);
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let query = "pet with whiskers";
+    let field = h.get_by_label(search_control::SEARCH_HELP);
+    field.click();
+    field.type_text(query);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert!(h.state().assets.is_empty());
+    h.state_mut().search = "another draft".into();
+    h.get_by_label("Catalogue").click();
+    h.run_steps(3);
+    h.get_by_label(semantic::INDEX).click();
+    h.run_steps(3);
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while h.state().worker.is_some() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(25));
+        h.step();
+    }
+    settle(&mut h);
+    assert_eq!(h.state().submitted_search.as_deref(), Some(query));
+    assert_eq!(h.state().search, "another draft");
+    assert_eq!(h.state().assets.first().unwrap().name, "02.png");
+    search_tests::assert_search_footer(&h, "SigLIP 2 results and text matches");
+    h.get_by_label("02.png").click();
+    settle(&mut h);
+    assert!(h
+        .query_by_label("Visual similarity · “pet with whiskers”")
+        .is_some());
+    assert!(h.query_by_label_contains("minimum 0.075000").is_some());
+    h.state_mut().open_settings();
+    settle(&mut h);
+    h.get_by_label("Descriptions").click();
+    settle(&mut h);
+    h.get_by_label("Custom").click();
+    settle(&mut h);
+    h.state_mut()
+        .settings_dialog
+        .as_mut()
+        .unwrap()
+        .sensitivity
+        .custom = "1".into();
+    h.get_by_label("Apply").click();
+    settle(&mut h);
+    assert!(h.state().assets.is_empty());
+    search_tests::assert_search_footer(&h, "No visual matches at this sensitivity");
+    h.get_by_label("Reset to Balanced").click();
+    settle(&mut h);
+    assert_eq!(h.state().assets.first().unwrap().name, "02.png");
+    assert_eq!(h.state().search, "another draft");
+    h.get_by_label(semantic::SETTING).click();
+    settle(&mut h);
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    assert!(h.state().assets.is_empty());
+    assert_eq!(h.state().search, "another draft");
 }

@@ -28,6 +28,7 @@ mod rating;
 mod recent;
 mod search_control;
 mod selection;
+mod semantic;
 mod settings;
 mod smart_collection;
 mod source_ui;
@@ -357,6 +358,7 @@ struct NativeMenu {
     import: muda::MenuItem,
     update: muda::MenuItem,
     describe: muda::MenuItem,
+    index_images: muda::MenuItem,
     generate_previews: muda::MenuItem,
     remove_previews: muda::MenuItem,
     connect: muda::MenuItem,
@@ -424,6 +426,8 @@ struct App {
     workspace: workspace::Controller,
     appearance: appearance::Controller,
     description_model: descriptions::Model,
+    semantic_enabled: bool,
+    semantic: semantic::Search,
     applications: applications::Controller,
     recent: recent::Controller,
     original_picker_asset: Option<OriginalAsset>,
@@ -685,6 +689,7 @@ impl ScanResult {
         let title = match command {
             "import" => "Import complete",
             "describe" => "Image descriptions",
+            "semantic" => "SigLIP 2 search index",
             _ => "Update complete",
         };
         let (details, needs_attention) = match outcome {
@@ -735,6 +740,7 @@ impl ScanResult {
         let operation = match command {
             "import" => "Import",
             "describe" => "Description generation",
+            "semantic" => "Search indexing",
             "previews" => "Preview generation",
             _ => "Update",
         };
@@ -848,6 +854,12 @@ fn install_native_menu(
             false,
             None::<Accelerator>,
         );
+        let index_images = MenuItem::with_id(
+            semantic::MENU_ID,
+            semantic::INDEX,
+            false,
+            None::<Accelerator>,
+        );
         let describe = MenuItem::with_id(
             "catalogue.describe",
             descriptions::ALL,
@@ -891,7 +903,9 @@ fn install_native_menu(
             ])
             .ok()?;
         if cfg!(feature = "descriptions") {
-            catalogue_menu.append(&describe).ok()?;
+            catalogue_menu
+                .append_items(&[&index_images, &describe])
+                .ok()?;
         }
         server_menu.append_items(&[&connect, &sync]).ok()?;
         menu.append_items(&[
@@ -936,6 +950,7 @@ fn install_native_menu(
             import,
             update,
             describe,
+            index_images,
             generate_previews,
             remove_previews,
             connect,
@@ -1037,6 +1052,8 @@ impl App {
             workspace: workspace::Controller::default(),
             appearance: appearance::Controller::default(),
             description_model: descriptions::Model::default(),
+            semantic_enabled: cfg!(feature = "descriptions"),
+            semantic: semantic::Search::default(),
             applications: applications::Controller::default(),
             recent: recent::Controller::default(),
             original_picker_asset: None,
@@ -1275,7 +1292,7 @@ impl App {
     fn submit_search(&mut self) {
         let search = self.search.trim();
         self.submitted_search = (!search.is_empty()).then(|| search.to_owned());
-        self.dirty = true;
+        self.queue_semantic_search();
     }
 
     fn try_refresh(&mut self) -> icatalog_engine::Result<()> {
@@ -1326,7 +1343,7 @@ impl App {
             ),
             _ => None,
         };
-        let q = AssetQuery {
+        let mut q = AssetQuery {
             collection_ids: match &scope {
                 FolderSelection::Collections(ids) => Some(ids.clone()),
                 _ => None,
@@ -1344,6 +1361,11 @@ impl App {
             text_like: self.submitted_search.clone(),
             ..Default::default()
         };
+        let display_scores = self.semantic.apply(
+            self.ctx.catalog(),
+            &mut q,
+            self.appearance.image_search().minimum(),
+        );
         const PAGE_SIZE: i64 = 512;
         let scope_changed = self.asset_filter.as_ref() != Some(&q);
         let page = if !scope_changed { self.asset_page } else { 0 };
@@ -1430,6 +1452,7 @@ impl App {
         }
         self.asset_page = page;
         self.loaded_asset_page = page;
+        self.semantic.displayed = display_scores;
         self.asset_filter = Some(q);
         self.replica = replica;
         self.set_menu_enabled(
@@ -1605,6 +1628,7 @@ impl App {
                     "import" => Some("import"),
                     "update" => Some("update"),
                     "describe" => Some("describe"),
+                    "semantic" => Some("semantic"),
                     "previews" if generating => Some("previews"),
                     _ => None,
                 };
@@ -1618,6 +1642,8 @@ impl App {
                 self.set_menu_enabled(false);
                 self.status = if id == "describe" {
                     "Preparing descriptions…".into()
+                } else if id == "semantic" {
+                    "Preparing SigLIP 2…".into()
                 } else if generating {
                     String::new()
                 } else {
@@ -2083,6 +2109,7 @@ impl App {
                 self.refresh_sync_latch();
                 self.dirty = true;
                 self.status = "Returned to the current catalogue.".into();
+                self.queue_semantic_search();
                 self.set_menu_enabled(true);
             }
             Err(error) => {
@@ -2115,6 +2142,8 @@ impl App {
             menu.update
                 .set_enabled(enabled && !self.replica && self.can_edit_catalogue());
             menu.describe.set_enabled(enabled && self.can_describe());
+            menu.index_images
+                .set_enabled(enabled && self.can_describe());
             let previews_enabled = enabled && self.can_manage_previews();
             menu.generate_previews.set_enabled(previews_enabled);
             menu.remove_previews.set_enabled(previews_enabled);
@@ -2246,6 +2275,7 @@ impl App {
         next.workspace = std::mem::take(&mut self.workspace);
         next.appearance = std::mem::take(&mut self.appearance);
         next.description_model = self.description_model;
+        next.semantic_enabled = self.semantic_enabled;
         next.protect_launch = self.protect_launch;
         next.apply_media_protection();
         next.applications = std::mem::take(&mut self.applications);
@@ -2300,6 +2330,10 @@ impl App {
         let removing_previews = worker.removing_previews;
         self.edit_generations = worker.edit_generations();
         self.worker = None;
+        if self.semantic.running {
+            self.finish_semantic_search(result);
+            return;
+        }
         if let Some(draft) = self.pending_keyword.take() {
             if result.is_ok() && self.keyword_input == draft {
                 self.keyword_input.clear();
@@ -2432,6 +2466,9 @@ impl App {
         }
         self.set_menu_enabled(self.create_collection.is_none() && self.delete_collection.is_none());
         let finished_scan = self.scan_command.take();
+        if finished_scan == Some("semantic") {
+            self.queue_semantic_search();
+        }
         if finished_scan == Some("previews") || removing_previews {
             // Preserve queued navigation and retry failed refreshes.
             if !self.dirty && self.try_refresh().is_err() {
@@ -4043,6 +4080,13 @@ impl App {
             ui.label("(no thumbnail)");
         }
         self.description_details(ui, &asset);
+        if let Some(query) = self
+            .asset_filter
+            .as_ref()
+            .and_then(|q| q.text_like.as_deref())
+        {
+            self.semantic.displayed.explain(ui, &asset, query);
+        }
         spacing::section(ui);
         middle_ellipsis::label(ui, &format!("Path: {}", asset.path));
         if let Some(src) = asset
@@ -4557,6 +4601,7 @@ impl eframe::App for App {
             self.dirty = false;
             self.refresh_browser(ui.ctx());
         }
+        self.start_queued_search(ui.ctx());
         let ctx = ui.ctx().clone();
         self.update_check.show(&ctx);
         if self.worker.is_some()
@@ -4614,6 +4659,7 @@ impl eframe::App for App {
                     action = Some(Action::Update)
                 }
                 "catalogue.describe" => self.describe_all(),
+                semantic::MENU_ID => self.index_images(),
                 preview_generation::MENU_ID => self.generate_all_previews(),
                 preview_removal::MENU_ID => self.request_remove_all_previews(),
                 "app.settings" => self.open_settings(),
@@ -4723,6 +4769,20 @@ impl eframe::App for App {
                         {
                             ui.close();
                             self.request_remove_all_previews();
+                        }
+                        if cfg!(feature = "descriptions")
+                            && ui
+                                .add_enabled(
+                                    self.can_describe(),
+                                    egui::Button::new(semantic::INDEX),
+                                )
+                                .on_hover_text(
+                                    "Use SigLIP 2 to index stored previews for local search.",
+                                )
+                                .clicked()
+                        {
+                            ui.close();
+                            self.index_images();
                         }
                         if cfg!(feature = "descriptions")
                             && ui
@@ -4914,6 +4974,7 @@ impl eframe::App for App {
                     ui.spinner();
                 }
                 let describing = self.scan_command == Some("describe");
+                let indexing = self.scan_command == Some("semantic");
                 if let Some(progress) = self.preview_progress() {
                     if !self.preview.is_open() && progress.show(ui) {
                         self.cancel_preview_generation();
@@ -4921,6 +4982,7 @@ impl eframe::App for App {
                 } else if let Some(progress) = self.scan_progress {
                     let phase = match progress.phase {
                         _ if describing => "Generating descriptions",
+                        _ if indexing => "Indexing images",
                         icatalog_engine::ScanPhase::Discovering => "Finding files",
                         icatalog_engine::ScanPhase::Processing => "Processing files",
                         icatalog_engine::ScanPhase::CheckingMissing => "Checking missing files",
@@ -4931,12 +4993,14 @@ impl eframe::App for App {
                     });
                 }
                 if self.scan_command != Some("previews")
-                    && (self.scan_progress.is_some() || describing)
+                    && (self.scan_progress.is_some() || describing || indexing)
                     && ui
                         .add_enabled(
                             !self.scan_cancel_requested,
                             egui::Button::new(if describing {
                                 "Cancel generation"
+                            } else if indexing {
+                                "Cancel indexing"
                             } else {
                                 "Cancel scan"
                             }),
@@ -4947,16 +5011,24 @@ impl eframe::App for App {
                     self.scan_cancel_requested = true;
                     self.status = if describing {
                         "Cancelling generation…"
+                    } else if indexing {
+                        "Cancelling indexing…"
                     } else {
                         "Cancelling scan…"
                     }
                     .into();
                 }
-                if !self.status.is_empty()
-                    && (!describing || self.scan_progress.is_none() || self.scan_cancel_requested)
+                // A different worker owns the row until its progress and actions finish.
+                let search =
+                    self.semantic.has_status() && (self.worker.is_none() || self.semantic.running);
+                if !search
+                    && !self.status.is_empty()
+                    && (!(describing || indexing)
+                        || self.scan_progress.is_none()
+                        || self.scan_cancel_requested)
                 {
                     ui.label(&self.status);
-                } else if self.worker.is_none() {
+                } else if !search && self.worker.is_none() {
                     ui.label("Ready");
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4965,11 +5037,34 @@ impl eframe::App for App {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| self.path.display().to_string());
-                    ui.label(egui::RichText::new(name).weak())
-                        .on_hover_text(self.path.display().to_string());
+                    let name = egui::RichText::new(name).weak();
+                    if search {
+                        ui.scope(|ui| {
+                            ui.set_max_width(ui.available_width() / 3.0);
+                            ui.add(egui::Label::new(name).truncate())
+                                .on_hover_text(self.path.display().to_string());
+                        });
+                    } else {
+                        ui.label(name)
+                            .on_hover_text(self.path.display().to_string());
+                    }
                     if self.media_protected() {
                         ui.label("Originals protected")
                             .on_hover_text("File and folder changes are disabled in this app.");
+                    }
+                    if search {
+                        // Reserve file details first. Both messages share the remaining line.
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            if !self.status.is_empty() {
+                                ui.scope(|ui| {
+                                    ui.set_max_width(ui.available_width() / 2.0);
+                                    ui.add(egui::Label::new(&self.status).truncate())
+                                        .on_hover_text(&self.status);
+                                });
+                                ui.separator();
+                            }
+                            self.semantic.show_status(ui);
+                        });
                     }
                 });
             });

@@ -2850,3 +2850,78 @@ used by Import and Update. A unit test compares those lists with the
 the unsupported examples. Recognition includes files such as EffectCraft
 projects that can be identified but have no usable preview. Format-specific
 tests cover actual decoding.
+
+## D239 — SigLIP 2 as the primary image search model (2026-12-27)
+
+The owner selected the [tested Immich SigLIP 2 model](siglip2-study.md)
+for semantic retrieval. In the optional native descriptions build, search
+indexed images by default and retain literal matches and a text-only
+control. Keep SmolVLM as D166's default for caption generation. The two
+tasks need different outputs.
+
+Offer up to 20 nearest images within the current scope as a prototype.
+An absent subject can score higher than a correct match, so avoid a global
+confidence cutoff. Keep indexing explicit and resumable from verified
+stored previews. Store derived vectors locally under the model cache.
+This avoids a catalogue migration, replica writes and sync protocol changes.
+Large-library performance, weak-match presentation and distribution of the
+native runtime and model remain open.
+
+## D240 — Save image embeddings in SQLite (2026-12-27)
+
+The owner requested that the SigLIP 2 index live in the catalogue. This
+supersedes D239's storage choice. Schema v13 stores one checksummed vector
+per asset in [image_embedding](schema.md#v13-image-embeddings-d240).
+Catalogue backups and sync pulls carry the vectors. This adds 3 KiB of
+vector data per indexed asset plus metadata and SQLite overhead.
+
+Keep the migration independent of model installation and cache access.
+Explicit indexing on the authoritative catalogue can reuse verified D239
+files or generate missing entries from stored previews. Each completed
+entry commits independently. Replicas search the saved rows offline using
+local text model files. The sync protocol stays at v2.
+
+## D241 — Configurable minimum similarity (2026-12-27)
+
+The owner requested that visual search be able to return fewer than 20
+images, including none. This revises D239's ranking policy. Apply a minimum
+cosine score to current SigLIP 2 matches within the selected scope before
+taking the best 20. Include scores equal to the minimum. Keep independent
+text matches and expose the reason an image was included. Search sensitivity
+changes require no reindexing, catalogue migration or sync traffic.
+
+Use Balanced (0.075) as a provisional default for this model and processing
+version. On the [50-image replay](siglip2-study.md#search-sensitivity),
+it retained 108 of 110 intended targets and returned no visual results for
+the ten original absent subjects. It lost two correct targets, and further
+probes still produced unrelated results. A cosine score measures similarity
+and cannot establish the probability that a subject is present.
+
+Offer Broad (0.050), Strict (0.090), Custom (−1 through 1) and a reset to
+Balanced. Save the desktop choice on this computer and keep CLI overrides
+per invocation. See [usage and diagnostics](development.md#semantic-search).
+
+## D242 — Evaluate adaptive thresholds later (2026-12-27)
+
+**Deferred.** Keep D241's fixed minimum for now. A future experiment should
+compare that baseline with a cutoff based on each query's score distribution.
+For example, evaluate how far the leading scores sit above the typical
+score and whether a gap separates a cluster of matches from the rest.
+A relative rule alone can promote the best of many weak results or discard
+good matches when a collection contains many similar images.
+
+Use independent labelled queries covering absent subjects, multiple valid
+answers, near matches, different languages and small or changing scopes.
+Compare missed targets, unrelated results, correct empty searches and
+latency against the fixed presets. Check how changing Collection filters
+affects the same image. Keep explicit custom minimums predictable and show
+the effective cutoff if an adaptive mode is adopted. No adaptive mode is
+enabled by this decision.
+
+## D243 — Show search status in the catalogue footer (2026-12-27)
+
+Use the existing status bar (D173) for SigLIP 2 progress, results,
+empty matches and text fallback. This keeps the first row of images in
+place as the message changes in Grid and List. Keep the search field and
+view controls in the toolbar and individual match explanations in Details.
+Give ongoing operations and their controls priority in the footer.

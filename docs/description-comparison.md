@@ -1,9 +1,13 @@
 # Local image description comparison
 
-**SmolVLM-500M-Instruct found the most subjects** on this Mac. It found
+**SmolVLM-500M-Instruct found the most subjects among the three captioners**
+on this Mac. It found
 five more targets than BLIP Base and returned two fewer extra matches.
 SmolVLM is now the default. For faster batches, choose BLIP Base. It
 finished about 40 seconds sooner and used about 1.8 GiB less peak memory.
+
+The [SigLIP 2 study](siglip2-study.md) uses the same images to test
+ranking by visual similarity to a text query without generating captions.
 
 ## Results on 19 December 2026
 

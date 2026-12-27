@@ -1286,7 +1286,7 @@ impl App {
                 self.thumbnail_tokens.clear();
                 self.thumbnail_loader.invalidate();
                 self.catalogue_error = None;
-                self.dirty = true;
+                self.queue_semantic_search();
             }
             Err(error) => {
                 self.catalogue_error =

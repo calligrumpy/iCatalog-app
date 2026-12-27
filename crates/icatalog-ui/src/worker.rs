@@ -133,7 +133,7 @@ impl Worker {
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_for_thread = cancel.clone();
         let source_action = (id == "source").then(|| params.get("action")).flatten();
-        let cancellable = matches!(id.as_str(), "import" | "update" | "describe")
+        let cancellable = matches!(id.as_str(), "import" | "update" | "describe" | "semantic")
             || source_action == Some("relink")
             || (id == "previews" && params.get("action") == Some("generate"));
         let source_inspection = matches!(source_action, Some("list" | "show"));
@@ -145,6 +145,7 @@ impl Worker {
             .name("icatalog-command".into())
             .spawn(move || {
                 let read_only = matches!(id.as_str(), "sync-check" | "preview")
+                    || (id == "semantic" && params.get("action") == Some("search"))
                     || source_inspection
                     || (id == "collection" && params.get("action") == Some("preview-smart"))
                     || (id == "folder" && matches!(params.get("action"), Some("list" | "pending")))
@@ -154,7 +155,10 @@ impl Worker {
                     "clone" => Context::for_destination(path)?,
                     "init" => Context::open(path)?,
                     _ if read_only
-                        && !matches!(id.as_str(), "sync-check" | "sync-resolve" | "preview") =>
+                        && !matches!(
+                            id.as_str(),
+                            "sync-check" | "sync-resolve" | "preview" | "semantic"
+                        ) =>
                     {
                         Context::open_read_only(&path)?
                     }

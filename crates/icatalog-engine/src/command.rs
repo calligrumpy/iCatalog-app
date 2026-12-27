@@ -41,6 +41,8 @@ pub enum Outcome {
     Sync(SyncOutcome),
     /// Verified stored preview pixels for a native viewer; CLI renders metadata only.
     Preview(PreviewImage),
+    /// Local semantic ranks for a submitted search.
+    Semantic(crate::SemanticMatches),
     /// Counts for the completed preview generation job.
     PreviewGeneration(PreviewGeneration),
 }
@@ -225,6 +227,7 @@ impl Outcome {
     pub fn render(&self) -> String {
         match self {
             Outcome::Text(s) => s.clone(),
+            Outcome::Semantic(matches) => matches.summary().to_owned(),
             Outcome::PreviewGeneration(PreviewGeneration { generated, cached, failed }) => format!(
                 "previews: generated {generated}; cached {cached}; unavailable, changed or unsupported {failed} (run update for changed media)"
             ),

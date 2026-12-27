@@ -14,6 +14,7 @@ pub(super) enum Section {
 
 pub(super) struct Dialog {
     pub section: Section,
+    pub sensitivity: super::semantic::SensitivityEditor,
     pub url: String,
     pub check_on_open: bool,
     pub remember_security_files: bool,
@@ -52,6 +53,7 @@ impl App {
         self.pending_collection_toggle = None;
         self.settings_dialog = Some(Dialog {
             section: Section::Appearance,
+            sensitivity: super::semantic::SensitivityEditor::new(self.appearance.image_search()),
             url: self.sync_preferences.url.clone(),
             check_on_open: self.sync_preferences.check_on_open,
             remember_security_files: self.sync_preferences.remember_security_files,
@@ -85,7 +87,10 @@ impl App {
         let picking = self.pickers.pending();
         let mut close = false;
         let mut save = false;
-        let mut protection_changed = false;
+        let before_protection = self.appearance.protect_originals();
+        let before_theme = self.appearance.preference();
+        let before_sensitivity = self.appearance.image_search();
+        let mut search_changed = false;
         let response = egui::Modal::new(egui::Id::unique("settings"))
             .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(12))
             .show(ctx, |ui| {
@@ -106,7 +111,15 @@ impl App {
                     .max_height((ctx.content_rect().height() - 190.0).max(100.0))
                     .show(ui, |ui| {
                         match dialog.section {
-                            Section::Descriptions => self.description_model.settings(ui),
+                            Section::Descriptions => {
+                                ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+                                ui.strong("Image Search");
+                                search_changed = ui.checkbox(&mut self.semantic_enabled, super::semantic::SETTING).changed();
+                                ui.small("Run task model:siglip2, then Catalogue → Index images for search.");
+                                dialog.sensitivity.show(ui, &mut self.appearance);
+                                ui.separator();
+                                self.description_model.settings(ui);
+                            }
                             Section::Appearance => {
                                 ui.label("Appearance on this computer");
                                 ui.small("Applies to every catalogue. Changes are saved immediately.");
@@ -117,10 +130,8 @@ impl App {
                                     chosen |= ui.radio_value(&mut preference, Preference::Light, "Light").clicked();
                                     chosen |= ui.radio_value(&mut preference, Preference::Dark, "Dark").clicked();
                                 });
-                                if chosen
-                                    && self.appearance.set(preference).is_ok()
-                                {
-                                    self.appearance.apply(ctx);
+                                if chosen {
+                                    let _ = self.appearance.set(preference);
                                 }
                                 ui.small("Panel visibility and Reset Layout are in the View menu.");
                                 ui.separator();
@@ -128,10 +139,8 @@ impl App {
                                 let protection = ui
                                     .add_enabled(!self.protect_launch, egui::Checkbox::new(&mut protect, "Protect originals"))
                                     .on_disabled_hover_text("Originals are protected for this launch.");
-                                if protection.changed()
-                                    && self.appearance.set_protect_originals(protect).is_ok()
-                                {
-                                    protection_changed = true;
+                                if protection.changed() {
+                                    let _ = self.appearance.set_protect_originals(protect);
                                 }
                                 ui.small("Prevents moving files and creating or renaming folders on this computer.");
                                 if let Some(error) = self.appearance.warning() {
@@ -301,8 +310,21 @@ impl App {
                 }
             }
         }
-        if protection_changed {
+        // Saving any setting also merges changes from other desktop sessions.
+        if before_theme != self.appearance.preference() {
+            self.appearance.apply(ctx);
+        }
+        if before_protection != self.appearance.protect_originals() {
             self.apply_media_protection();
+        }
+        if search_changed {
+            self.queue_semantic_search();
+        } else if before_sensitivity != self.appearance.image_search()
+            && self.submitted_search.is_some()
+        {
+            // Reuse the worker's scores and refresh just the scoped page.
+            self.dirty = true;
+            ctx.request_repaint();
         }
         if !picking && !self.pickers.pending() && (close || response.should_close()) {
             self.settings_dialog = None;

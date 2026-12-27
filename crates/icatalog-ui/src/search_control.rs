@@ -1,7 +1,11 @@
 //! Joined search input and submit button; the caller owns filtering.
 use eframe::egui;
 
-pub(super) const SEARCH_HELP: &str = "Search names, paths and generated descriptions";
+pub(super) const SEARCH_HELP: &str = if cfg!(feature = "descriptions") {
+    "Search indexed images, names, paths and generated descriptions"
+} else {
+    "Search names, paths and generated descriptions"
+};
 
 pub fn field_id() -> egui::Id {
     egui::Id::unique("browser_search_input")
@@ -42,7 +46,7 @@ pub fn show(ui: &mut egui::Ui, search: &mut String) -> bool {
                     egui::TextEdit::singleline(search)
                         .id(id)
                         .hint_text(if cfg!(feature = "descriptions") {
-                            "Search name, path or description"
+                            "Search images or text"
                         } else {
                             "Search name or path"
                         })

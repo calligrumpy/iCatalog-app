@@ -68,7 +68,7 @@ pub struct Header {
     pub magic: [u8; 4],
 }
 
-/// File trailer (last 8 bytes).
+/// File trailer (last 8 or 12 bytes, depending on the version).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Trailer {
     pub magic: [u8; 4],
@@ -186,9 +186,25 @@ fn usize_of(v: u32, what: &'static str, offset: usize) -> Result<usize> {
     usize::try_from(v).map_err(|_| Error::Invalid { what, offset })
 }
 
-/// Parse one item record starting at `start`. `limit` is the end of the area
-/// usable by items (start of the trailer).
-fn parse_item(data: &[u8], start: usize, limit: usize) -> Result<Item<'_>> {
+/// A 28 or 29 byte Pascal path starts with an IPTC marker. Look ahead at
+/// the fixed head and PICT v2 header only, without walking a second tail.
+fn starts_item(candidate: &[u8]) -> bool {
+    let Some(pict_len) = be32(candidate, 0x3f4, "pict length")
+        .ok()
+        .and_then(|len| usize::try_from(len).ok())
+    else {
+        return false;
+    };
+    pict_len >= 16
+        && candidate.get(0x100).is_some_and(|len| *len <= 0x4b)
+        && candidate
+            .get(ITEM_HEAD_LEN..)
+            .and_then(|rest| rest.get(..pict_len))
+            .is_some_and(|pict| pict.get(10..14) == Some(b"\x00\x11\x02\xff"))
+}
+
+/// Parse one item record starting at `start` within the supplied limit.
+fn parse_item(data: &[u8], start: usize, limit: usize, more_items: bool) -> Result<Item<'_>> {
     let area = data.get(..limit).ok_or(Error::Truncated {
         what: "item area",
         offset: limit,
@@ -226,6 +242,9 @@ fn parse_item(data: &[u8], start: usize, limit: usize) -> Result<Item<'_>> {
     loop {
         match area.get(pos) {
             Some(0x1c) | Some(0x1d) => {
+                if more_items && area.get(pos..).is_some_and(starts_item) {
+                    break;
+                }
                 let hdr = slice(area, pos, 5, "iptc header")?;
                 let vlen = usize::from(u16::from_be_bytes([hdr[3], hdr[4]]));
                 let value = slice(area, pos + 5, vlen, "iptc value")?;
@@ -346,12 +365,23 @@ pub fn parse(data: &[u8]) -> Result<Catalog<'_>> {
         });
     }
 
+    let bad_offset = || Error::Invalid {
+        what: "trailer chunk offset",
+        offset: limit + 4,
+    };
+    let item_end = usize::try_from(chunk_start)
+        .ok()
+        .filter(|end| (8..=limit).contains(end))
+        .ok_or_else(bad_offset)?;
     let mut items = Vec::new();
     let mut pos = 8usize;
-    for _ in 0..count {
-        let item = parse_item(data, pos, limit)?;
-        pos += item.len;
+    for index in 0..count {
+        let item = parse_item(data, pos, item_end, index < count.saturating_sub(1))?;
+        pos = pos.checked_add(item.len).ok_or_else(bad_offset)?;
         items.push(item);
+    }
+    if pos != item_end {
+        return Err(bad_offset());
     }
 
     let mut chunks = Vec::new();

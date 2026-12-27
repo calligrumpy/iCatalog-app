@@ -3,7 +3,7 @@
 use icatalog_catalog::AssetQuery;
 use icatalog_engine::*;
 
-const XMP: &str = r#"<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="r"><rdf:Description xmlns:xmp="x" xmlns:dc="d">
+const XMP: &str = r#"<?xpacket begin=""?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
 <xmp:Rating>3</xmp:Rating><xmp:Label>Red</xmp:Label>
 <dc:subject><rdf:Bag><rdf:li>cat</rdf:li><rdf:li>dog</rdf:li></rdf:Bag></dc:subject>
 <dc:description><rdf:Alt><rdf:li xml:lang="x-default">Hello</rdf:li></rdf:Alt></dc:description>
@@ -400,4 +400,19 @@ fn hostile_raw_never_panics() {
     dispatch(&mut ctx, "list", &Params::new()).unwrap();
     drop(ctx);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn xmp_namespaces() {
+    let (mut ctx, dir, _base) = setup("namespaces");
+    let packet = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:other="urn:example:other" xmlns:xmp="http://ns.adobe.com/xap/1.0/">
+<other:Rating>1</other:Rating><xmp:Rating>3</xmp:Rating>
+</rdf:Description></rdf:RDF></x:xmpmeta>"#;
+    std::fs::write(dir.join("a.jpg"), jpeg_with_xmp(7, packet)).unwrap();
+    go(&mut ctx, "import", &dir);
+    let id = only_asset(&ctx);
+    assert_eq!(xmp_rows(&ctx, id), 1);
+    assert_eq!(ctx.catalog().annotation(id).unwrap().unwrap().rating, 3);
 }

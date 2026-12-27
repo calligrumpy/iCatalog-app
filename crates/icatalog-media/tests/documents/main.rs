@@ -2,6 +2,7 @@
 #![cfg(test)]
 
 mod clip;
+mod moko;
 mod procreate;
 mod ptg;
 mod reb;

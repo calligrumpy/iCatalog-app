@@ -308,8 +308,8 @@ fn v9_migration_preserves_legacy_rules_identity_revisions_baseline_and_reopen() 
     let _ = std::fs::remove_file(&path);
     let (generation, revision, uid) = v8(&path);
     let c = Catalog::open(&path).unwrap();
-    assert_eq!(c.schema_version().unwrap(), 11);
-    assert_eq!(c.generation().unwrap(), Some(generation + 3));
+    assert_eq!(c.schema_version().unwrap(), 12);
+    assert_eq!(c.generation().unwrap(), Some(generation + 4));
     let r = c.smart_rules(2).unwrap().unwrap();
     assert!(r.expression.is_none());
     assert_eq!(r.format.as_deref(), Some("REB"));
@@ -331,10 +331,10 @@ fn v9_migration_preserves_legacy_rules_identity_revisions_baseline_and_reopen() 
         .execute("UPDATE collection_asset SET collection_id=2", [])
         .is_err());
     c.set_smart_rules(2, &r).unwrap();
-    assert_eq!(c.generation().unwrap(), Some(generation + 3));
+    assert_eq!(c.generation().unwrap(), Some(generation + 4));
     drop(c);
     let c = Catalog::open(&path).unwrap();
-    assert_eq!(c.generation().unwrap(), Some(generation + 3));
+    assert_eq!(c.generation().unwrap(), Some(generation + 4));
     assert_eq!(c.smart_rules(2).unwrap(), Some(r));
     drop(c);
     std::fs::remove_file(path).unwrap();
@@ -380,7 +380,7 @@ fn failed_v9_migration_keeps_v8_and_can_retry() {
         c.execute("UPDATE catalogue SET generation=0", []).unwrap();
     }
     let c = Catalog::open(&path).unwrap();
-    assert_eq!(c.schema_version().unwrap(), 11);
+    assert_eq!(c.schema_version().unwrap(), 12);
     assert_eq!(c.collection_assets(2).unwrap(), vec![1]);
     drop(c);
     std::fs::remove_file(path).unwrap();

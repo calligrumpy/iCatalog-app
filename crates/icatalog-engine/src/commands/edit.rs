@@ -34,6 +34,12 @@ impl Command for Edit {
                 doc: "JSON array of expected asset UIDs in selection order",
             },
             ParamSpec {
+                name: "expected-generation",
+                required: false,
+                positional: false,
+                doc: "reject the edit if the catalogue changed since review",
+            },
+            ParamSpec {
                 name: "rating",
                 required: false,
                 positional: false,
@@ -81,9 +87,18 @@ impl Command for Edit {
         is_initialised(ctx)
     }
     fn run(&self, ctx: &mut Context, params: &Params) -> Result<Outcome> {
-        require_catalogue(ctx)?;
+        let catalogue = require_catalogue(ctx)?;
         let ids = asset_ids(params)?;
         verify_asset_uids(ctx, params, &ids)?;
+        if params
+            .get_i64("expected-generation")?
+            .is_some_and(|generation| generation != catalogue.generation)
+        {
+            return Err(EngineError::BadParam(
+                "catalogue changed since review. Check the current annotations and try again."
+                    .into(),
+            ));
+        }
 
         let rating = params
             .get("rating")
@@ -123,6 +138,7 @@ impl Command for Edit {
             ));
         }
 
+        let conflicts = ctx.pending_conflicts(&catalogue.id)?;
         let mut changed = 0;
         let mut single_result = None;
         for id in &ids {
@@ -130,6 +146,13 @@ impl Command for Edit {
                 .catalog()
                 .asset(*id)?
                 .ok_or_else(|| EngineError::BadParam(format!("no such asset: {id}")))?;
+            if let Some(state) = &conflicts {
+                if state.has_conflict(&format!("asset:{}", asset.uid))? {
+                    return Err(EngineError::Unsupported(
+                        "finish sync recovery before editing this asset".into(),
+                    ));
+                }
+            }
             let changes = apply_edit(ctx, *id, rating, label, &add_names, &remove_names, clear)?;
             if !changes.is_empty() {
                 changed += 1;

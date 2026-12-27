@@ -94,3 +94,37 @@ fn invalid_and_failed_renames_do_not_change_names_or_membership() {
     assert!(ctx.catalog().connection().is_autocommit());
     assert!(ctx.catalog().rename_collection(999, "Unknown").is_err());
 }
+
+#[test]
+fn reviewed_rules_cannot_revert_a_concurrent_rename() {
+    let mut ctx = Context::open_in_memory().unwrap();
+    dispatch(&mut ctx, "init", &Params::new()).unwrap();
+    let id = ctx.catalog().insert_collection("Picks").unwrap();
+    let original = icatalog_catalog::SmartRules {
+        min_rating: Some(3),
+        ..Default::default()
+    };
+    ctx.catalog().set_smart_rules(id, &original).unwrap();
+    let uid = ctx.catalog().collection_uid_by_id(id).unwrap().unwrap();
+    let mut p = Params::new();
+    p.set("action", "set-rules")
+        .set("id", id.to_string())
+        .set("expected-uid", uid)
+        .set("expected-name", "Picks")
+        .set("expected-rules-json", original.to_json().unwrap())
+        .set("name", "Picks")
+        .set("min-rating", "5");
+    ctx.catalog().rename_collection(id, "Renamed").unwrap();
+    let before = ctx.catalog().generation().unwrap();
+    assert!(dispatch(&mut ctx, "collection", &p).is_err());
+    assert_eq!(ctx.catalog().generation().unwrap(), before);
+    let current = ctx.catalog().collection(id).unwrap().unwrap();
+    assert_eq!(current.name, "Renamed");
+    assert_eq!(current.rules, Some(original));
+    p.set("expected-name", "Renamed");
+    dispatch(&mut ctx, "collection", &p).unwrap();
+    assert_eq!(
+        ctx.catalog().smart_rules(id).unwrap().unwrap().min_rating,
+        Some(5)
+    );
+}

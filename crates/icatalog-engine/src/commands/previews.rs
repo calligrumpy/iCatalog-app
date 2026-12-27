@@ -107,6 +107,7 @@ impl Command for Previews {
                 ctx.catalog().prune_unreferenced_preview_blobs()?;
                 return Ok(Outcome::text(format!("previews already {mode}")));
             }
+            let storage = crate::previews::Storage::new(ctx.catalog(), mode)?;
             for hash in ctx.catalog().preview_hashes()? {
                 let bytes =
                     crate::previews::read(ctx.catalog(), ctx.path(), &hash)?.ok_or_else(|| {
@@ -114,7 +115,7 @@ impl Command for Previews {
                             "preview {hash} is missing; conversion cancelled"
                         ))
                     })?;
-                crate::previews::store(ctx.catalog(), ctx.path(), &hash, &bytes, mode)?;
+                storage.store(ctx.catalog(), ctx.path(), &hash, &bytes)?;
             }
             ctx.catalog().set_preview_mode(mode)?;
             ctx.catalog().prune_unreferenced_preview_blobs()?;
@@ -187,7 +188,7 @@ fn generate(ctx: &Context, params: &Params) -> Result<Outcome> {
             .map_err(|_| EngineError::BadParam("too many selected assets".into()))?,
         None => ctx.catalog().count_assets(&Default::default())?,
     };
-    let mode = ctx.catalog().preview_mode()?;
+    let storage = crate::previews::Storage::new(ctx.catalog(), &ctx.catalog().preview_mode()?)?;
     let mut summary = PreviewGeneration::default();
     let mut progress = ScanProgress {
         phase: ScanPhase::Processing,
@@ -200,7 +201,7 @@ fn generate(ctx: &Context, params: &Params) -> Result<Outcome> {
     ctx.report_scan_progress(progress);
     let mut process = |asset: Asset| -> Result<()> {
         ctx.check_cancelled()?;
-        let count = match generate_asset(ctx, &asset, &mode)? {
+        let count = match generate_asset(ctx, &asset, &storage)? {
             Generated::Cached => &mut summary.cached,
             Generated::Unavailable => &mut summary.failed,
             Generated::Created => &mut summary.generated,
@@ -247,9 +248,14 @@ enum Generated {
     Unavailable,
 }
 
-fn generate_asset(ctx: &Context, asset: &Asset, mode: &str) -> Result<Generated> {
+fn generate_asset(
+    ctx: &Context,
+    asset: &Asset,
+    storage: &crate::previews::Storage,
+) -> Result<Generated> {
+    let version = icatalog_media::generator_version(asset.format.as_deref());
     if let Some(p) = ctx.catalog().preview(asset.id)? {
-        if current_generator(ctx, &p)?
+        if current_generator(ctx, &p, version)?
             && Some(p.source_hash.as_str()) == asset.content_hash.as_deref()
             && crate::previews::read_recoverable(ctx.catalog(), ctx.path(), &p.hash)?
                 .is_some_and(|bytes| super::preview::matches_header(&p, &bytes))
@@ -258,15 +264,17 @@ fn generate_asset(ctx: &Context, asset: &Asset, mode: &str) -> Result<Generated>
         }
     }
     // Media paths are catalogued data, explicitly used only by Generate.
-    let Some(bytes) = read_original(&asset.path) else {
+    let (Ok(path), Some(expected)) = (
+        super::media_root::original_path(asset),
+        asset.content_hash.as_deref(),
+    ) else {
+        return Ok(Generated::Unavailable);
+    };
+    let Some(bytes) = read_original(path) else {
         return Ok(Generated::Unavailable);
     };
     let source_hash = icatalog_media::content_hash(&bytes);
-    if asset
-        .content_hash
-        .as_ref()
-        .is_some_and(|h| h != &source_hash)
-    {
+    if source_hash != expected {
         return Ok(Generated::Unavailable);
     }
     let orientation = ctx
@@ -284,7 +292,7 @@ fn generate_asset(ctx: &Context, asset: &Asset, mode: &str) -> Result<Generated>
     };
     ctx.check_cancelled()?;
     let hash = crate::previews::hash(&preview.bytes);
-    crate::previews::store(ctx.catalog(), ctx.path(), &hash, &preview.bytes, mode)?;
+    storage.store(ctx.catalog(), ctx.path(), &hash, &preview.bytes)?;
     ctx.catalog().store_preview(&icatalog_catalog::Preview {
         asset_id: asset.id,
         hash: hash.clone(),
@@ -298,7 +306,7 @@ fn generate_asset(ctx: &Context, asset: &Asset, mode: &str) -> Result<Generated>
             scheme: "preview_generator".into(),
             key: "jpeg".into(),
             seq: 0,
-            value: format!("{}:{hash}", icatalog_media::GENERATOR_VERSION).into_bytes(),
+            value: format!("{version}:{hash}").into_bytes(),
         })?;
     Ok(Generated::Created)
 }
@@ -306,14 +314,15 @@ fn generate_asset(ctx: &Context, asset: &Asset, mode: &str) -> Result<Generated>
 pub(super) fn current_generator(
     ctx: &Context,
     preview: &icatalog_catalog::Preview,
+    version: i64,
 ) -> Result<bool> {
-    let marker = format!("{}:{}", icatalog_media::GENERATOR_VERSION, preview.hash);
+    let marker = format!("{version}:{}", preview.hash);
     Ok(ctx
         .catalog()
         .preview_generator_matches(preview.asset_id, marker.as_bytes())?)
 }
 
-fn read_original(path: &str) -> Option<Vec<u8>> {
+fn read_original(path: &std::path::Path) -> Option<Vec<u8>> {
     if !std::fs::metadata(path).ok()?.is_file() {
         return None;
     }

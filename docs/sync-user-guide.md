@@ -6,6 +6,10 @@ Sync is available in the desktop app through **Server → Connect to Server…**
 
 ## Before you start
 
+**Update the server and all clients before opening catalogues for writing.**
+Schema v12 repairs oversized legacy Collection IDs (D198). Older builds
+refuse upgraded files. Keep a backup of the original catalogue.
+
 Multiple-format Smart Collection rules (D109) keep their existing text representation. Update every client and the server before using format lists or extension aliases; older builds retain that text but match it as one literal format and can show different membership. No schema or protocol migration is involved.
 
 Ten color categories require schema v11 (D152). Upgrade iCatalog on the server
@@ -89,11 +93,28 @@ port 8080 firewall rule. Starting HTTPS on port 8443 leaves any other
 listener running with its own settings. Allow only the intended clients
 through the firewall on the new port.
 
-Obtain a PEM server certificate chain and an unencrypted PEM private key for the
+For a private NAS, [automatic HTTPS in Docker](nas-docker.md#automatic-https-for-a-private-nas)
+generates the certificate and token on first start. The CLI supports the same
+setup with an existing, empty, private directory owned by the service account.
+Replace `nas.home.arpa` with the name or IP clients use.
+
+```sh
+mkdir -m 700 "$HOME/icatalog-security"
+icatalog serve "$HOME/iCatalog/Library.icatalog" --bind 0.0.0.0 --port 8443 \
+  --auto-tls-host nas.home.arpa --security-dir "$HOME/icatalog-security"
+```
+
+Copy only `identity/client` privately to each trusted client. Enter the HTTPS
+URL first, then use **Choose client folder…** under **Security settings** or
+in **Settings → Sync — current catalogue**. Changing the address clears the
+selected files. The CLI uses the same two files as `--ca-file` and `--token-file`.
+Keep the entire security directory on the server for restarts. See the
+[NAS guide](nas-docker.md#automatic-https-for-a-private-nas) for expiry and rotation.
+
+For **manual setup**, obtain a PEM server certificate chain and an unencrypted PEM private key for the
 hostname clients will use. A public CA certificate works with the bundled roots;
 for a private CA, copy its public CA certificate to each client. The certificate
-must cover the hostname or IP in the URL. iCatalog does not issue or renew
-certificates automatically.
+must cover the hostname or IP in the URL. You manage renewal.
 
 Create a random token on the server, for example with OpenSSL:
 
@@ -189,6 +210,10 @@ Before editing a manually copied catalogue, open it in the desktop, choose **Ser
 ```sh
 icatalog sync "$HOME/Pictures/iCatalog/Library.icatalog" --url http://nas:8080
 ```
+
+If the file changes while the desktop Sync dialog is open or the replica
+loses its baseline, reopen the intended catalogue. Sync stops before treating
+it as a first sync (D182).
 
 The first sync installs the current server state and saves the previous local
 file in a timestamped backup such as `Library.rejected-20261031T120000Z.icatalog`.
@@ -299,11 +324,11 @@ initialise a replacement file (D75).
 | Change | Where to make it |
 |---|---|
 | Rating, category, keywords | Any established client copy or the server, including photos with captions or credits; those text fields are preserved |
-| Collection creation, rename, Smart rules, manual membership | Any established client copy or the server |
+| Collection creation, rename, conversion, Smart rules, manual membership | Any established client copy or the server |
 | Import new media, rescan files, refresh extracted metadata | Server |
 | Generate or remove larger previews or change their storage mode | Server |
 
-Import and Update are disabled on client copies. Original media is not copied by sync. Collection deletion is available on client copies (D125); conversion between manual and Smart Collections is not supported.
+Import and Update are disabled on client copies. Original media is not copied by sync. Client copies support Collection deletion (D125) and [conversion between manual and Smart Collections](development.md#manual-and-smart-collections) (D231). Update the server and clients together before converting.
 
 You can also make user edits through the CLI. First inspect your local asset and Collection IDs:
 
@@ -364,6 +389,12 @@ Pending edits survive closing and reopening the app.
 
 Two clients can work independently offline. Edits to different assets or Collections normally both succeed. Changes to the same asset's rating, category or keyword set can conflict, even when the two people changed different fields. Name, rules and membership changes within one Collection are also treated as one unit for conflict detection.
 
+When you convert a Smart Collection to manual, the client saves every
+asset matching the rules on that copy at that time. Sync sends that list
+even if ratings or keywords on another computer have since changed.
+Converting a manual Collection to Smart sends the new rules. Each copy
+then shows matches from its own catalogue.
+
 You can delete a Collection while offline. Its assets and other Collections
 remain. On the next explicit sync, deletion succeeds if the server Collection
 still has the revision you started from. If it changed, recovery shows an
@@ -380,20 +411,33 @@ For edits made before a manual copy's first sync, follow the
 
 ### If a conflicting Collection is absent from the server
 
-Sync can stop with `conflicting server entity is absent from the downloaded catalogue`
-when the server deleted a Collection you edited offline. The same error can
-occur if you created a Collection offline and one of its members has since
-been removed from the server catalogue.
+A Collection you edited offline may have been deleted on the server. The
+server can also reject a new manual Collection if one of its members is
+no longer in the catalogue. Sync saves your local catalogue in a recovery
+backup and shows the server catalogue in the active replica.
 
-**Preserve the active local catalogue.** It can hold the only copy of your
-draft. Sync stops before making a new backup or replacing the catalogue, so
-the resolver can show zero conflicts. Close local writers and copy the
-catalogue and its companion files to a safe location before replacing anything.
-If you need the current server state, clone to a separate filename. Compare
-the copies before re-entering any edits because the server may already have
-accepted other changes. The conflict resolver cannot handle these cases.
+1. Check the Collection name, stable ID and saved members or Smart rules.
+   Use **Open recovery backup read-only** to inspect the complete draft.
+2. Choose **Accept server absence**. This keeps the Collection out of the
+   active replica. The full draft stays in the backup.
+3. Resolve any other conflicts and select **Apply choices and sync**.
+
+In the CLI, follow the [session steps below](#if-sync-reports-conflict-keys-and-a-backup)
+with the Collection key. For example, substitute the actual session ID and UID in
+`icatalog sync-resolve Library.icatalog --action choose --session-id SESSION --key 'collection:UID' --field existence --choice server`.
+Use the returned session ID for the next action.
+
+Keep the backup. To bring the Collection back, create a new one after sync
+and use the backup to restore its rules or add the members still available.
+If an older client stopped before creating a backup, preserve the replica
+and its companion files and retry sync with the updated client.
 
 ### If sync reports conflict keys and a backup
+
+Finish reviewing and applying the saved choices before editing an affected
+asset or changing or deleting an affected Collection. The CLI still allows
+edits to other records during review. Once the choices have been applied
+locally, retrying the transfer preserves later edits.
 
 The active local catalogue now shows the server state. Your draft survives in the backup identified by the output, and a recovery journal stores both sides and any choices beside the catalogue. Other non-conflicting edits from the same sync can still be accepted. The desktop shows each asset by filename and each Collection by name, alongside its stable key. It shows changed fields with both values and the values that match on both sides as read-only shared context. Conflicts are paged, with previous/next controls; the desktop shows the current position. Keyword sets and manual Collection membership also allow a combined choice.
 
@@ -402,6 +446,15 @@ from a keyword or member set and can shorten long values. Matching previews
 can hide differences. Before choosing, compare the active replica for the
 server version with your local draft using **Open recovery backup read-only**
 in the desktop. For Smart rules, use **Full rules**.
+
+If one copy is Smart and the other is manual, choose which complete
+definition to keep. You can choose the name separately. For example, to
+keep your local rules and a server rename, choose **Keep your Smart rules**
+and the server name. In the CLI choose `--field type --choice local`
+and then `--field name --choice server` with the updated session ID.
+If a member of your frozen list is missing, choose the server definition
+and use the backup to recover any surviving additions. Recheck the type
+choice if you previously reviewed it with an older client.
 
 If the server removed an asset belonging to an existing manual Collection,
 **Local** and **Combined** can include the missing asset. If Apply reports
@@ -418,15 +471,15 @@ For CLI recovery, start with a page of conflicts:
 icatalog sync-resolve Library.icatalog --action list --page 0 --page-size 50
 ```
 
-The output includes a session ID, total and page counts, readable asset/Collection names, differing local/server values, saved choices, and shared fields. Request `--page 0` for the first page, displayed as page 1. The default `--page-size` is 50 and it accepts 1–200. Use that session ID with each later action:
+The output includes a session ID, total and page counts, readable asset/Collection names, differing local/server values, saved choices, and shared fields. Request `--page 0` for the first page, displayed as page 1. The default `--page-size` is 50 and it accepts 1–200. Start with that ID. After each `choose`, use the ID it prints for the next command.
 
 ```sh
 icatalog sync-resolve Library.icatalog --action show --session-id SESSION --key 'asset:UID'
 icatalog sync-resolve Library.icatalog --action choose --session-id SESSION --key 'asset:UID' --field rating --choice local
-icatalog sync-resolve Library.icatalog --action apply --session-id SESSION --url https://nas:8443
+icatalog sync-resolve Library.icatalog --action apply --session-id UPDATED_SESSION --url https://nas:8443
 ```
 
-Use `--action choose` for every differing field, with `--choice local`, `server` or `combined` where offered. The combined choice is supported for keyword and manual member sets. Later `list` pages can include the same `--session-id`. Stale session IDs are rejected. `apply` also accepts `--token-file` and `--ca-file`, applies all saved choices transactionally and immediately retries sync. The journal is stored in `<catalogue>.sync-state.sqlite` and remains available after a failed attempt. Replacing the current copy with a stale backup can reproduce the same conflict.
+Use `--action choose` for every differing field, with `--choice local`, `server` or `combined` where offered. The combined choice is supported for keyword and manual member sets. Include the latest `--session-id` for later pages. If another editor changes a choice, reload the list and review all saved choices before applying. `apply` also accepts `--token-file` and `--ca-file`, applies all saved choices transactionally and immediately retries sync. The journal is stored in `<catalogue>.sync-state.sqlite` and remains available after a failed attempt. Replacing the current copy with a stale backup can reproduce the same conflict.
 
 If the server removed an asset you edited offline, review the saved rating,
 category and keywords alongside the backup path. Choose **Accept server deletion**
@@ -492,7 +545,29 @@ Clients receive the catalogue changes on their next sync. Generate reports unava
 
 Use `icatalog previews <catalogue> status` on the server to see its storage mode and count. `external` stores JPEG files beside the catalogue; `embed` copies referenced preview bytes back inside SQLite for a portable file. Conversion verifies the bytes before committing and retains external files afterward.
 
-Double-click an asset in Grid or List, or choose **View preview** in its context menu. **Fit** shows the whole stored preview; **100%** shows one image pixel per display pixel with scrolling. Close it with **Close** or Escape. The viewer works offline with embedded or cached previews, including read-only catalogues. Opening it never reads original media. Stored previews are at most 1920 pixels on the long edge, rather than full-resolution originals.
+In Grid or List, select one image and press **Space** to open its stored preview.
+If the image has only a thumbnail, Space leaves the viewer closed. You can
+always double-click the image or choose **View preview** in its context menu
+to check preview availability.
+
+With several images selected, press **Space** to browse them in the order
+shown in Grid or List. The carousel starts on the focused image if it belongs
+to the selection, otherwise on the primary image. Use the **Left** and **Right**
+arrow keys or click the triangles on either side of the preview. Going
+past the last image returns to the first. A missing preview still has a place
+in the carousel. You can move on or use the available actions for that image.
+Closing the viewer preserves your selection.
+
+The filename appears directly below the image. Hover over a shortened name
+to see it in full. The count at the bottom of the dialog shows your position
+in the carousel.
+
+**Fit** centres the whole stored preview in the viewing area. **100%** shows
+one image pixel per display pixel. The image stays centred wherever it fits,
+and you can scroll to see the rest. Choose **Close** or press **Escape** to return
+to browsing. The viewer works offline with embedded or cached previews,
+including in read-only catalogues. Opening it never reads original media.
+Stored previews are at most 1920 pixels on the long edge.
 
 On a standalone catalogue or on the server with the originals available, choose one of these desktop actions.
 

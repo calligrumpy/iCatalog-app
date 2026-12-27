@@ -11,11 +11,11 @@ background, select backlog work, or add an AI dependency to iCatalog.
 | `catalogue_sync` | SQLite migrations, transactions, revision compatibility, sync conflicts and recovery | Catalogue, engine and sync crates |
 | `native_ui` | Native egui interaction, accessibility, layout and visual checks | `crates/icatalog-ui/` |
 | `release_deployment` | Desktop/NAS packaging, Docker/Compose and CI validation | `packaging/`, release workflows and assigned tasks |
-| `reviewer` | Independent review for crashes, data loss, compatibility, layering, tests and documentation | Read-only inspection of the assigned change |
-| `codebase_reviewer` | Systematic broad review across subsystems, entry points and shared invariants | Read-only inspection of the requested codebase or area |
+| `reviewer` | Functional review for crashes, data loss, compatibility, layering, tests and documentation | Read-only inspection of the assigned change |
+| `codebase_reviewer` | Functional review across subsystems, entry points and shared invariants | Read-only inspection of the requested codebase or area |
 | `accessibility_reviewer` | Keyboard-only workflows, focus, visual cues, AccessKit semantics and screen-reader feedback | Read-only review of native desktop interactions |
 | `tester` | Test coverage, regression scenarios and verification | Read-only testing of the assigned behavior |
-| `security_reviewer` | Security review of trust boundaries, hostile inputs, sync, dependencies and deployment | Read-only inspection of the assigned target |
+| `security_reviewer` | Explicitly requested security review of trust boundaries, file handling, sync, dependencies and deployment | Read-only inspection of the assigned target |
 
 The main conversation remains the coordinator. It chooses the relevant roles,
 assigns file ownership, integrates results and owns the final workspace checks.
@@ -40,15 +40,16 @@ if the current session has not discovered them. Ask for an agent by its name, fo
 > samples, then cover supported and hostile cases with synthetic fixtures.
 
 > Implement Docker/Compose packaging with release_deployment, then have reviewer
-> examine persistence, permissions and restart behaviour using disposable data.
+> examine persistence and restart behaviour using disposable data.
 
 > Have native_ui implement this dialog change while catalogue_sync independently
 > reviews whether the existing command supports it. Assign disjoint files.
 
 > Have reviewer review the current diff for crashes, data loss and missing tests.
 
-> Have codebase_reviewer review the codebase, including sibling actions and
-> changes between selection and execution. Report coverage and unexamined areas.
+> Use codebase_reviewer for a [subsystem-by-subsystem review](#reviewing-by-subsystem)
+> of iCatalog. Start with the catalogue and combine the findings and coverage
+> from all passes into one report.
 
 > Have accessibility_reviewer start in Grid with a disposable catalogue and an
 > existing manual Collection. Using only the keyboard, select a photo, change its
@@ -59,13 +60,93 @@ if the current session has not discovered them. Ask for an agent by its name, fo
 > Have tester assess the sync recovery tests, run relevant checks, and report
 > missing regression scenarios and platform gaps.
 
-> Have security_reviewer inspect the sync authentication changes and their trust
-> boundaries, using disposable data and reporting concrete attack paths and gaps.
+> Have security_reviewer check whether the sync changes preserve the documented
+> token handling rules. Use disposable data and report evidence and gaps.
 
 If a runtime cannot select custom roles, the coordinator can read the corresponding
 TOML and include its `developer_instructions` in a normal subagent's assignment.
 Report that fallback accurately rather than claiming native role loading succeeded.
 Do not add an API service or a second orchestration framework to use these briefs.
+
+## Choosing a reviewer (D225)
+
+General reviews exclude security review, even when the request covers the whole
+repository. Keep crashes, malformed input, data loss and recovery in functional
+scope. For example, check whether a failed sync preserves local edits.
+
+| Request | Assignment |
+|---|---|
+| Review this sync diff | `reviewer` |
+| Review the entire codebase | `codebase_reviewer` |
+| Review sync security | `security_reviewer` |
+| Review this diff for correctness and security | Separate `reviewer` and `security_reviewer` passes with distinct findings |
+
+Only assign `security_reviewer` when the user explicitly requests security review.
+Include the request, target and relevant trust boundaries in its brief. Keep
+[required independent passes](../AGENTS.md#8-parallel-agents) in place.
+
+For security reviews, name the protection to verify and include only the context
+needed to check it. For example, ask whether saving sync settings keeps tokens
+out of the settings file. See [OpenAI’s guidance on additional safety checks](https://help.openai.com/en/articles/20001326-additional-safety-checks-for-biological-and-cybersecurity-requests-in-chatgpt-codex-and-the-api)
+for how to narrow a blocked request or report a possible mistake.
+
+## Reviewing by subsystem
+
+For a broad review (D149), the coordinator gives the existing read-only
+[`codebase_reviewer`](../.codex/agents/codebase_reviewer.toml) one focused
+assignment at a time. Use `reviewer` for a specified change and for the
+[required independent passes](../AGENTS.md#8-parallel-agents).
+
+**1. Map the request.** Record the revision and working-tree state. List the
+workflows, entry points and guarantees shared across subsystems. Use the
+following passes for the application, selecting only relevant ones for a
+narrower request. For a repository-wide review, also account for the legacy
+parser, build and release tooling, deployment and any other areas in scope.
+
+| Pass | What to follow |
+|---|---|
+| Catalogue | Open, migration and writes through commit or rollback. Check identity, revisions and preservation of existing data. |
+| Engine | Command enablement, validation and dispatch through database and filesystem effects. Check interrupted operations and recovery. |
+| Desktop | Selection, drafts and confirmations through worker completion and refresh. Check what survives a failed or stale action. |
+| Media | Metadata, thumbnails and previews from input to output. Check format compatibility, resource bounds and preservation of originals. |
+| Sync | Local edits through upload, conflict resolution, backup and replacement. Check retries and recovery of pending work. |
+| CLI | OS arguments and paths through command dispatch, output and exit status. Check invalid input and partial failures. |
+
+**2. Assign a workflow.** Name the expected outcome, relevant callers, files
+to inspect and checks to run. Split large passes by user action, as in this
+desktop assignment.
+
+> Review desktop keyword editing in `icatalog-ui`. Follow **Add** through the
+> engine's `edit` command to the catalogue. If another session replaces the
+> selected asset before the click, the replacement must remain unchanged and
+> the draft must remain recoverable. Check `rejected_keyword_edit_preserves_the_draft`
+> for both outcomes and reproduce with a disposable catalogue if practical.
+> Report findings, evidence and gaps without changing the code.
+
+**3. Trace and verify.** Prioritise data loss, crashes and incorrect writes.
+Follow normal and failure paths across crate boundaries. Apply the
+[state-change cases](development.md#testing-changes-across-operations) where
+relevant. For each defect, inspect sibling actions and other callers that rely
+on the same guarantee, then continue through the assigned scope. Use synthetic,
+disposable data for reproduction. Distinguish observed failures from code
+traces and unverified platform behaviour.
+
+**4. Record coverage after each pass.** The coordinator keeps a running table
+in the review report, including passes with no findings. Carry unresolved
+questions into the next relevant assignment. If the revision or working tree
+changes, identify which conclusions need rechecking.
+
+| Pass and status | Workflows and callers examined | Checks and results | Findings, gaps and follow-up |
+|---|---|---|---|
+| Desktop (example, partial) | Add keyword → `edit` | Read test assertions only | Test changes the UID in place. Check deletion and recreation with a reused row ID. |
+
+**5. Reconcile across subsystems.** Compare the coverage table with the
+original scope. Check that each shared guarantee was traced from the caller
+to the point of effect. Follow up on gaps where possible and name any blocked
+or unexamined paths. Group duplicate findings by cause, retaining every
+affected entry point. Report findings in severity order with file and line,
+trigger, user impact, evidence and missing regression coverage. State remaining
+uncertainty even when no defects were found. The coordinator owns any fixes.
 
 ## Maintaining project instructions
 
@@ -125,9 +206,8 @@ versions or promise planned features.
 - Consider `accessibility_reviewer` for custom controls, navigation or dialog
   changes, and workflows that use drag, hover or context menus. Give it a start
   state and a user-visible outcome. Assign resulting UI fixes to `native_ui`.
-- Consider a separate `security_reviewer` pass for changes to sync, authentication,
-  untrusted file parsing, dependencies, release artifacts or deployment. Give it a
-  defined target and trust boundaries. It uses the [OWASP API Security Top 10](https://owasp.org/www-project-api-security/)
+- For an [explicit security review](#choosing-a-reviewer-d225), `security_reviewer`
+  uses the [OWASP API Security Top 10](https://owasp.org/www-project-api-security/)
   and applicable [ASVS](https://asvs.owasp.org/) requirements as prompts, not a
   compliance claim. A review does not replace testing or a human assessment.
 

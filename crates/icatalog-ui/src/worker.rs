@@ -79,6 +79,19 @@ pub(crate) fn open_initialized_existing(path: &Path) -> Result<Context> {
     Ok(context)
 }
 
+/// A copy can have the same catalogue ID, generation and asset UIDs.
+pub(super) fn check_opened_file(
+    current: &Context,
+    expected_file: Option<icatalog_engine::CatalogueFileIdentity>,
+) -> Result<()> {
+    if expected_file.is_none() || current.opened_catalogue_identity() != expected_file {
+        return Err(EngineError::BadParam(
+            "catalogue changed at this path. Reopen it before continuing.".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl Worker {
     #[cfg(test)]
     pub(crate) fn blocked_for_test(release: std::sync::mpsc::Receiver<()>) -> Self {
@@ -133,29 +146,27 @@ impl Worker {
             .spawn(move || {
                 let read_only = matches!(id.as_str(), "sync-check" | "preview")
                     || source_inspection
+                    || (id == "collection" && params.get("action") == Some("preview-smart"))
                     || (id == "folder" && matches!(params.get("action"), Some("list" | "pending")))
                     || (id == "sync-resolve"
                         && matches!(params.get("action"), Some("list" | "show")));
                 let mut context = match id.as_str() {
                     "clone" => Context::for_destination(path)?,
                     "init" => Context::open(path)?,
-                    "previews" | "describe"
-                        if removing_previews || params.get("action") == Some("generate") =>
+                    _ if read_only
+                        && !matches!(id.as_str(), "sync-check" | "sync-resolve" | "preview") =>
                     {
-                        let current = Context::open_current(&path)?;
-                        // A copy can have the same catalogue ID, generation and asset UIDs.
-                        if expected_file.is_none()
-                            || current.opened_catalogue_identity() != expected_file
-                        {
-                            return Err(EngineError::BadParam(
-                                "catalogue changed at this path. Reopen it before trying again."
-                                    .into(),
-                            ));
-                        }
+                        Context::open_read_only(&path)?
+                    }
+                    _ => {
+                        let current = if read_only {
+                            Context::open_read_only(&path)?
+                        } else {
+                            Context::open_current(&path)?
+                        };
+                        check_opened_file(&current, expected_file)?;
                         current
                     }
-                    _ if read_only => Context::open_read_only(&path)?,
-                    _ => open_initialized_existing(&path)?,
                 };
                 context.set_media_read_only(media_read_only);
                 context.set_progress_sink(Some(std::sync::Arc::new(move |event| {

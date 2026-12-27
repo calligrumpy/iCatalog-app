@@ -69,7 +69,7 @@ pub(super) fn run(ctx: &mut Context, params: &Params) -> Result<Outcome> {
             let id = super::collection::require_id(ctx, params, "id")?;
             let Some(mut rules) = ctx.catalog().smart_rules(id)? else {
                 return Err(EngineError::BadParam(
-                    "this is a manual collection; create a Smart Collection to use rules".into(),
+                    "this is a manual collection. Use convert-smart to replace membership with rules".into(),
                 ));
             };
             if params.require("action")? == "set-rules" {

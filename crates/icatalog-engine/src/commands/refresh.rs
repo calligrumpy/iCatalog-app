@@ -62,12 +62,7 @@ impl Command for Refresh {
 }
 
 fn refresh(ctx: &Context, asset: Asset) -> Result<Outcome> {
-    let path = Path::new(&asset.path);
-    if !path.is_absolute() || asset.path_raw.is_some() {
-        return Err(EngineError::Unsupported(
-            "Refresh needs an absolute original path on this computer".into(),
-        ));
-    }
+    let path = super::media_root::original_path(&asset)?;
     let source_id = match asset.folder_id {
         Some(folder) => {
             ctx.catalog()

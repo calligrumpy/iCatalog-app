@@ -2,7 +2,7 @@
 //! L3 commands own all transfer, validation, conflict and backup behaviour.
 use super::{worker, App, Context, FolderSelection, Params};
 use eframe::egui;
-use icatalog_engine::{EngineError, Outcome};
+use icatalog_engine::{EngineError, Outcome, SyncEntityKind};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -115,7 +115,8 @@ pub(super) fn load_preferences(path: &Path, catalogue_id: &str) -> Result<SyncPr
                         url,
                         ..Default::default()
                     };
-                    save_preferences(path, &prefs)?;
+                    // A separate window may already have saved a new connection.
+                    write_preferences(path, &prefs, true)?;
                     return Ok(prefs);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -178,6 +179,24 @@ pub(super) fn load_preferences(path: &Path, catalogue_id: &str) -> Result<SyncPr
 }
 
 pub(super) fn save_preferences(path: &Path, prefs: &SyncPreferences) -> Result<(), String> {
+    write_preferences(path, prefs, false)
+}
+
+fn create_preferences(path: &Path, prefs: &SyncPreferences) -> Result<(), String> {
+    let _lock =
+        super::appearance::SettingsLock::acquire(&settings_path(path).with_extension("lock"))?;
+    // The destination was vacant when Clone published the database. Another
+    // window may have saved its own settings before this worker finished.
+    match std::fs::symlink_metadata(legacy_settings_path(path)) {
+        Ok(_) => return Err("Legacy connection settings already exist.".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+
+    write_preferences(path, prefs, true)
+}
+
+fn write_preferences(path: &Path, prefs: &SyncPreferences, create: bool) -> Result<(), String> {
     if prefs.url.len() > MAX_URL_BYTES {
         return Err("server address exceeds 8 KiB".into());
     }
@@ -226,8 +245,93 @@ pub(super) fn save_preferences(path: &Path, prefs: &SyncPreferences) -> Result<(
         .and_then(|()| file.sync_all())
         .map_err(|e| e.to_string())?;
     drop(file);
-    std::fs::rename(temp.path(), settings).map_err(|e| e.to_string())?;
+    if create {
+        std::fs::hard_link(temp.path(), settings).map_err(|e| e.to_string())?;
+    } else {
+        std::fs::rename(temp.path(), settings).map_err(|e| e.to_string())?;
+    }
     Ok(())
+}
+
+fn persisted(prefs: &SyncPreferences) -> SyncPreferences {
+    let mut stored = prefs.clone();
+    if !stored.remember_security_files {
+        stored.token_file = None;
+        stored.ca_file = None;
+    }
+    stored
+}
+
+// Keep the address, opt-in and selected credentials associated with the server
+// the user reviewed. Never transfer them across concurrent server changes.
+pub(super) fn update_preferences(
+    path: &Path,
+    previous: &SyncPreferences,
+    mut draft: SyncPreferences,
+) -> Result<SyncPreferences, String> {
+    const CHANGED: &str =
+        "Connection settings changed in another window. Reopen the catalogue to review them.";
+    let _lock =
+        super::appearance::SettingsLock::acquire(&settings_path(path).with_extension("lock"))?;
+    let latest = load_preferences(path, &previous.catalogue_id)?;
+    let before = persisted(previous);
+    if latest != before {
+        if latest.url != previous.url
+            || draft.url != previous.url
+            || draft.catalogue_id != previous.catalogue_id
+        {
+            return Err(CHANGED.into());
+        }
+        if draft.check_on_open == previous.check_on_open {
+            draft.check_on_open = latest.check_on_open;
+        }
+        // A concurrent change to the remember option must never opt a
+        // session-only path into persistence, or discard an edited path.
+        if latest.remember_security_files != previous.remember_security_files {
+            if draft.remember_security_files != previous.remember_security_files
+                || draft.token_file != previous.token_file
+                || draft.ca_file != previous.ca_file
+            {
+                return Err(CHANGED.into());
+            }
+            draft.remember_security_files = latest.remember_security_files;
+            draft.token_file = latest.token_file.clone();
+            draft.ca_file = latest.ca_file.clone();
+        } else {
+            for (old, saved, edited) in [
+                (
+                    &before.token_file,
+                    &latest.token_file,
+                    &mut draft.token_file,
+                ),
+                (&before.ca_file, &latest.ca_file, &mut draft.ca_file),
+            ] {
+                if saved != old {
+                    if draft.remember_security_files != previous.remember_security_files
+                        || (edited != old && edited != saved)
+                    {
+                        return Err(CHANGED.into());
+                    }
+                    edited.clone_from(saved);
+                }
+            }
+        }
+    }
+    if draft.check_on_open
+        && !draft.remember_security_files
+        && (draft.token_file.is_some() || draft.ca_file.is_some())
+    {
+        if latest != before {
+            return Err(CHANGED.into());
+        }
+        return Err(
+            "Remember the connection file paths or turn off the opening check in Settings.".into(),
+        );
+    }
+    if persisted(&draft) != latest {
+        save_preferences(path, &draft)?;
+    }
+    Ok(draft)
 }
 
 #[cfg(test)]
@@ -268,6 +372,19 @@ pub(super) fn preference_file_path(
         return Err("security file path must be absolute and at most 8 KiB".into());
     }
     Ok(Some(value.to_owned()))
+}
+
+pub(super) fn client_folder(
+    ui: &mut egui::Ui,
+    pickers: &mut super::pickers::Pickers,
+    intent: super::pickers::Intent,
+) {
+    ui.horizontal_wrapped(|ui| {
+        if ui.button("Choose client folder…").clicked() {
+            pickers.ask(ui.ctx(), intent);
+        }
+        ui.small("Use sync.token and ca.pem together.");
+    });
 }
 
 // Native pickers supply paths only; the L3 command reads and validates file contents.
@@ -367,7 +484,7 @@ impl App {
         self.pending_collection_toggle = None;
         self.sync_dialog = Some(SyncDialog {
             clone,
-            require_replica: false,
+            require_replica: !clone && self.replica,
             url: self.sync_url.clone(),
             destination: None,
             token_file: self
@@ -429,6 +546,7 @@ impl App {
                 let enter = address.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.small("Use HTTPS for remote credentials. HTTP is available on trusted networks.");
                 egui::CollapsingHeader::new("Security settings").show(ui, |ui| {
+                    client_folder(ui, &mut self.pickers, super::pickers::Intent::SyncClientFolder);
                     let changed = security_file(ui, "Choose token file…", "Clear token file", &mut dialog.token_file, &mut self.pickers, super::pickers::Intent::SyncToken)
                         | security_file(ui, "Choose CA file…", "Clear CA file", &mut dialog.ca_file, &mut self.pickers, super::pickers::Intent::SyncCa);
                     ui.checkbox(&mut dialog.remember_security_files, "Remember token and CA file paths on this computer");
@@ -532,8 +650,11 @@ impl App {
                 ui.set_width(650.0);
                 close = super::dialog::header(ui, "Resolve sync conflicts", self.worker.is_none());
                 let selected_conflict = dialog.conflicts.get(dialog.selected_conflict);
-                if selected_conflict.is_some_and(|conflict| conflict.deleted_asset_draft.is_some()) {
-                    ui.label("Review the asset's saved annotations before accepting the server deletion.");
+                if let Some(conflict) = selected_conflict.filter(|c| c.absent_server_draft.is_some()) {
+                    ui.label(match conflict.kind {
+                        SyncEntityKind::Asset => "Review the asset's saved annotations before accepting the server deletion.",
+                        SyncEntityKind::Collection => "Review the saved Collection. Accepting leaves it in the backup without uploading it.",
+                    });
                 } else {
                     ui.label("Review each conflict and choose the value to keep. Apply choices and sync sends them to the server.");
                 }
@@ -576,22 +697,32 @@ impl App {
                         columns[1].strong(format!("{} · {}", conflict_kind(conflict.kind), conflict.display_name));
                         columns[1].label(format!("Stable ID: {}", conflict.key));
                         egui::ScrollArea::vertical().max_height(220.0).show(&mut columns[1], |ui| {
-                            if let Some(draft) = &conflict.deleted_asset_draft {
-                                ui.label("The server removed this asset from the catalogue. The original media file may still exist.");
-                                ui.strong("Your saved annotations in the recovery backup");
+                            if let Some(draft) = &conflict.absent_server_draft {
+                                let (source, accept) = match conflict.kind {
+                                    SyncEntityKind::Asset => {
+                                        ui.label("The server removed this asset from the catalogue. The original media file may still exist.");
+                                        ui.strong("Your saved annotations in the recovery backup");
+                                        ("saved annotation", "Accept server deletion")
+                                    }
+                                    SyncEntityKind::Collection => {
+                                        ui.label("This Collection is absent from the server.");
+                                        ui.strong("Your saved Collection in the recovery backup");
+                                        ("saved Collection", "Accept server absence")
+                                    }
+                                };
                                 for field in draft {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.label(conflict_field_caption(&field.field));
                                         if matches!(&field.value, icatalog_engine::SyncValue::Set(items) if items.is_empty()) {
                                             ui.label("None");
                                         } else {
-                                            conflict_value(ui, &field.field, &field.value, (&conflict.key, &field.field, "draft"), "saved annotation");
+                                            conflict_value(ui, &field.field, &field.value, (&conflict.key, &field.field, "draft"), source);
                                         }
                                     });
                                 }
                                 if let Some(field) = conflict.fields.iter().find(|field| field.field == "existence") {
                                     let choice = icatalog_engine::SyncChoice::Server;
-                                    if ui.add_enabled(self.worker.is_none(), egui::Button::selectable(field.choice == Some(choice), "Accept server deletion")).clicked() {
+                                    if ui.add_enabled(self.worker.is_none(), egui::Button::selectable(field.choice == Some(choice), accept)).clicked() {
                                         choice_action = Some((conflict.key.clone(), field.field.clone(), choice));
                                     }
                                 }
@@ -613,11 +744,10 @@ impl App {
                                     conflict_value(ui, &field.field, &field.server, (&conflict.key, &field.field, "server"), "server version");
                                     let current = field.choice;
                                     ui.horizontal_wrapped(|ui| {
-                                        let is_collection_deletion = conflict.kind == icatalog_engine::SyncEntityKind::Collection
-                                            && field.field == "existence";
+                                        let (local, server) = conflict_choice_labels(conflict.kind, field);
                                         for (label, choice) in [
-                                            (if is_collection_deletion { "Delete Collection and server changes".to_owned() } else { format!("Keep your saved edits for {caption}") }, icatalog_engine::SyncChoice::Local),
-                                            (if is_collection_deletion { "Keep server Collection".to_owned() } else { format!("Keep server version for {caption}") }, icatalog_engine::SyncChoice::Server),
+                                            (local, icatalog_engine::SyncChoice::Local),
+                                            (server, icatalog_engine::SyncChoice::Server),
                                         ] {
                                             if ui.add_enabled(self.worker.is_none(), egui::Button::selectable(current == Some(choice), label)).clicked() {
                                                 choice_action = Some((conflict.key.clone(), field.field.clone(), choice));
@@ -780,42 +910,43 @@ impl App {
         self.set_menu_enabled(self.worker.is_none());
     }
 
+    // Release the reader before replacement on Windows, but keep the identity
+    // the user reviewed. The worker rechecks it on its own connection.
+    fn start_replacing_worker(
+        &mut self,
+        id: &str,
+        params: Params,
+    ) -> icatalog_engine::Result<worker::Worker> {
+        self.ctx.verify_open_catalogue_path()?;
+        let expected_file = self.ctx.opened_catalogue_identity();
+        self.ctx = Context::for_destination(&self.path)?;
+        match worker::Worker::start_with_media_protection(
+            self.path.clone(),
+            id.into(),
+            params,
+            self.media_protected(),
+            expected_file,
+        ) {
+            Ok(worker) => Ok(worker),
+            Err(error) => {
+                self.reopen_after_sync();
+                Err(error.into())
+            }
+        }
+    }
+
     pub(super) fn start_sync_recovery(&mut self) {
         if self.worker.is_some() || !self.recovery_pending {
             return;
         }
-        let path = self.path.clone();
         let assets = Some(self.selection.capture_uids(&self.assets));
-        let mut collections = None;
-        if let FolderSelection::Collections(ids) = &self.folder_sel {
-            let mut uids = Vec::new();
-            for id in ids {
-                match self.ctx.catalog().collection_uid_by_id(*id) {
-                    Ok(Some(uid)) => uids.push(uid),
-                    Ok(None) => {}
-                    Err(error) => {
-                        self.status = format!("Cannot preserve Collection selection: {error}");
-                    }
-                }
-            }
-            collections = Some(uids);
-        }
-        let placeholder = match Context::for_destination(&path) {
-            Ok(ctx) => ctx,
-            Err(error) => {
-                self.recovery_error = Some(error.to_string());
-                self.sync_read_only = true;
-                self.status = format!("Cannot release catalogue for recovery: {error}");
-                return;
-            }
-        };
-        self.ctx = placeholder;
-        self.recovery_selected_assets = assets;
-        self.recovery_selected_collections = collections;
+        let collections = self.selected_collection_uids();
         let mut params = Params::new();
         params.set("action", "recover");
-        match self.start_worker(path, "sync-resolve", params) {
+        match self.start_replacing_worker("sync-resolve", params) {
             Ok(worker) => {
+                self.recovery_selected_assets = assets;
+                self.recovery_selected_collections = collections;
                 self.worker = Some(worker);
                 self.recovering_snapshot = true;
                 self.sync_progress = None;
@@ -823,7 +954,6 @@ impl App {
             }
             Err(error) => {
                 self.recovering_snapshot = false;
-                self.reopen_after_sync();
                 self.recovery_error = Some(error.to_string());
                 self.sync_read_only = true;
                 self.status = format!("Cannot resume interrupted sync recovery: {error}");
@@ -864,22 +994,8 @@ impl App {
                         self.pending_asset_selection = Some(assets);
                     }
                     if let Some(uids) = self.recovery_selected_collections.take() {
-                        let mut ids = Vec::new();
-                        for uid in uids {
-                            match self.ctx.catalog().collection_id_by_uid(&uid) {
-                                Ok(Some(id)) => ids.push(id),
-                                Ok(None) => {}
-                                Err(error) => {
-                                    self.status =
-                                        format!("Cannot restore Collection selection: {error}")
-                                }
-                            }
-                        }
-                        self.folder_sel = if ids.is_empty() {
-                            FolderSelection::All
-                        } else {
-                            FolderSelection::Collections(ids)
-                        };
+                        self.collection_anchor = None;
+                        self.pending_collection_selection = Some(uids);
                     }
                     self.refresh_sync_latch();
                     if self.recovery_pending || !self.recovery_conflicts.is_empty() {
@@ -987,6 +1103,9 @@ impl App {
             params.set("ca-file", path);
         }
         let mut prefs = self.sync_preferences.clone();
+        if prefs.url != dialog.url.trim() {
+            prefs.check_on_open = false;
+        }
         prefs.url = dialog.url.trim().to_owned();
         prefs.remember_security_files = dialog.remember_security_files;
         prefs.token_file = match preference_file_path(dialog.token_file.as_deref(), true) {
@@ -1007,26 +1126,37 @@ impl App {
                 return;
             }
         };
-        if let Err(error) = save_preferences(&self.path, &prefs) {
-            if let Some(d) = &mut self.conflict_dialog {
-                d.error = Some(format!("Cannot save settings: {error}"));
-            }
-            return;
-        }
-        self.sync_preferences = prefs;
-        self.sync_url = dialog.url.trim().to_owned();
-        let selected_assets = Some(self.selection.capture_uids(&self.assets));
-        let path = self.path.clone();
-        self.ctx = match Context::for_destination(&self.path) {
-            Ok(ctx) => ctx,
+        match update_preferences(&self.path, &self.sync_preferences, prefs) {
+            Ok(saved) => self.sync_preferences = saved,
             Err(error) => {
                 if let Some(d) = &mut self.conflict_dialog {
-                    d.error = Some(error.to_string());
+                    d.error = Some(format!("Cannot save settings: {error}"));
                 }
                 return;
             }
-        };
-        match self.start_worker(path.clone(), "sync-resolve", params) {
+        }
+        self.sync_url = self.sync_preferences.url.clone();
+        if let Some(dialog) = &mut self.conflict_dialog {
+            let files_changed = dialog.token_file.as_deref()
+                != self.sync_preferences.token_file.as_deref().map(Path::new)
+                || dialog.ca_file.as_deref()
+                    != self.sync_preferences.ca_file.as_deref().map(Path::new);
+            dialog.remember_security_files = self.sync_preferences.remember_security_files;
+            dialog.token_file = self
+                .sync_preferences
+                .token_file
+                .as_deref()
+                .map(PathBuf::from);
+            dialog.ca_file = self.sync_preferences.ca_file.as_deref().map(PathBuf::from);
+            if files_changed {
+                dialog.error = Some("Connection files changed in another window. Review them before applying choices.".into());
+                return;
+            }
+        }
+        let selected_assets = Some(self.selection.capture_uids(&self.assets));
+        let selected_collections = self.selected_collection_uids();
+        let path = self.path.clone();
+        match self.start_replacing_worker("sync-resolve", params) {
             Ok(worker) => {
                 self.worker = Some(worker);
                 self.sync_progress = None;
@@ -1035,13 +1165,12 @@ impl App {
                     url: self.sync_url.clone(),
                     clone: false,
                     untracked: false,
-                    selected_collections: None,
+                    selected_collections,
                     selected_assets,
                 });
                 self.set_menu_enabled(false);
             }
             Err(error) => {
-                self.reopen_after_sync();
                 if let Some(d) = &mut self.conflict_dialog {
                     d.error = Some(format!("Cannot start conflict resolution: {error}"));
                 }
@@ -1097,25 +1226,7 @@ impl App {
             }
             if !clone {
                 selected_assets = Some(self.selection.capture_uids(&self.assets));
-                if let FolderSelection::Collections(ids) = &self.folder_sel {
-                    let mut uids = Vec::new();
-                    for id in ids {
-                        if let Some(uid) = self
-                            .ctx
-                            .catalog()
-                            .collection_uid_by_id(*id)
-                            .map_err(|e| e.to_string())?
-                        {
-                            uids.push(uid);
-                        }
-                    }
-                    selected_collections = Some(uids);
-                }
-                // Release the desktop reader before the worker swaps the file.
-                // This also makes replacement possible on Windows.
-                let placeholder =
-                    Context::for_destination(&self.path).map_err(|e| e.to_string())?;
-                self.ctx = placeholder;
+                selected_collections = self.selected_collection_uids();
             }
             Ok(())
         })();
@@ -1125,7 +1236,13 @@ impl App {
             }
             return;
         }
-        match self.start_worker(path.clone(), if clone { "clone" } else { "sync" }, params) {
+        let worker = if clone {
+            self.start_worker(path.clone(), "clone", params)
+                .map_err(EngineError::from)
+        } else {
+            self.start_replacing_worker("sync", params)
+        };
+        match worker {
             Ok(worker) => {
                 self.sync_progress = None;
                 self.worker = Some(worker);
@@ -1151,9 +1268,6 @@ impl App {
                 self.set_menu_enabled(false);
             }
             Err(error) => {
-                if !clone {
-                    self.reopen_after_sync();
-                }
                 if let Some(d) = &mut self.sync_dialog {
                     d.error = Some(format!("Cannot start sync: {error}"));
                 }
@@ -1224,12 +1338,14 @@ impl App {
             self.selection = Default::default();
             self.collection_anchor = None;
             self.search.clear();
+            self.submit_search();
             self.expanded.clear();
             self.collapsed_devices.clear();
         }
         if !job.clone || result.is_ok() {
             self.reopen_after_sync();
         }
+        let previous_preferences = self.sync_preferences.clone();
         if result.is_ok() && self.catalogue_error.is_none() {
             if let Ok(Some(row)) = self.ctx.catalog().catalogue() {
                 self.sync_preferences.catalogue_id = row.id;
@@ -1290,26 +1406,8 @@ impl App {
             Err(error) => error.to_string(),
         };
         if let Some(uids) = job.selected_collections {
-            // Local numeric Collection ids can change when concurrent creations
-            // are reconciled. Keep the selected identity, never a reused row id.
-            let restored = (|| -> icatalog_engine::Result<Vec<i64>> {
-                let mut ids = Vec::new();
-                for uid in uids {
-                    if let Some(id) = self.ctx.catalog().collection_id_by_uid(&uid)? {
-                        ids.push(id);
-                    }
-                }
-                Ok(ids)
-            })();
             self.collection_anchor = None;
-            self.folder_sel = match restored {
-                Ok(ids) if !ids.is_empty() => FolderSelection::Collections(ids),
-                Ok(_) => FolderSelection::All,
-                Err(error) => {
-                    message.push_str(&format!("\nCannot restore Collection selection: {error}"));
-                    FolderSelection::All
-                }
-            };
+            self.pending_collection_selection = Some(uids);
         }
         // Remember sync attempts too, including offline deferrals, for retry.
         // A failed clone never changes the current catalogue's connection.
@@ -1332,8 +1430,35 @@ impl App {
                     .and_then(Path::to_str)
                     .map(str::to_owned);
             }
-            if let Err(error) = save_preferences(&self.path, &self.sync_preferences) {
+            let saved = if job.clone {
+                create_preferences(&self.path, &self.sync_preferences)
+            } else {
+                update_preferences(
+                    &self.path,
+                    &previous_preferences,
+                    self.sync_preferences.clone(),
+                )
+                .map(|prefs| self.sync_preferences = prefs)
+            };
+            if let Err(error) = saved {
                 message.push_str(&format!("\nCannot remember server address: {error}"));
+                // Keep a failed draft in the dialog for retry, without treating
+                // it as the saved state of an unchanged catalogue.
+                if !job.clone
+                    && conflicts.is_empty()
+                    && previous_preferences.catalogue_id == self.sync_preferences.catalogue_id
+                {
+                    self.sync_url = previous_preferences.url.clone();
+                    self.sync_preferences = previous_preferences;
+                }
+            } else if let Some(dialog) = &mut self.sync_dialog {
+                dialog.remember_security_files = self.sync_preferences.remember_security_files;
+                dialog.token_file = self
+                    .sync_preferences
+                    .token_file
+                    .as_deref()
+                    .map(PathBuf::from);
+                dialog.ca_file = self.sync_preferences.ca_file.as_deref().map(PathBuf::from);
             }
         }
         let reopen_error = self.catalogue_error.clone();
@@ -1453,10 +1578,10 @@ fn choice_key(choice: icatalog_engine::SyncChoice) -> &'static str {
     }
 }
 
-fn conflict_kind(kind: icatalog_engine::SyncEntityKind) -> &'static str {
+fn conflict_kind(kind: SyncEntityKind) -> &'static str {
     match kind {
-        icatalog_engine::SyncEntityKind::Asset => "Asset",
-        icatalog_engine::SyncEntityKind::Collection => "Collection",
+        SyncEntityKind::Asset => "Asset",
+        SyncEntityKind::Collection => "Collection",
     }
 }
 
@@ -1507,6 +1632,41 @@ fn conflict_field_caption(field: &str) -> &str {
         "label" => "category",
         _ => field,
     }
+}
+
+fn conflict_choice_labels(
+    kind: SyncEntityKind,
+    field: &icatalog_engine::SyncFieldConflict,
+) -> (String, String) {
+    use icatalog_engine::SyncValue;
+    if kind == SyncEntityKind::Collection {
+        match (field.field.as_str(), &field.local, &field.server) {
+            ("existence", _, _) => {
+                return (
+                    "Delete Collection and server changes".into(),
+                    "Keep server Collection".into(),
+                )
+            }
+            ("type", SyncValue::Rules(_), SyncValue::Text(_)) => {
+                return (
+                    "Keep your Smart rules".into(),
+                    "Keep server manual membership".into(),
+                )
+            }
+            ("type", SyncValue::Text(_), SyncValue::Rules(_)) => {
+                return (
+                    "Keep your manual membership".into(),
+                    "Keep server Smart rules".into(),
+                )
+            }
+            _ => {}
+        }
+    }
+    let caption = conflict_field_caption(&field.field);
+    (
+        format!("Keep your saved edits for {caption}"),
+        format!("Keep server version for {caption}"),
+    )
 }
 
 fn conflict_value(
@@ -1667,6 +1827,26 @@ mod tests {
     }
 
     #[test]
+    fn opening_check_cannot_drop_its_saved_paths_during_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("catalogue.icatalog");
+        let saved = SyncPreferences {
+            catalogue_id: CATALOGUE_ID.into(),
+            url: "https://nas:8443".into(),
+            check_on_open: true,
+            remember_security_files: true,
+            ca_file: Some(dir.path().join("ca.pem").to_str().unwrap().into()),
+            ..Default::default()
+        };
+        save_preferences(&path, &saved).unwrap();
+        let mut draft = saved.clone();
+        draft.remember_security_files = false;
+        let error = update_preferences(&path, &saved, draft).unwrap_err();
+        assert!(error.contains("opening check"));
+        assert_eq!(load_preferences(&path, CATALOGUE_ID).unwrap(), saved);
+    }
+
+    #[test]
     fn preferences_are_versioned_and_legacy_url_migrates_with_check_disabled() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("catalogue.icatalog");
@@ -1705,5 +1885,23 @@ mod tests {
             load_url(&path, CATALOGUE_ID).unwrap(),
             "http://localhost:8080"
         );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn clone_settings_preserve_a_late_arrival() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clone.icatalog");
+    let prefs = SyncPreferences {
+        catalogue_id: "local".into(),
+        ..Default::default()
+    };
+    for file in [legacy_settings_path(&path), settings_path(&path)] {
+        std::fs::write(&file, b"another session").unwrap();
+        assert!(create_preferences(&path, &prefs).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"another session");
+        std::fs::remove_file(file).unwrap();
+        assert!(!settings_path(&path).exists());
     }
 }

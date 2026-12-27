@@ -417,3 +417,63 @@ fn cancelled_import_rolls_back_source_folders_and_assets_after_file_progress() {
     drop(ctx);
     let _ = std::fs::remove_dir_all(base);
 }
+
+#[cfg(unix)]
+#[test]
+fn import_rechecks_discovered_files_and_detached_parents() {
+    use std::os::unix::fs::symlink;
+    let (mut ctx, base, dir) = setup("discovery-links");
+    let first = dir.join("a.png");
+    let nested = dir.join("sub");
+    let detached = nested.join("d.png");
+    run(&mut ctx, &nested, None).unwrap();
+    let source = ctx.catalog().all_sources().unwrap().remove(0);
+    ctx.catalog().forget_source(source.id, false).unwrap();
+    let recorded = ctx
+        .catalog()
+        .asset_by_path(detached.to_str().unwrap())
+        .unwrap()
+        .unwrap();
+    let outside = base.join("outside.png");
+    png(&outside, 77, 10, 8);
+    let original_bytes = std::fs::read(&outside).unwrap();
+    let moved = base.join("moved");
+    let other = outside.clone();
+    ctx.set_scan_progress_sink(Some(std::sync::Arc::new(move |event| {
+        if event.phase == ScanPhase::Processing && event.completed == 0 {
+            std::fs::rename(&first, first.with_extension("saved")).unwrap();
+            symlink(&other, &first).unwrap();
+            std::fs::rename(&nested, &moved).unwrap();
+            symlink(&moved, &nested).unwrap();
+        }
+    })));
+    let outcome = run(&mut ctx, &dir, None).unwrap();
+    assert_eq!(metric(outcome.clone(), "errors"), 2);
+    assert_eq!(metric(outcome, "imported"), 1);
+    assert_eq!(ctx.catalog().asset(recorded.id).unwrap(), Some(recorded));
+    assert!(ctx
+        .catalog()
+        .asset_by_path(dir.join("a.png").to_str().unwrap())
+        .unwrap()
+        .is_none());
+    assert_eq!(std::fs::read(outside).unwrap(), original_bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn import_rolls_back_when_the_selected_root_changes() {
+    let (mut ctx, base, dir) = setup("import-replaced-root");
+    let mount = dir.clone();
+    ctx.set_scan_progress_sink(Some(std::sync::Arc::new(move |event| {
+        if event.phase == ScanPhase::Processing && event.completed == 1 {
+            std::fs::rename(&mount, base.join("parked")).unwrap();
+            std::fs::create_dir(&mount).unwrap();
+        }
+    })));
+    assert!(matches!(
+        run(&mut ctx, &dir, None),
+        Err(EngineError::Unsupported(_))
+    ));
+    assert_eq!(ctx.catalog().stats().unwrap().assets, 0);
+    assert!(ctx.catalog().all_sources().unwrap().is_empty());
+}

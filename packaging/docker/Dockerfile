@@ -3,7 +3,7 @@ FROM scratch
 ARG VERSION
 LABEL org.opencontainers.image.title="iCatalog" \
       org.opencontainers.image.description="iCatalog NAS catalogue sync service" \
-      org.opencontainers.image.source="https://github.com/atwright147/iCatalog" \
+      org.opencontainers.image.source="https://github.com/calligrumpy/iCatalog-app" \
       org.opencontainers.image.version="$VERSION"
 COPY --chmod=755 icatalog /icatalog
 COPY licenses/ /usr/share/licenses/icatalog/

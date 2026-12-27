@@ -257,6 +257,352 @@ fn replica_deletes_manual_and_smart_collections_with_lost_reply_retry() {
 }
 
 #[test]
+fn replica_conversions_preserve_uid_and_frozen_members_after_a_lost_reply() {
+    let dir = temp_dir("convert-retry");
+    let (server, url) = seed(&dir);
+    let mut nas = Context::open_existing(&server).unwrap();
+    command(&mut nas, "edit", &[("id", "1"), ("rating", "5")]);
+    nas.catalog().add_to_collection(1, 1).unwrap();
+    let mut local = replica(&server, "converting.sqlite", &url);
+    let mut other = replica(&server, "observer.sqlite", &url);
+    let before = local.catalog().all_collections().unwrap();
+    let rules =
+        r#"{"any":[{"field":"min-rating","value":4},{"field":"keyword","value":"painting"}]}"#;
+    command(
+        &mut local,
+        "collection",
+        &[
+            ("action", "convert-smart"),
+            ("id", "1"),
+            ("rules-json", rules),
+        ],
+    );
+    command(
+        &mut local,
+        "collection",
+        &[("action", "convert-manual"), ("id", "2")],
+    );
+    // Rule matches now differ on the server. The frozen list still names
+    // the actual assets selected at conversion on the replica.
+    command(&mut nas, "edit", &[("id", "1"), ("rating", "1")]);
+    command(&mut nas, "edit", &[("id", "2"), ("rating", "5")]);
+    let lost = LostReply {
+        lost: Cell::new(false),
+    };
+    assert!(client::sync_once(&mut local, &lost, &url).is_err());
+    let committed = generation(&server);
+    assert!(sync(&mut local, &url).conflicts.is_empty());
+    assert_eq!(generation(&server), committed);
+    assert!(sync(&mut other, &url).conflicts.is_empty());
+    for ctx in [&local, &other, &nas] {
+        for original in &before {
+            let current = ctx.catalog().collection(original.id).unwrap().unwrap();
+            assert_eq!(original.uid, current.uid);
+            assert_eq!(original.name, current.name);
+            assert!(current.revision > original.revision);
+            assert_eq!(current.rules.is_some(), original.id == 1);
+        }
+        assert_eq!(ctx.catalog().collection_assets(1).unwrap(), vec![2]);
+        assert_eq!(ctx.catalog().collection_assets(2).unwrap(), vec![1]);
+    }
+    assert_eq!(sync(&mut local, &url).action, SyncAction::UpToDate);
+}
+
+#[test]
+fn type_choice_replaces_the_complete_definition_but_keeps_the_reviewed_name() {
+    let dir = temp_dir("convert-conflict");
+    let (server, url) = seed(&dir);
+    let mut nas = Context::open_existing(&server).unwrap();
+    command(&mut nas, "edit", &[("id", "1"), ("rating", "5")]);
+    let mut local = replica(&server, "draft.sqlite", &url);
+    command(
+        &mut local,
+        "collection",
+        &[
+            ("action", "convert-smart"),
+            ("id", "1"),
+            ("keyword", "local"),
+        ],
+    );
+    command(
+        &mut local,
+        "collection",
+        &[("action", "convert-manual"), ("id", "2")],
+    );
+    for id in ["1", "2"] {
+        let name = format!("Renamed {id}");
+        command(
+            &mut nas,
+            "collection",
+            &[("action", "rename"), ("id", id), ("name", &name)],
+        );
+    }
+    nas.catalog().add_to_collection(1, 2).unwrap();
+    let draft = local.catalog().collection_states().unwrap();
+    let report = sync(&mut local, &url);
+    assert_eq!(report.conflicts.len(), 2);
+    let backup = Context::open_read_only(report.backup.unwrap()).unwrap();
+    assert_eq!(backup.catalog().collection_states().unwrap(), draft);
+    let listed = resolve(&mut local, &[("action", "list")]).unwrap();
+    for item in &listed.conflicts {
+        assert_eq!(item.fields.len(), 2);
+        let field = item.fields.iter().find(|f| f.field == "type").unwrap();
+        let (manual, smart) = if item.display_name == "Manual" {
+            (&field.server, &field.local)
+        } else {
+            (&field.local, &field.server)
+        };
+        assert!(
+            matches!(manual,SyncValue::Text(text) if text.contains("Manual") && (text.contains("one") || text.contains("two")))
+        );
+        assert!(matches!(smart,SyncValue::Rules(r) if r.summary.contains("Smart")));
+        let (action, id) = if item.display_name == "Manual" {
+            ("convert-smart", "1")
+        } else {
+            ("convert-manual", "2")
+        };
+        let mut params = Params::new();
+        params.set("action", action).set("id", id);
+        if id == "1" {
+            params.set("min-rating", "2");
+        }
+        let error =
+            icatalog_engine::dispatch_guarded(&mut local, "collection", &params).unwrap_err();
+        assert!(
+            error.to_string().contains("finish sync recovery"),
+            "{error}"
+        );
+    }
+    // Legacy type and membership decisions did not cover the complete
+    // definition. A new review must leave them unselected.
+    let journal = rusqlite::Connection::open(local.sync_state_path().unwrap()).unwrap();
+    journal
+        .execute_batch(
+            "INSERT INTO sync_choice SELECT key,'type','server' FROM sync_conflict;
+         INSERT INTO sync_choice SELECT key,'members','local' FROM sync_conflict;",
+        )
+        .unwrap();
+    drop(journal);
+    let listed = resolve(&mut local, &[("action", "list")]).unwrap();
+    for item in &listed.conflicts {
+        assert!(item.fields.iter().all(|f| f.choice.is_none()));
+        sync_command(
+            &mut local,
+            "sync-resolve",
+            &[
+                ("action", "choose"),
+                ("key", &item.key),
+                ("field", "name"),
+                ("choice", "server"),
+            ],
+        );
+    }
+    let current = resolve(&mut local, &[("action", "list")]).unwrap();
+    let session = current.session_id.unwrap();
+    assert!(!current.all_choices_made);
+    assert!(resolve(
+        &mut local,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)]
+    )
+    .is_err());
+    for (field, choice) in [("members", "local"), ("type", "combined")] {
+        assert!(resolve(
+            &mut local,
+            &[
+                ("action", "choose"),
+                ("session-id", &session),
+                ("key", &listed.conflicts[0].key),
+                ("field", field),
+                ("choice", choice)
+            ]
+        )
+        .is_err());
+    }
+    for item in &listed.conflicts {
+        sync_command(
+            &mut local,
+            "sync-resolve",
+            &[
+                ("action", "choose"),
+                ("key", &item.key),
+                ("field", "type"),
+                ("choice", "local"),
+            ],
+        );
+    }
+    let path = local.path().to_owned();
+    drop(local);
+    let mut local = Context::open_existing(path).unwrap();
+    let reviewed = resolve(&mut local, &[("action", "list")]).unwrap();
+    assert!(reviewed.all_choices_made);
+    assert!(resolve(
+        &mut local,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)]
+    )
+    .is_err());
+    let saved = reviewed.session_id.unwrap();
+    assert!(
+        resolve(
+            &mut local,
+            &[("action", "apply"), ("session-id", &saved), ("url", &url)]
+        )
+        .unwrap()
+        .applied
+    );
+    for ctx in [&local, &nas] {
+        for original in &draft {
+            let id = ctx
+                .catalog()
+                .collection_id_by_uid(&original.uid)
+                .unwrap()
+                .unwrap();
+            let current = ctx.catalog().collection(id).unwrap().unwrap();
+            assert_eq!(current.name, format!("Renamed {id}"));
+            assert_eq!(current.rules, original.rules);
+        }
+        assert_eq!(ctx.catalog().collection_assets(2).unwrap(), vec![1]);
+    }
+}
+
+#[test]
+fn a_later_legacy_choice_requires_reviewing_the_whole_definition_again() {
+    let dir = temp_dir("convert-interleaved");
+    let (server, url) = seed(&dir);
+    let nas = Context::open_existing(&server).unwrap();
+    let mut local = replica(&server, "review.sqlite", &url);
+    command(
+        &mut local,
+        "collection",
+        &[
+            ("action", "convert-smart"),
+            ("id", "1"),
+            ("min-rating", "3"),
+        ],
+    );
+    nas.catalog().add_to_collection(1, 2).unwrap();
+    let report = sync(&mut local, &url);
+    let key = &report.conflicts[0];
+    let choose = |ctx: &mut Context, session: &str| {
+        resolve(
+            ctx,
+            &[
+                ("action", "choose"),
+                ("session-id", session),
+                ("key", key),
+                ("field", "type"),
+                ("choice", "local"),
+            ],
+        )
+        .unwrap()
+    };
+    let initial = resolve(&mut local, &[("action", "list")]).unwrap();
+    let mut saved = choose(&mut local, initial.session_id.as_deref().unwrap());
+    let state = local.sync_state_path().unwrap();
+    for legacy in ["type", "members"] {
+        // Simulate the old resolver writing to the same companion.
+        rusqlite::Connection::open(&state)
+            .unwrap()
+            .execute(
+                "INSERT INTO sync_choice(key,field,choice) VALUES(?1,?2,'server')",
+                [key.as_str(), legacy],
+            )
+            .unwrap();
+        let current = resolve(&mut local, &[("action", "list")]).unwrap();
+        assert_ne!(current.session_id, saved.session_id);
+        assert!(!current.all_choices_made);
+        assert_eq!(current.conflicts[0].fields[0].choice, None);
+        let session = current.session_id.unwrap();
+        let error = resolve(
+            &mut local,
+            &[("action", "apply"), ("session-id", &session), ("url", &url)],
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("choose a value for type"),
+            "{error}"
+        );
+        for ctx in [&local, &nas] {
+            assert!(ctx.catalog().smart_rules(1).unwrap().is_none());
+            assert_eq!(ctx.catalog().collection_assets(1).unwrap(), vec![2]);
+        }
+        // Reselect the same value. Removing the legacy row is a durable change.
+        saved = choose(&mut local, &session);
+        assert!(saved.all_choices_made);
+        assert_ne!(saved.session_id.as_deref(), Some(session.as_str()));
+        let reloaded = resolve(&mut local, &[("action", "list")]).unwrap();
+        assert_eq!(reloaded.session_id, saved.session_id);
+        assert_eq!(
+            reloaded.conflicts[0].fields[0].choice,
+            Some(SyncChoice::Local)
+        );
+    }
+    assert!(
+        resolve(
+            &mut local,
+            &[
+                ("action", "apply"),
+                ("session-id", saved.session_id.as_deref().unwrap()),
+                ("url", &url)
+            ]
+        )
+        .unwrap()
+        .applied
+    );
+    assert!(nas.catalog().smart_rules(1).unwrap().is_some());
+}
+
+#[test]
+fn conversion_with_a_missing_member_can_keep_the_server_definition() {
+    let dir = temp_dir("convert-missing-member");
+    let (server, url) = seed(&dir);
+    let mut nas = Context::open_existing(&server).unwrap();
+    command(&mut nas, "edit", &[("id", "1"), ("rating", "5")]);
+    let mut local = replica(&server, "manual.sqlite", &url);
+    command(
+        &mut local,
+        "collection",
+        &[("action", "convert-manual"), ("id", "2")],
+    );
+    nas.catalog().delete_asset(1).unwrap();
+    let before = generation(&server);
+    let report = sync(&mut local, &url);
+    let key = &report.conflicts[0];
+    let mut session = resolve(&mut local, &[("action", "list")])
+        .unwrap()
+        .session_id
+        .unwrap();
+    for choice in ["local", "server"] {
+        session = resolve(
+            &mut local,
+            &[
+                ("action", "choose"),
+                ("session-id", &session),
+                ("key", key),
+                ("field", "type"),
+                ("choice", choice),
+            ],
+        )
+        .unwrap()
+        .session_id
+        .unwrap();
+        let result = resolve(
+            &mut local,
+            &[("action", "apply"), ("session-id", &session), ("url", &url)],
+        );
+        if choice == "local" {
+            assert!(result.unwrap_err().to_string().contains("server type"));
+        } else {
+            assert!(result.unwrap().applied);
+        }
+        assert!(local.catalog().smart_rules(2).unwrap().is_some());
+        assert_eq!(generation(&server), before);
+    }
+    let backup = Context::open_read_only(report.backup.unwrap()).unwrap();
+    assert!(backup.catalog().smart_rules(2).unwrap().is_none());
+    assert_eq!(backup.catalog().collection_assets(2).unwrap(), vec![1]);
+}
+
+#[test]
 fn concurrent_collection_edit_and_deletion_offer_durable_existence_choice() {
     let dir = temp_dir("deletion-conflict");
     let (server, url) = seed(&dir);
@@ -335,6 +681,240 @@ fn concurrent_collection_edit_and_deletion_offer_durable_existence_choice() {
             break;
         }
     }
+}
+
+#[test]
+fn rejected_offline_collection_requires_a_verified_draft_and_explicit_acceptance() {
+    let dir = temp_dir("offline-missing-member");
+    let (server, url) = seed(&dir);
+    let nas = Context::open_existing(&server).unwrap();
+    let mut local = replica(&server, "offline.sqlite", &url);
+    command(
+        &mut local,
+        "collection",
+        &[("action", "create"), ("name", "Trip")],
+    );
+    for asset in ["1", "2"] {
+        command(
+            &mut local,
+            "collection",
+            &[("action", "add"), ("id", "3"), ("asset", asset)],
+        );
+    }
+    let draft = local
+        .catalog()
+        .collection_states()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "Trip")
+        .unwrap();
+    let key = format!("collection:{}", draft.uid);
+    let path = local.path().to_owned();
+    let original = std::fs::read(&path).unwrap();
+    nas.catalog().delete_asset(1).unwrap();
+    let before = generation(&server);
+    let report = sync(&mut local, &url);
+    assert_eq!(report.conflicts, [key.as_str()]);
+    let backup = report.backup.unwrap();
+    assert_eq!(std::fs::read(&backup).unwrap(), original);
+    drop(local);
+
+    let mut local = Context::open_existing(&path).unwrap();
+    assert!(local.sync_required().unwrap());
+    let list = resolve(&mut local, &[("action", "list")]).unwrap();
+    let item = &list.conflicts[0];
+    assert_eq!(item.key, key);
+    assert_eq!(item.display_name, "Trip");
+    assert_eq!(item.fields.len(), 1);
+    assert_eq!(item.fields[0].field, "existence");
+    assert_eq!(item.fields[0].server, SyncValue::Text("absent".into()));
+    assert!(item
+        .absent_server_draft
+        .as_ref()
+        .unwrap()
+        .iter()
+        .any(|field| field.field == "members"
+            && field.value == SyncValue::Set(draft.members.clone())));
+    let session = list.session_id.unwrap();
+    let choose = |choice| {
+        [
+            ("action", "choose"),
+            ("session-id", &session),
+            ("key", &key),
+            ("field", "existence"),
+            ("choice", choice),
+        ]
+    };
+    let apply = |id| [("action", "apply"), ("session-id", id), ("url", &url)];
+    assert!(resolve(&mut local, &apply(&session)).is_err());
+    for choice in ["local", "combined"] {
+        assert!(resolve(&mut local, &choose(choice)).is_err());
+    }
+    let chosen = resolve(&mut local, &choose("server")).unwrap();
+    assert!(chosen.all_choices_made);
+    assert!(resolve(&mut local, &apply(&session)).is_err());
+    let args = apply(chosen.session_id.as_deref().unwrap());
+
+    // Same catalogue and UID, wrong contents. Losing just one member must
+    // prevent Apply from clearing the journal.
+    Context::open_existing(&backup)
+        .unwrap()
+        .catalog()
+        .remove_from_collection(3, 2)
+        .unwrap();
+    let error = resolve(&mut local, &args).unwrap_err();
+    assert!(error.to_string().contains("saved draft"), "{error}");
+    assert!(local.sync_required().unwrap());
+    std::fs::write(&backup, &original).unwrap();
+
+    // Another writer introduced this exact UID after review. The baseline
+    // still matches, so the check against the active catalogue matters.
+    local
+        .catalog()
+        .connection()
+        .execute(
+            "INSERT INTO collection(name,uid) VALUES('Unexpected',?1)",
+            [&draft.uid],
+        )
+        .unwrap();
+    assert!(resolve(&mut local, &args).is_err());
+    assert_eq!(
+        local.catalog().collection(3).unwrap().unwrap().name,
+        "Unexpected"
+    );
+    assert!(nas
+        .catalog()
+        .collection_id_by_uid(&draft.uid)
+        .unwrap()
+        .is_none());
+    local.catalog().delete_collection(3).unwrap();
+    let applied = resolve(&mut local, &args).unwrap();
+    assert!(applied.applied);
+    assert_eq!(applied.recovery_backup, Some(backup.clone()));
+    assert_eq!(std::fs::read(backup).unwrap(), original);
+    assert_eq!(generation(&server), before);
+    assert!(!local.sync_required().unwrap());
+    assert_eq!(sync(&mut local, &url).action, SyncAction::UpToDate);
+}
+
+#[test]
+fn smart_collection_removed_after_accepted_post_is_reviewed_before_sync_finishes() {
+    struct DeleteAfterPost(Context);
+    impl Transport for DeleteAfterPost {
+        fn get(&self, url: &str) -> icatalog_sync::Result<HttpResponse> {
+            UreqTransport::new().get(url)
+        }
+        fn post(&self, url: &str, body: &[u8]) -> icatalog_sync::Result<HttpResponse> {
+            let reply = UreqTransport::new().post(url, body)?;
+            if !url.ends_with("/annotations") {
+                return Ok(reply);
+            }
+            assert!(self
+                .0
+                .catalog()
+                .smart_rules(2)
+                .unwrap()
+                .unwrap()
+                .summary()
+                .contains("painting"));
+            self.0.catalog().delete_collection(2).unwrap();
+            Ok(reply)
+        }
+    }
+    let dir = temp_dir("removed-after-post");
+    let (server, url) = seed(&dir);
+    let mut local = replica(&server, "smart.sqlite", &url);
+    let rules =
+        r#"{"any":[{"field":"format","value":"JPEG"},{"field":"keyword","value":"painting"}]}"#;
+    command(
+        &mut local,
+        "collection",
+        &[("action", "set-rules"), ("id", "2"), ("rules-json", rules)],
+    );
+    let expected = local.catalog().smart_rules(2).unwrap().unwrap();
+    let transport = DeleteAfterPost(Context::open_existing(&server).unwrap());
+    let report = client::sync_once(&mut local, &transport, &url).unwrap();
+    assert_eq!(report.conflicts.len(), 1);
+    let listed = resolve(&mut local, &[("action", "list")]).unwrap();
+    let item = &listed.conflicts[0];
+    assert_eq!(item.display_name, "Smart");
+    assert!(item.absent_server_draft.as_ref().unwrap().iter().any(
+        |field| matches!(&field.value, SyncValue::Rules(r) if r.summary == expected.summary())
+    ));
+    sync_command(
+        &mut local,
+        "sync-resolve",
+        &[
+            ("action", "choose"),
+            ("key", &item.key),
+            ("field", "existence"),
+            ("choice", "server"),
+        ],
+    );
+    let path = local.path().to_owned();
+    drop(local);
+    let mut local = Context::open_existing(path).unwrap();
+    let listed = resolve(&mut local, &[("action", "list")]).unwrap();
+    assert!(listed.all_choices_made);
+    let applied = resolve(
+        &mut local,
+        &[
+            ("action", "apply"),
+            ("session-id", listed.session_id.as_deref().unwrap()),
+            ("url", &url),
+        ],
+    )
+    .unwrap();
+    assert!(applied.applied);
+    for ctx in [&local, &transport.0] {
+        assert!(ctx.catalog().collection(2).unwrap().is_none());
+    }
+    assert_eq!(
+        Context::open_read_only(report.backup.unwrap())
+            .unwrap()
+            .catalog()
+            .smart_rules(2)
+            .unwrap(),
+        Some(expected)
+    );
+}
+
+#[test]
+fn both_clients_deleted_different_revisions_of_the_same_collection() {
+    let dir = temp_dir("both-delete");
+    let (server, url) = seed(&dir);
+    let mut local = replica(&server, "delete.sqlite", &url);
+    let mut nas = Context::open_existing(&server).unwrap();
+    command(
+        &mut local,
+        "collection",
+        &[("action", "delete"), ("id", "2")],
+    );
+    command(
+        &mut nas,
+        "collection",
+        &[("action", "rename"), ("id", "2"), ("name", "Changed")],
+    );
+    command(&mut nas, "collection", &[("action", "delete"), ("id", "2")]);
+    command(
+        &mut nas,
+        "collection",
+        &[("action", "create"), ("name", "Replacement")],
+    );
+    let before = generation(&server);
+    let report = sync(&mut local, &url);
+    assert!(report.conflicts.is_empty());
+    assert!(matches!(report.action, SyncAction::Pulled { .. }));
+    assert_eq!(generation(&server), before);
+    assert_eq!(
+        local.catalog().collection(2).unwrap().unwrap().name,
+        "Replacement"
+    );
+    assert_eq!(
+        local.catalog().collection_states().unwrap(),
+        nas.catalog().collection_states().unwrap()
+    );
+    assert_eq!(sync(&mut local, &url).action, SyncAction::UpToDate);
 }
 
 #[test]
@@ -993,7 +1573,7 @@ fn grouped_rules_round_trip_and_conflict_choices_survive_restart() {
     assert!(
         matches!(&rules_field.server, icatalog_engine::SyncValue::Rules(rules) if rules.summary.contains("AND") && rules.summary.contains("OR"))
     );
-    let session = listed.session_id.clone();
+    let initial = listed.session_id.clone();
     let backup = Context::open_existing(report.backup.unwrap()).unwrap();
     assert_eq!(
         backup.catalog().smart_rules(2).unwrap(),
@@ -1009,7 +1589,7 @@ fn grouped_rules_round_trip_and_conflict_choices_survive_restart() {
             ("choice", "server"),
         ],
     );
-    sync_command(
+    let chosen = sync_command(
         &mut b,
         "sync-resolve",
         &[
@@ -1019,6 +1599,11 @@ fn grouped_rules_round_trip_and_conflict_choices_survive_restart() {
             ("choice", "local"),
         ],
     );
+    let Outcome::Sync(SyncOutcome::Resolve(chosen)) = chosen else {
+        panic!("expected saved choice")
+    };
+    let session = chosen.session_id;
+    assert_ne!(session, initial);
     let path = b.path().to_owned();
     drop(b);
     let mut b = Context::open_existing(path).unwrap();
@@ -1688,6 +2273,112 @@ fn resolver_list_is_paginated_and_stale_session_ids_are_rejected() {
 }
 
 #[test]
+fn stale_apply_preserves_server_collection_after_another_controller_changes_a_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, url) = seed(dir.path());
+    let mut local = replica(&server, "deleting.sqlite", &url);
+    let mut canonical = Context::open_existing(&server).unwrap();
+    command(
+        &mut canonical,
+        "collection",
+        &[("action", "rename"), ("id", "1"), ("name", "New name")],
+    );
+    command(&mut canonical, "edit", &[("id", "1"), ("rating", "5")]);
+    command(
+        &mut local,
+        "collection",
+        &[("action", "delete"), ("id", "1")],
+    );
+    command(&mut local, "edit", &[("id", "1"), ("rating", "2")]);
+    let report = sync(&mut local, &url);
+    assert_eq!(report.conflicts.len(), 2);
+    let backup = report.backup.unwrap();
+    let draft = std::fs::read(&backup).unwrap();
+    let key = format!(
+        "collection:{}",
+        canonical
+            .catalog()
+            .collection_uid_by_id(1)
+            .unwrap()
+            .unwrap()
+    );
+    sync_command(
+        &mut local,
+        "sync-resolve",
+        &[
+            ("action", "choose"),
+            ("key", &key),
+            ("field", "existence"),
+            ("choice", "server"),
+        ],
+    );
+    sync_command(
+        &mut local,
+        "sync-resolve",
+        &[
+            ("action", "choose"),
+            ("key", "asset:one"),
+            ("field", "rating"),
+            ("choice", "server"),
+        ],
+    );
+    let reviewed = resolve(&mut local, &[("action", "list"), ("page-size", "1")]).unwrap();
+    assert_eq!(reviewed.conflicts[0].key, "asset:one");
+    assert!(reviewed.all_choices_made);
+    let session = reviewed.session_id.unwrap();
+    let mut other = Context::open_existing(local.path()).unwrap();
+    let changed = resolve(
+        &mut other,
+        &[
+            ("action", "choose"),
+            ("session-id", &session),
+            ("key", &key),
+            ("field", "existence"),
+            ("choice", "local"),
+        ],
+    )
+    .unwrap();
+    assert_ne!(changed.session_id.as_deref(), Some(session.as_str()));
+    for request in [
+        vec![
+            ("action", "list"),
+            ("session-id", &session),
+            ("page", "1"),
+            ("page-size", "1"),
+        ],
+        vec![
+            ("action", "choose"),
+            ("session-id", &session),
+            ("key", "asset:one"),
+            ("field", "rating"),
+            ("choice", "local"),
+        ],
+        vec![("action", "apply"), ("session-id", &session), ("url", &url)],
+    ] {
+        let error = resolve(&mut local, &request).unwrap_err();
+        assert!(error.to_string().contains("session changed"), "{error}");
+    }
+    for ctx in [&local, &canonical] {
+        assert_eq!(
+            ctx.catalog().collection(1).unwrap().unwrap().name,
+            "New name"
+        );
+        assert_eq!(ctx.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    }
+    assert_eq!(std::fs::read(backup).unwrap(), draft);
+    let latest = resolve(&mut local, &[("action", "list")]).unwrap();
+    assert_eq!(latest.session_id, changed.session_id);
+    assert_eq!(
+        latest.conflicts[0].fields[0].choice,
+        Some(SyncChoice::Server)
+    );
+    assert_eq!(
+        latest.conflicts[1].fields[0].choice,
+        Some(SyncChoice::Local)
+    );
+}
+
+#[test]
 fn conflict_apply_refuses_catalogue_edits_made_after_review() {
     let dir = temp_dir("stale-conflict-review");
     let (server, url) = seed(&dir);
@@ -1707,7 +2398,20 @@ fn conflict_apply_refuses_catalogue_edits_made_after_review() {
             ("choice", "local"),
         ],
     );
-    command(&mut b, "edit", &[("id", "1"), ("rating", "4")]);
+    let error = icatalog_engine::dispatch_guarded(
+        &mut b,
+        "edit",
+        Params::new().set("assets", "2,1").set("rating", "4"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("finish sync recovery"));
+    assert!(b.catalog().annotation(2).unwrap().is_none());
+    // Simulate a client predating the engine guard to exercise Apply's
+    // independent check of the reviewed value and revision.
+    b.catalog()
+        .connection()
+        .execute("UPDATE annotation SET rating=4 WHERE asset_id=1", [])
+        .unwrap();
     let listed = sync_command(&mut b, "sync-resolve", &[("action", "list")]);
     let icatalog_engine::Outcome::Sync(icatalog_engine::SyncOutcome::Resolve(listed)) = listed
     else {
@@ -2724,7 +3428,7 @@ fn canonical_source_changes_replicate_and_removal_preserves_a_conflicting_edit()
     assert_eq!(conflict.fields[0].field, "existence");
     assert_eq!(conflict.fields[0].choice, None);
     let values: Vec<_> = conflict
-        .deleted_asset_draft
+        .absent_server_draft
         .as_ref()
         .unwrap()
         .iter()
@@ -2788,6 +3492,12 @@ fn canonical_source_changes_replicate_and_removal_preserves_a_conflicting_edit()
         Some(SyncChoice::Server)
     );
     assert!(chosen.all_choices_made);
+    let session = chosen.session_id.unwrap();
+    let apply = [
+        ("action", "apply"),
+        ("session-id", session.as_str()),
+        ("url", &url),
+    ];
 
     // A structurally valid backup of the same catalogue is insufficient if it
     // lacks the reviewed annotation draft.
@@ -2855,7 +3565,7 @@ fn offline_edit_cannot_overwrite_a_reimported_asset_at_the_same_revision() {
         .unwrap()
         .session_id
         .unwrap();
-    resolve(
+    let session = resolve(
         &mut local,
         &[
             ("action", "choose"),
@@ -2865,6 +3575,8 @@ fn offline_edit_cannot_overwrite_a_reimported_asset_at_the_same_revision() {
             ("choice", "server"),
         ],
     )
+    .unwrap()
+    .session_id
     .unwrap();
     assert!(
         resolve(
@@ -2921,30 +3633,57 @@ fn deleted_asset_and_annotation_conflicts_finish_together_after_an_offline_apply
         .unwrap()
         .key
         .clone();
-    let session = listed.session_id.unwrap();
-    let choose = |context: &mut Context, key: &str, field: &str, choice: &str| {
-        resolve(
-            context,
-            &[
-                ("action", "choose"),
-                ("session-id", &session),
-                ("key", key),
-                ("field", field),
-                ("choice", choice),
-            ],
-        )
-        .unwrap()
-    };
-    assert!(!choose(&mut local, "asset:one", "existence", "server").all_choices_made);
-    assert!(!choose(&mut local, "asset:two", "rating", "local").all_choices_made);
-    assert!(choose(&mut local, &collection_key, "members", "local").all_choices_made);
+    let mut session = listed.session_id.unwrap();
+    let choose =
+        |session: &mut String, context: &mut Context, key: &str, field: &str, choice: &str| {
+            let saved = resolve(
+                context,
+                &[
+                    ("action", "choose"),
+                    ("session-id", session),
+                    ("key", key),
+                    ("field", field),
+                    ("choice", choice),
+                ],
+            )
+            .unwrap();
+            *session = saved.session_id.unwrap();
+            saved.all_choices_made
+        };
+    assert!(!choose(
+        &mut session,
+        &mut local,
+        "asset:one",
+        "existence",
+        "server"
+    ));
+    assert!(!choose(
+        &mut session,
+        &mut local,
+        "asset:two",
+        "rating",
+        "local"
+    ));
+    assert!(choose(
+        &mut session,
+        &mut local,
+        &collection_key,
+        "members",
+        "local"
+    ));
     assert!(resolve(
         &mut local,
         &[("action", "apply"), ("session-id", &session), ("url", &url)]
     )
     .is_err());
     assert_eq!(local.catalog().annotation(2).unwrap().unwrap().rating, 4);
-    assert!(choose(&mut local, &collection_key, "members", "server").all_choices_made);
+    assert!(choose(
+        &mut session,
+        &mut local,
+        &collection_key,
+        "members",
+        "server"
+    ));
     assert!(resolve(
         &mut local,
         &[
@@ -3402,7 +4141,7 @@ fn clone_refuses_existing_files_directories_and_orphan_sqlite_sidecars() {
         );
     }
     assert_eq!(std::fs::read(&file).unwrap(), b"untouched user data");
-    for suffix in ["-journal", "-wal", "-shm"] {
+    for suffix in ["-journal", "-wal", "-shm", ".sync.toml", ".sync-url"] {
         let path = dir.join(format!("new{suffix}.sqlite"));
         let mut sidecar = path.as_os_str().to_os_string();
         sidecar.push(suffix);
@@ -3591,7 +4330,9 @@ fn clone_does_not_publish_over_a_destination_or_folder_journal_created_during_do
         }
     }
     let journal = destination.with_extension("sqlite.media-operation.json");
-    for racing_path in [&journal, &destination] {
+    let prefs = destination.with_added_extension("sync.toml");
+    let legacy = destination.with_added_extension("sync-url");
+    for racing_path in [&journal, &prefs, &legacy, &destination] {
         let t = Race {
             path: racing_path.clone(),
             queue: RefCell::new(
@@ -3605,7 +4346,7 @@ fn clone_does_not_publish_over_a_destination_or_folder_journal_created_during_do
             std::fs::read(racing_path).unwrap(),
             b"concurrently created file"
         );
-        if racing_path == &journal {
+        if racing_path != &destination {
             assert!(!destination.exists());
         }
         assert!(c.catalog().catalogue().unwrap().is_none());
@@ -3686,4 +4427,301 @@ fn failed_download_reports_status_including_empty_legacy_server_errors() {
         assert!(!destination.exists());
     }
     assert!(temp_files(&dir).is_empty());
+}
+
+fn chosen_collection_conflict(label: &str, delete: bool) -> (PathBuf, String, Context, String) {
+    let dir = temp_dir(label);
+    let (server, url) = seed(&dir);
+    let mut c = replica(&server, "review.sqlite", &url);
+    let mut s = Context::open_existing(&server).unwrap();
+    command(
+        &mut s,
+        "collection",
+        &[("action", "rename"), ("id", "1"), ("name", "Server")],
+    );
+    if delete {
+        command(&mut c, "collection", &[("action", "delete"), ("id", "1")]);
+    } else {
+        command(
+            &mut c,
+            "collection",
+            &[("action", "rename"), ("id", "1"), ("name", "Local")],
+        );
+    }
+    let key = sync(&mut c, &url).conflicts[0].clone();
+    let session = resolve(&mut c, &[("action", "list")])
+        .unwrap()
+        .session_id
+        .unwrap();
+    let choice = resolve(
+        &mut c,
+        &[
+            ("action", "choose"),
+            ("key", &key),
+            ("field", if delete { "existence" } else { "name" }),
+            ("choice", "local"),
+            ("session-id", &session),
+        ],
+    )
+    .unwrap();
+    (server, url, c, choice.session_id.unwrap())
+}
+
+#[test]
+fn apply_preserves_an_untracked_replacement() {
+    let (server, url, c, session) = chosen_collection_conflict("review-untracked", true);
+    let path = c.path().to_owned();
+    drop(c);
+    std::fs::rename(&path, path.with_extension("saved")).unwrap();
+    copy_live_server(&server, &path);
+    let mut replacement = Context::open_existing(&path).unwrap();
+    assert!(!replacement.catalog().is_replica().unwrap());
+    let result = resolve(
+        &mut replacement,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)],
+    );
+    assert!(
+        replacement.catalog().collection(1).unwrap().is_some(),
+        "{result:?}"
+    );
+    assert!(result.is_err());
+}
+
+#[test]
+fn apply_preserves_a_newer_replica_and_server_revision() {
+    let (server, url, c, session) = chosen_collection_conflict("review-newer", true);
+    let path = c.path().to_owned();
+    drop(c);
+    let s = Context::open_existing(&server).unwrap();
+    s.catalog().rename_collection(1, "Changed").unwrap();
+    s.catalog().rename_collection(1, "Server").unwrap();
+    let newer = replica(&server, "newer.sqlite", &url);
+    let new_path = newer.path().to_owned();
+    drop(newer);
+    std::fs::rename(&path, path.with_extension("saved")).unwrap();
+    std::fs::rename(new_path, &path).unwrap();
+    let mut replacement = Context::open_existing(&path).unwrap();
+    let result = resolve(
+        &mut replacement,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)],
+    );
+    assert!(s.catalog().collection(1).unwrap().is_some(), "{result:?}");
+    assert!(replacement.catalog().collection(1).unwrap().is_some());
+    assert!(result.is_err());
+}
+
+#[test]
+fn apply_checks_the_baseline_even_at_the_same_generation() {
+    let (server, url, mut c, session) = chosen_collection_conflict("changed-base", true);
+    let (generation, bytes) = c.catalog().replica_base().unwrap().unwrap();
+    let mut altered = bytes.clone();
+    *altered.last_mut().unwrap() ^= 1;
+    c.catalog().set_replica_base(generation, &altered).unwrap();
+    let apply = [
+        ("action", "apply"),
+        ("session-id", session.as_str()),
+        ("url", url.as_str()),
+    ];
+    assert!(resolve(&mut c, &apply)
+        .unwrap_err()
+        .to_string()
+        .contains("baseline changed"));
+    assert!(c.catalog().collection(1).unwrap().is_some());
+    assert!(Context::open_existing(&server)
+        .unwrap()
+        .catalog()
+        .collection(1)
+        .unwrap()
+        .is_some());
+    c.catalog().set_replica_base(generation, &bytes).unwrap();
+    assert!(resolve(&mut c, &apply).unwrap().applied);
+}
+
+#[test]
+fn legacy_conflict_session_checks_the_reviewed_revision() {
+    let (_server, url, mut c, _session) = chosen_collection_conflict("legacy-apply", true);
+    let state = rusqlite::Connection::open(c.sync_state_path().unwrap()).unwrap();
+    state
+        .execute("UPDATE sync_session SET session_id='old-session'", [])
+        .unwrap();
+    let session = resolve(&mut c, &[("action", "list")])
+        .unwrap()
+        .session_id
+        .unwrap();
+    let apply = [
+        ("action", "apply"),
+        ("session-id", session.as_str()),
+        ("url", url.as_str()),
+    ];
+    let (generation, bytes) = c.catalog().replica_base().unwrap().unwrap();
+    let (id, mut records) = icatalog_sync::delta::decode(&bytes).unwrap();
+    for record in &mut records {
+        if let icatalog_sync::delta::Value::Collection(row) = &mut record.value {
+            row.revision += 1;
+        }
+    }
+    let altered = icatalog_sync::delta::encode(&id, &records).unwrap();
+    c.catalog().set_replica_base(generation, &altered).unwrap();
+    assert!(resolve(&mut c, &apply)
+        .unwrap_err()
+        .to_string()
+        .contains("baseline changed"));
+    c.catalog().set_replica_base(generation, &bytes).unwrap();
+    assert!(resolve(&mut c, &apply).unwrap().applied);
+}
+
+#[test]
+fn retry_apply_preserves_a_newer_local_undo() {
+    let (server, url, mut c, session) = chosen_collection_conflict("review-retry", false);
+    let offline = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let offline_url = format!("http://{}", offline.local_addr().unwrap());
+    drop(offline);
+    assert!(resolve(
+        &mut c,
+        &[
+            ("action", "apply"),
+            ("session-id", &session),
+            ("url", &offline_url)
+        ]
+    )
+    .is_err());
+    assert_eq!(c.catalog().collection(1).unwrap().unwrap().name, "Local");
+    let undo = icatalog_engine::dispatch_guarded(
+        &mut c,
+        "collection",
+        Params::new()
+            .set("action", "rename")
+            .set("id", "1")
+            .set("name", "Server"),
+    );
+    undo.unwrap();
+    let result = resolve(
+        &mut c,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)],
+    )
+    .unwrap();
+    assert!(result.applied);
+    assert_eq!(c.catalog().collection(1).unwrap().unwrap().name, "Server");
+    let canonical = Context::open_existing(&server).unwrap();
+    assert_eq!(
+        canonical.catalog().collection(1).unwrap().unwrap().name,
+        "Server"
+    );
+}
+
+#[test]
+fn conflict_prevents_local_deletion_and_remains_resolvable() {
+    let (server, url, mut c, session) = chosen_collection_conflict("review-blocked", false);
+    for action in ["delete", "rename", "add"] {
+        let mut params = Params::new();
+        params.set("action", action).set("id", "1");
+        if action == "rename" {
+            params.set("name", "Unreviewed");
+        }
+        if action == "add" {
+            params.set("asset", "1");
+        }
+        let error = icatalog_engine::dispatch_guarded(&mut c, "collection", &params).unwrap_err();
+        assert!(error.to_string().contains("finish sync recovery"));
+    }
+    assert_eq!(c.catalog().collection(1).unwrap().unwrap().name, "Server");
+    command(
+        &mut c,
+        "collection",
+        &[("action", "rename"), ("id", "2"), ("name", "Other")],
+    );
+    let result = resolve(
+        &mut c,
+        &[("action", "apply"), ("session-id", &session), ("url", &url)],
+    )
+    .unwrap();
+    assert!(result.applied);
+    let canonical = Context::open_existing(&server).unwrap();
+    for ctx in [&canonical, &c] {
+        assert_eq!(ctx.catalog().collection(1).unwrap().unwrap().name, "Local");
+        assert_eq!(ctx.catalog().collection(2).unwrap().unwrap().name, "Other");
+    }
+}
+
+#[test]
+fn failed_swap_protects_asset_and_collection_drafts_until_sync_retries() {
+    let dir = temp_dir("retry-deleted-asset-draft");
+    let (server, url) = seed(&dir);
+    let mut c = replica(&server, "draft.sqlite", &url);
+    command(&mut c, "edit", &[("id", "1"), ("rating", "4")]);
+    command(
+        &mut c,
+        "collection",
+        &[("action", "add"), ("id", "1"), ("asset", "1")],
+    );
+    let nas = Context::open_existing(&server).unwrap();
+    nas.catalog().delete_collection(1).unwrap();
+    nas.catalog().delete_asset(1).unwrap();
+    let path = c.path().to_owned();
+    let companion = c.sync_state_path().unwrap();
+    let report = sync(&mut c, &url);
+    assert_eq!(report.conflicts.len(), 2);
+    let backup = report.backup.unwrap();
+    drop(c);
+    // Recreate the state after a failed replacement. The old local file
+    // is still active and the journal holds its exact revision.
+    std::fs::copy(&backup, &path).unwrap();
+    rusqlite::Connection::open(companion)
+        .unwrap()
+        .execute("UPDATE sync_recovery SET phase='retry'", [])
+        .unwrap();
+    let mut c = Context::open_existing(&path).unwrap();
+    let error = icatalog_engine::dispatch_guarded(
+        &mut c,
+        "edit",
+        Params::new().set("id", "1").set("rating", "5"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("finish sync recovery"));
+    assert_eq!(c.catalog().annotation(1).unwrap().unwrap().rating, 4);
+    let error = icatalog_engine::dispatch_guarded(
+        &mut c,
+        "collection",
+        Params::new().set("action", "delete").set("id", "1"),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("finish sync recovery"));
+    assert_eq!(c.catalog().collection_assets(1).unwrap(), vec![1]);
+    assert_eq!(sync(&mut c, &url).conflicts, report.conflicts);
+    assert!(c.catalog().asset(1).unwrap().is_none());
+    assert!(c.catalog().collection(1).unwrap().is_none());
+    let saved = Context::open_read_only(backup).unwrap();
+    assert_eq!(saved.catalog().annotation(1).unwrap().unwrap().rating, 4);
+    assert_eq!(saved.catalog().collection_assets(1).unwrap(), vec![1]);
+}
+
+#[cfg(unix)]
+#[test]
+fn server_after_catalogue_move() {
+    let dir = temp_dir("server-copy");
+    let (server, url) = seed(&dir);
+    let http = UreqTransport::new();
+    let manifest = format!("{url}/catalogue/manifest");
+    assert_eq!(http.get(&manifest).unwrap().status, 200);
+    let archived = dir.join("previous.sqlite");
+    std::fs::rename(&server, &archived).unwrap();
+    std::fs::copy(&archived, &server).unwrap();
+    let mut active = Context::open_existing(&server).unwrap();
+    command(&mut active, "edit", &[("id", "1"), ("rating", "5")]);
+    let dest = dir.join("new-replica.sqlite");
+    let mut ctx = Context::for_destination(&dest).unwrap();
+    let edits = icatalog_sync::delta::encode("test", &[]).unwrap();
+    for response in [
+        http.get(&manifest).unwrap(),
+        http.get(&format!("{url}/info")).unwrap(),
+        http.get(&format!("{url}/preview/{}", "a".repeat(64)))
+            .unwrap(),
+        http.post(&format!("{url}/annotations"), &edits).unwrap(),
+    ] {
+        assert_eq!(response.status, 500);
+        assert!(String::from_utf8_lossy(&response.body).contains("restart"));
+    }
+    let error = icatalog_sync::clone_catalogue(&mut ctx, &http, &url).unwrap_err();
+    assert!(error.to_string().contains("restart"), "{error}");
+    assert!(!dest.exists());
 }

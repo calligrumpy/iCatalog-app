@@ -152,7 +152,7 @@ impl Command for ManageSource {
                         "rename_token",
                         format!(
                             "{:x}",
-                            confirmation(ctx, &catalogue, id, "rename").finalize()
+                            confirmation(ctx, &catalogue, &source, "rename")?.finalize()
                         ),
                     ),
                 ]);
@@ -162,7 +162,7 @@ impl Command for ManageSource {
                 if let Some(token) = params.get("expected-token") {
                     let expected = format!(
                         "{:x}",
-                        confirmation(ctx, &catalogue, id, "rename").finalize()
+                        confirmation(ctx, &catalogue, &source, "rename")?.finalize()
                     );
                     check_token(token, &expected)?;
                 }
@@ -188,7 +188,20 @@ impl Command for ManageSource {
                 if !matches!(mode, "keep" | "remove") {
                     return Err(bad("--assets must be keep or remove"));
                 }
-                let token = format!("{:x}", confirmation(ctx, &catalogue, id, mode).finalize());
+                let mut digest = confirmation(ctx, &catalogue, &source, mode)?;
+                let mut last = None;
+                loop {
+                    ctx.check_cancelled()?;
+                    let assets = ctx.catalog().source_assets_after(id, last)?;
+                    if assets.is_empty() {
+                        break;
+                    }
+                    for asset in assets {
+                        last = Some(asset.id);
+                        add_asset(&mut digest, &asset);
+                    }
+                }
+                let token = format!("{:x}", digest.finalize());
                 if let Some(confirm) = confirm {
                     check_token(confirm, &token)?;
                     ctx.catalog().forget_source(id, mode == "remove")?;
@@ -236,16 +249,36 @@ fn add_field(digest: &mut Sha256, value: &[u8]) {
     digest.update(value);
 }
 
-fn confirmation(ctx: &Context, catalogue: &CatalogueRow, id: i64, action: &str) -> Sha256 {
+fn add_asset(digest: &mut Sha256, asset: &Asset) {
+    digest.update(asset.id.to_le_bytes());
+    add_field(digest, asset.uid.as_bytes());
+    add_field(digest, asset.path.as_bytes());
+    add_field(
+        digest,
+        asset.content_hash.as_deref().unwrap_or_default().as_bytes(),
+    );
+}
+
+fn confirmation(
+    ctx: &Context,
+    catalogue: &CatalogueRow,
+    source: &Source,
+    action: &str,
+) -> Result<Sha256> {
     let mut digest = Sha256::new();
-    add_field(&mut digest, b"icatalog-source-v1");
+    add_field(&mut digest, b"icatalog-source-v2");
+    digest.update(ctx.reviewed_file_id()?);
     let path = fs::canonicalize(ctx.path()).unwrap_or_else(|_| ctx.path().to_path_buf());
     add_field(&mut digest, path.as_os_str().as_encoded_bytes());
     add_field(&mut digest, catalogue.id.as_bytes());
     digest.update(catalogue.generation.to_le_bytes());
-    digest.update(id.to_le_bytes());
+    digest.update(source.id.to_le_bytes());
+    add_field(&mut digest, source.identity.as_bytes());
+    for field in source_row(source) {
+        add_field(&mut digest, field.as_bytes());
+    }
     add_field(&mut digest, action.as_bytes());
-    digest
+    Ok(digest)
 }
 
 fn check_token(given: &str, expected: &str) -> Result<()> {
@@ -316,7 +349,7 @@ fn relink(
     }
     let root = MediaRoot::open(resolved)?;
     let aliases = alias_index(ctx)?;
-    let mut digest = confirmation(ctx, catalogue, source.id, "relink");
+    let mut digest = confirmation(ctx, catalogue, source, "relink")?;
     add_field(&mut digest, target.as_bytes());
     add_field(&mut digest, root.path.as_os_str().as_encoded_bytes());
     let mut last = None;
@@ -358,7 +391,7 @@ fn relink(
                     } else {
                         absent += 1;
                     }
-                    digest.update(asset.id.to_le_bytes());
+                    add_asset(&mut digest, &asset);
                     add_field(&mut digest, destination.as_bytes());
                     digest.update([u8::from(present)]);
                     if confirm.is_some() {

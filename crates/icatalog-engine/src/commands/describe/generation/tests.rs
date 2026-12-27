@@ -262,6 +262,45 @@ fn in_place_generation_through_an_alias_ignores_unrelated_marker_rows() {
 }
 
 #[test]
+fn description_generation_checks_the_preview_version_for_the_detected_format() {
+    let (_root, mut ctx) = fixture();
+    // Keep the synthetic JPEG pixels and simulate a current and a stale HEIC preview.
+    let catalog = ctx.catalog();
+    catalog
+        .connection()
+        .execute("UPDATE asset SET format='heic'", [])
+        .unwrap();
+    let preview = catalog.preview(1).unwrap().unwrap();
+    catalog
+        .insert_metadata_raw(&icatalog_catalog::MetadataRaw {
+            asset_id: 1,
+            scheme: "preview_generator".into(),
+            key: "jpeg".into(),
+            seq: 0,
+            value: format!(
+                "{}:{}",
+                icatalog_media::generator_version(Some("heic")),
+                preview.hash
+            )
+            .into_bytes(),
+        })
+        .unwrap();
+    let result = generate(
+        &mut ctx,
+        Params::new().set("all", "true"),
+        "fixture",
+        |image| {
+            assert_eq!(image.asset_id, 1);
+            Ok("Red".into())
+        },
+    )
+    .unwrap();
+    assert!(result.render().contains("unavailable previews 1"));
+    assert_eq!(ctx.catalog().description(1).unwrap().unwrap().text, "Red");
+    assert!(ctx.catalog().description(2).unwrap().is_none());
+}
+
+#[test]
 fn missing_and_corrupt_previews_are_skipped_without_model_loading() {
     let (_root, mut ctx) = fixture();
     let conn = ctx.catalog().connection();

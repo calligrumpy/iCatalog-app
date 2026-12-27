@@ -8,18 +8,21 @@ pub mod caption_model;
 pub mod clip;
 mod color;
 mod craft_documents;
+mod extensions;
 #[cfg(all(feature = "descriptions", not(target_arch = "wasm32")))]
 pub mod florence2;
+mod heif;
+mod indesign;
+pub mod moko;
 mod prepare;
 pub mod procreate;
 pub mod ptg;
 pub mod reb;
 #[cfg(all(feature = "descriptions", not(target_arch = "wasm32")))]
 pub mod smolvlm;
-pub use prepare::{
-    is_raw_extension, prepare_media, prepare_media_with_orientation, supported_extension,
-    PreparedMedia,
-};
+mod zip_preview;
+pub use extensions::{is_raw_extension, supported_extension};
+pub use prepare::{prepare_media, prepare_media_with_orientation, PreparedMedia};
 mod raw;
 pub use color::{read_color_info, ColorInfo};
 pub use raw::{is_raw, raw_dimensions, raw_preview};
@@ -35,8 +38,16 @@ use sha2::{Digest, Sha256};
 
 /// Canonical grid thumbnail long edge, in pixels.
 pub const GRID_LONG_EDGE: u32 = 256;
-/// Thumbnail generator version.
+/// Default generator version for thumbnails and stored previews.
 pub const GENERATOR_VERSION: i64 = 3;
+
+/// Use the detected catalogue format so a decoder fix only renews affected media.
+pub fn generator_version(format: Option<&str>) -> i64 {
+    match format {
+        Some("heic" | "avif") => 4,
+        _ => GENERATOR_VERSION,
+    }
+}
 
 const MAX_DIM: u32 = 1_000_000;
 
@@ -147,6 +158,9 @@ fn check_dims(w: u32, h: u32) -> Result<()> {
 
 /// Read format and dimensions from the image header.
 pub fn probe(bytes: &[u8]) -> Result<ImageInfo> {
+    if heif::candidate(bytes) {
+        return Ok(heif::read(bytes)?.info);
+    }
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let format = reader
         .format()
@@ -289,24 +303,27 @@ pub fn thumbnail_jpeg_with_orientation(
     encode_thumbnail(decode_image(bytes)?, long_edge, orientation)
 }
 
-fn encode_thumbnail(
-    img: DynamicImage,
-    long_edge: u32,
-    orientation: Option<i64>,
-) -> Result<Thumbnail> {
+fn thumbnail_size(w: u32, h: u32, long_edge: u32) -> (u32, u32) {
     let long_edge = if long_edge == 0 {
         GRID_LONG_EDGE
     } else {
         long_edge
     };
-    let (w, h) = (img.width(), img.height());
-    let long = w.max(h);
+    let long = w.max(h).max(1);
     let target = long_edge.min(long);
     let scale = |d: u32| -> u32 {
         let v = (u64::from(d) * u64::from(target) + u64::from(long) / 2) / u64::from(long);
         u32::try_from(v).unwrap_or(target).max(1)
     };
-    let (tw, th) = (scale(w), scale(h));
+    (scale(w), scale(h))
+}
+
+fn encode_thumbnail(
+    img: DynamicImage,
+    long_edge: u32,
+    orientation: Option<i64>,
+) -> Result<Thumbnail> {
+    let (tw, th) = thumbnail_size(img.width(), img.height(), long_edge);
     let rgb = image::DynamicImage::ImageRgb8(img.to_rgb8());
     let small = image::imageops::resize(&rgb, tw, th, image::imageops::FilterType::Triangle);
     // Transform the small pixels rather than allocating a rotated full-size image.
@@ -330,6 +347,11 @@ fn encode_thumbnail(
 pub fn decode_rgba(bytes: &[u8]) -> Result<DecodedImage> {
     decode_rgba_with_orientation(bytes, None)
 }
+
+#[cfg(feature = "app-icon")]
+pub mod icons;
+#[cfg(feature = "app-icon")]
+pub use icons::app_icon;
 
 fn preview_reader(bytes: &[u8]) -> ImageReader<Cursor<&[u8]>> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg);
@@ -386,6 +408,18 @@ pub fn decode_rgba_with_orientation(
         height: rgba.height(),
         rgba: rgba.into_raw(),
     })
+}
+
+/// Check a generated grid JPEG before reusing it. Check the end marker too,
+/// since a tolerant decoder can return pixels for a truncated image.
+pub fn valid_grid_jpeg(bytes: &[u8], width: i64, height: i64) -> bool {
+    let edge = i64::from(GRID_LONG_EDGE);
+    (1..=edge).contains(&width)
+        && (1..=edge).contains(&height)
+        && bytes.starts_with(&[0xff, 0xd8, 0xff])
+        && bytes.ends_with(&[0xff, 0xd9])
+        && decode_thumbnail_rgba_with_orientation(bytes, None)
+            .is_ok_and(|img| (i64::from(img.width), i64::from(img.height)) == (width, height))
 }
 
 /// Decode a stored grid thumbnail with limits applied before pixel allocation.

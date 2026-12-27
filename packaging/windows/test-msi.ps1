@@ -69,6 +69,14 @@ try {
     if (!(Test-Path -LiteralPath $cli -PathType Leaf) -or !(Test-Path -LiteralPath $ui -PathType Leaf)) {
         throw 'MSI did not install both binaries.'
     }
+    # Recovery builds can package older tags that predate the executable icon.
+    if (Test-Path -LiteralPath 'crates/icatalog-ui/app.rc') {
+        foreach ($exe in @($ui, (Join-Path $portable 'icatalog-ui.exe'))) {
+            $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($exe)
+            if ($null -eq $icon) { throw "Missing application icon in $exe" }
+            $icon.Dispose()
+        }
+    }
     $installedVersion = & $cli --version
     if ($LASTEXITCODE -ne 0 -or $installedVersion -cne "icatalog $version") { throw 'Installed CLI version is incorrect.' }
     if (!$rcMsi) {

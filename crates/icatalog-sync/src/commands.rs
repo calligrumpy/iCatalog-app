@@ -229,7 +229,7 @@ impl Command for SyncResolve {
                 name: "field",
                 required: false,
                 positional: false,
-                doc: "conflicting field name",
+                doc: "conflicting field name (type selects the complete Smart rules or manual membership)",
             },
             ParamSpec {
                 name: "choice",
@@ -241,7 +241,7 @@ impl Command for SyncResolve {
                 name: "session-id",
                 required: false,
                 positional: false,
-                doc: "active conflict session identifier returned by list",
+                doc: "current conflict session ID from list or the most recent choose result",
             },
             ParamSpec {
                 name: "page",
@@ -271,10 +271,6 @@ impl Command for SyncResolve {
     fn run(&self, ctx: &mut Context, params: &Params) -> EngineResult<Outcome> {
         match params.require("action")? {
             "list" => {
-                let session = crate::journal::session_id(ctx)?;
-                if let Some(supplied) = params.get("session-id") {
-                    crate::journal::validate_session_id(supplied, session.as_deref())?;
-                }
                 let page = parse_page(params.get("page"), 0)?;
                 let page_size = parse_page(params.get("page-size"), 50)?;
                 if page_size == 0 || page_size > 200 {
@@ -282,46 +278,23 @@ impl Command for SyncResolve {
                         "page-size must be between 1 and 200".into(),
                     ));
                 }
-                let mut all = journal_conflicts(ctx)?;
-                let total = all.len();
-                let start = page
-                    .checked_mul(page_size)
-                    .ok_or_else(|| EngineError::BadParam("page offset is too large".into()))?;
-                let conflicts = if start >= total {
-                    Vec::new()
-                } else {
-                    all.drain(start..total.min(start.saturating_add(page_size)))
-                        .collect()
-                };
-                Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
-                    ctx,
-                    session.as_deref(),
-                    conflicts,
-                    false,
-                    page,
-                    page_size,
-                    total,
-                )?)))
-            }
-            "show" => {
-                validate_action_session(ctx, params)?;
-                let key = params.require("key")?;
-                let mut conflicts = journal_conflicts(ctx)?;
-                conflicts.retain(|item| item.key == key);
-                if conflicts.is_empty() {
-                    return Err(EngineError::BadParam("unknown sync conflict key".into()));
-                }
-                let total = conflicts.len();
                 Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
                     ctx,
                     params.get("session-id"),
-                    conflicts,
+                    None,
                     false,
-                    0,
-                    1,
-                    total,
+                    page,
+                    page_size,
                 )?)))
             }
+            "show" => Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
+                ctx,
+                Some(params.require("session-id")?),
+                Some(params.require("key")?),
+                false,
+                0,
+                1,
+            )?))),
             "choose" => {
                 validate_action_session(ctx, params)?;
                 let session = params.require("session-id")?;
@@ -346,9 +319,9 @@ impl Command for SyncResolve {
                     .ok_or_else(|| {
                         EngineError::BadParam("field is not conflicted for this entity".into())
                     })?;
-                if item.deleted_asset_draft.is_some() && choice != "server" {
+                if item.absent_server_draft.is_some() && choice != "server" {
                     return Err(EngineError::BadParam(
-                        "choose Accept server deletion for this asset".into(),
+                        "an absent server record requires the server choice for existence".into(),
                     ));
                 }
                 if choice == "combined" && !matches!(value.local, SyncValue::Set(_)) {
@@ -356,20 +329,14 @@ impl Command for SyncResolve {
                         "combined is available only for keyword or manual membership sets".into(),
                     ));
                 }
-                crate::journal::choose(ctx, session, key, field, choice)?;
-                let conflicts: Vec<_> = journal_conflicts(ctx)?
-                    .into_iter()
-                    .filter(|item| item.key == key)
-                    .collect();
-                let total = conflicts.len();
+                let saved = crate::journal::choose(ctx, session, key, choice_field(field), choice)?;
                 Ok(Outcome::Sync(SyncOutcome::Resolve(resolve_result(
                     ctx,
-                    Some(session),
-                    conflicts,
+                    Some(&saved),
+                    Some(key),
                     false,
                     0,
                     1,
-                    total,
                 )?)))
             }
             "apply" => apply_conflict_choices(ctx, params),
@@ -380,13 +347,7 @@ impl Command for SyncResolve {
                     ));
                 }
                 let recovered = client::recover_staged_snapshot(ctx)?;
-                let session = crate::journal::session_id(ctx)?;
-                let mut all = journal_conflicts(ctx)?;
-                let total = all.len();
-                let page_size = 50;
-                all.truncate(page_size);
-                let mut result =
-                    resolve_result(ctx, session.as_deref(), all, false, 0, page_size, total)?;
+                let mut result = resolve_result(ctx, None, None, false, 0, 50)?;
                 result.recovered = recovered;
                 Ok(Outcome::Sync(SyncOutcome::Resolve(result)))
             }
@@ -414,20 +375,34 @@ fn parse_page(raw: Option<&str>, default: usize) -> EngineResult<usize> {
 
 fn resolve_result(
     ctx: &Context,
-    reviewed_session: Option<&str>,
-    conflicts: Vec<SyncConflict>,
+    expected_session: Option<&str>,
+    key: Option<&str>,
     applied: bool,
     page: usize,
     page_size: usize,
-    total_conflicts: usize,
 ) -> EngineResult<SyncResolveResult> {
-    let all_choices_made = journal_conflicts(ctx)?
+    let (session_id, stored) = journal::review(ctx)?;
+    if let Some(expected) = expected_session {
+        journal::validate_session_id(expected, session_id.as_deref())?;
+    }
+    let mut all = display_conflicts(ctx, stored)?;
+    let all_choices_made = all
         .iter()
         .all(|conflict| conflict.fields.iter().all(|field| field.choice.is_some()));
+    if let Some(key) = key {
+        all.retain(|item| item.key == key);
+        if all.is_empty() {
+            return Err(EngineError::BadParam("unknown sync conflict key".into()));
+        }
+    }
+    let total_conflicts = all.len();
+    let start = page
+        .checked_mul(page_size)
+        .ok_or_else(|| EngineError::BadParam("page offset is too large".into()))?;
+    let conflicts = all.into_iter().skip(start).take(page_size).collect();
     let recovery_backup = crate::journal::recovery_backup(ctx)?;
     let recovery_phase = crate::journal::recovery_phase(ctx)?;
-    let session_id = crate::journal::session_id(ctx)?;
-    if session_id.as_deref() != reviewed_session || (session_id.is_none() && total_conflicts != 0) {
+    if crate::journal::session_id(ctx)? != session_id {
         return Err(EngineError::Unsupported(
             "conflict session changed; refresh the conflict list before continuing".into(),
         ));
@@ -457,7 +432,7 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
     let base = params.require("url")?.trim().to_owned();
     validate_base(&base)?;
     let transport = UreqTransport::from_params(params, &base)?;
-    let deleted_asset_backup = {
+    let draft_backup = {
         let tx = rusqlite::Transaction::new_unchecked(
             ctx.catalog().connection(),
             rusqlite::TransactionBehavior::Immediate,
@@ -471,22 +446,9 @@ fn apply_conflict_choices(ctx: &mut Context, params: &Params) -> EngineResult<Ou
     journal::mark_applied(ctx, params.require("session-id")?)?;
     match client::sync_once_with_requirement(ctx, &transport, &base, true) {
         Ok(report) => {
-            let session = crate::journal::session_id(ctx)?;
-            let mut conflicts = journal_conflicts(ctx)?;
-            let total = conflicts.len();
-            let page_size = 50;
-            conflicts.truncate(page_size);
-            let mut result = resolve_result(
-                ctx,
-                session.as_deref(),
-                conflicts,
-                report.conflicts.is_empty(),
-                0,
-                page_size,
-                total,
-            )?;
-            if result.applied && deleted_asset_backup.is_some() {
-                result.recovery_backup = deleted_asset_backup;
+            let mut result = resolve_result(ctx, None, None, report.conflicts.is_empty(), 0, 50)?;
+            if result.applied && draft_backup.is_some() {
+                result.recovery_backup = draft_backup;
             }
             Ok(Outcome::Sync(SyncOutcome::Resolve(result)))
         }
@@ -509,8 +471,14 @@ fn apply_reviewed_conflicts(
             "there are no unresolved sync conflicts".into(),
         ));
     }
-    let backup = journal::verify_deleted_asset_backup(ctx, &stored)?;
-    let resuming = matches!(phase.as_deref(), Some("applying" | "applied"));
+    journal::verify_resolution_base(ctx, &stored)?;
+    let backup = journal::verify_absent_backup(ctx, &stored)?;
+    // Once the local transaction is durable, only the transfer remains.
+    // A later edit can legitimately undo a choice before that retry.
+    if phase.as_deref() == Some("applied") {
+        return Ok(backup);
+    }
+    let resuming = phase.as_deref() == Some("applying");
     let merged = if resuming {
         crate::journal::resolution_records(ctx)?
     } else {
@@ -527,26 +495,22 @@ fn apply_reviewed_conflicts(
                 )
             })?;
             for conflict in changed_fields {
-                let choice = item
-                    .choices
-                    .iter()
-                    .find(|(field, _)| field == &conflict.field)
-                    .map(|(_, choice)| choice.as_str())
-                    .ok_or_else(|| {
-                        EngineError::Unsupported(format!(
-                            "choose a value for {} in {} before applying",
-                            conflict.field, item.key
-                        ))
-                    })?;
+                let choice = reviewed_choice(&item.choices, &conflict.field).ok_or_else(|| {
+                    EngineError::Unsupported(format!(
+                        "choose a value for {} in {} before applying",
+                        conflict.field, item.key
+                    ))
+                })?;
                 match &mut value {
                     RecoveryValue::Change(value) => {
                         apply_field_choice(value, &item.local, &conflict.field, choice)?;
                     }
-                    RecoveryValue::DeletedAsset { .. }
+                    RecoveryValue::DeletedAsset { .. } | RecoveryValue::AbsentCollection
                         if conflict.field == "existence" && choice == "server" => {}
-                    RecoveryValue::DeletedAsset { .. } => {
+                    RecoveryValue::DeletedAsset { .. } | RecoveryValue::AbsentCollection => {
                         return Err(EngineError::BadParam(
-                            "choose Accept server deletion for this asset".into(),
+                            "an absent server record requires the server choice for existence"
+                                .into(),
                         ))
                     }
                 }
@@ -573,12 +537,13 @@ fn apply_reviewed_conflicts(
             ));
         }
         let valid = match (&item.server, prepared, active.get(&item.key)) {
-            (RecoveryValue::DeletedAsset { .. }, RecoveryValue::DeletedAsset { .. }, None) => {
+            (server, _, None) if server.is_absent() => {
                 item.server == *prepared
                     && choice_for(&item.choices, "existence") == Some(SyncChoice::Server)
             }
             (RecoveryValue::Change(server), RecoveryValue::Change(prepared), Some(expected)) => {
-                expected.same_value(server) || expected.same_value(prepared)
+                (expected.same_value(server) && expected.revision() == server.revision())
+                    || (resuming && expected.same_value(prepared))
             }
             (RecoveryValue::Change(_), RecoveryValue::Change(prepared), None) => {
                 resuming
@@ -605,8 +570,13 @@ fn apply_reviewed_conflicts(
                 .iter()
                 .any(|uid| !active.contains_key(&format!("asset:{uid}")))
             {
+                let field = if item.different_collection_types() {
+                    "type"
+                } else {
+                    "membership"
+                };
                 return Err(EngineError::Unsupported(format!(
-                    "the chosen members for {} include an asset absent from the catalogue; choose the server membership before applying",
+                    "the chosen members for {} include an asset absent from the catalogue. Choose the server {field} before applying",
                     collection.name
                 )));
             }
@@ -734,10 +704,9 @@ fn apply_field_choice(
             "type",
             "local",
         ) if server.rules.is_some() != local.rules.is_some() => {
-            return Err(EngineError::Unsupported(
-                "manual-to-Smart Collection conversion conflicts cannot be resolved on a replica"
-                    .into(),
-            ));
+            // Keep the independently selected name and server revision.
+            server.rules = local.rules.clone();
+            server.members = local.members.clone();
         }
         (
             crate::delta::Value::Collection(server),
@@ -820,43 +789,136 @@ fn pending_entity(change: &crate::delta::Change) -> SyncEntity {
 }
 
 pub(crate) fn journal_conflicts(ctx: &Context) -> EngineResult<Vec<SyncConflict>> {
-    let stored = crate::journal::conflicts(ctx)?;
+    display_conflicts(ctx, crate::journal::conflicts(ctx)?)
+}
+
+fn collection_summary(collection: &icatalog_catalog::CollectionState) -> Vec<SyncSharedField> {
+    let mut shared = Vec::new();
+    shared.push(SyncSharedField {
+        field: "name".into(),
+        value: SyncValue::Text(collection.name.clone()),
+    });
+    shared.push(SyncSharedField {
+        field: "type".into(),
+        value: SyncValue::Text(
+            if collection.rules.is_some() {
+                "smart"
+            } else {
+                "manual"
+            }
+            .into(),
+        ),
+    });
+    if let Some(rules) = &collection.rules {
+        shared.push(SyncSharedField {
+            field: "rules".into(),
+            value: SyncValue::Rules(SyncRules {
+                summary: rules.summary(),
+            }),
+        });
+    } else {
+        shared.push(SyncSharedField {
+            field: "member_count".into(),
+            value: SyncValue::Integer(i64::try_from(collection.members.len()).unwrap_or(i64::MAX)),
+        });
+        shared.push(SyncSharedField {
+            field: if collection.members.len() > 50 {
+                format!("members (first 50 of {})", collection.members.len())
+            } else {
+                "members".into()
+            },
+            value: SyncValue::Set(collection.members.iter().take(50).cloned().collect()),
+        });
+    }
+    shared
+}
+
+fn collection_definition(collection: &icatalog_catalog::CollectionState) -> SyncValue {
+    if let Some(rules) = &collection.rules {
+        return SyncValue::Rules(SyncRules {
+            summary: format!("Smart (complete rules) — {}", rules.summary()),
+        });
+    }
+    let count = collection.members.len();
+    let noun = if count == 1 { "member" } else { "members" };
+    let mut preview = format!("Manual (complete list of {count} {noun})");
+    if count > 0 {
+        preview.push_str(" — ");
+        for (i, uid) in collection.members.iter().take(5).enumerate() {
+            if i > 0 {
+                preview.push_str(", ");
+            }
+            preview.extend(uid.chars().take(48));
+            if uid.chars().nth(48).is_some() {
+                preview.push('…');
+            }
+        }
+        if count > 5 {
+            preview.push_str(" …");
+        }
+    }
+    SyncValue::Text(preview)
+}
+
+fn display_conflicts(
+    ctx: &Context,
+    stored: Vec<journal::StoredConflict>,
+) -> EngineResult<Vec<SyncConflict>> {
     let mut out = Vec::new();
     for item in stored {
         let mut fields = Vec::new();
         let mut shared = Vec::new();
         let server = match &item.server {
             RecoveryValue::Change(server) => server,
-            RecoveryValue::DeletedAsset { name } => {
-                let crate::delta::Value::Annotation(local) = &item.local.value else {
-                    return Err(EngineError::Internal("invalid deleted asset draft".into()));
+            absent => {
+                let (kind, display_name, status, draft) = match (absent, &item.local.value) {
+                    (
+                        RecoveryValue::DeletedAsset { name },
+                        crate::delta::Value::Annotation(local),
+                    ) => (
+                        SyncEntityKind::Asset,
+                        name.clone(),
+                        "deleted",
+                        vec![
+                            SyncSharedField {
+                                field: "rating".into(),
+                                value: SyncValue::Integer(local.rating),
+                            },
+                            SyncSharedField {
+                                field: "label".into(),
+                                value: SyncValue::Integer(local.label),
+                            },
+                            SyncSharedField {
+                                field: "keywords".into(),
+                                value: SyncValue::Set(local.keywords.clone()),
+                            },
+                        ],
+                    ),
+                    (RecoveryValue::AbsentCollection, crate::delta::Value::Collection(local)) => (
+                        SyncEntityKind::Collection,
+                        bounded_display_name(&local.name),
+                        "absent",
+                        collection_summary(local),
+                    ),
+                    _ => {
+                        return Err(EngineError::Internal(
+                            "invalid draft for absent server record".into(),
+                        ))
+                    }
                 };
                 out.push(SyncConflict {
                     key: item.key,
-                    kind: SyncEntityKind::Asset,
-                    display_name: name.clone(),
+                    kind,
+                    display_name,
                     fields: vec![SyncFieldConflict {
                         field: "existence".into(),
                         local: SyncValue::Text("present".into()),
-                        server: SyncValue::Text("deleted".into()),
+                        server: SyncValue::Text(status.into()),
                         choice: choice_for(&item.choices, "existence")
                             .filter(|choice| *choice == SyncChoice::Server),
                     }],
                     shared: Vec::new(),
-                    deleted_asset_draft: Some(vec![
-                        SyncSharedField {
-                            field: "rating".into(),
-                            value: SyncValue::Integer(local.rating),
-                        },
-                        SyncSharedField {
-                            field: "label".into(),
-                            value: SyncValue::Integer(local.label),
-                        },
-                        SyncSharedField {
-                            field: "keywords".into(),
-                            value: SyncValue::Set(local.keywords.clone()),
-                        },
-                    ]),
+                    absent_server_draft: Some(draft),
                 });
                 continue;
             }
@@ -912,22 +974,8 @@ pub(crate) fn journal_conflicts(ctx: &Context) -> EngineResult<Vec<SyncConflict>
                 if local.rules.is_some() != server.rules.is_some() {
                     fields.push(SyncFieldConflict {
                         field: "type".into(),
-                        local: SyncValue::Text(
-                            if local.rules.is_some() {
-                                "smart"
-                            } else {
-                                "manual"
-                            }
-                            .into(),
-                        ),
-                        server: SyncValue::Text(
-                            if server.rules.is_some() {
-                                "smart"
-                            } else {
-                                "manual"
-                            }
-                            .into(),
-                        ),
+                        local: collection_definition(local),
+                        server: collection_definition(server),
                         choice: choice_for(&item.choices, "type"),
                     });
                 } else {
@@ -1109,18 +1157,21 @@ pub(crate) fn journal_conflicts(ctx: &Context) -> EngineResult<Vec<SyncConflict>
                         }
                     }
                 }
-                if local.members != server.members {
-                    fields.push(SyncFieldConflict {
-                        field: "members".into(),
-                        local: SyncValue::Set(local.members.clone()),
-                        server: SyncValue::Set(server.members.clone()),
-                        choice: choice_for(&item.choices, "members"),
-                    });
-                } else {
-                    shared.push(SyncSharedField {
-                        field: "members".into(),
-                        value: SyncValue::Set(local.members.clone()),
-                    });
+                // Across types the definition decision includes all membership.
+                if local.rules.is_some() == server.rules.is_some() {
+                    if local.members != server.members {
+                        fields.push(SyncFieldConflict {
+                            field: "members".into(),
+                            local: SyncValue::Set(local.members.clone()),
+                            server: SyncValue::Set(server.members.clone()),
+                            choice: choice_for(&item.choices, "members"),
+                        });
+                    } else {
+                        shared.push(SyncSharedField {
+                            field: "members".into(),
+                            value: SyncValue::Set(local.members.clone()),
+                        });
+                    }
                 }
             }
             (
@@ -1133,44 +1184,7 @@ pub(crate) fn journal_conflicts(ctx: &Context) -> EngineResult<Vec<SyncConflict>
                     server: SyncValue::Text("present".into()),
                     choice: choice_for(&item.choices, "existence"),
                 });
-                shared.push(SyncSharedField {
-                    field: "name".into(),
-                    value: SyncValue::Text(server.name.clone()),
-                });
-                shared.push(SyncSharedField {
-                    field: "type".into(),
-                    value: SyncValue::Text(
-                        if server.rules.is_some() {
-                            "smart"
-                        } else {
-                            "manual"
-                        }
-                        .into(),
-                    ),
-                });
-                if let Some(rules) = &server.rules {
-                    shared.push(SyncSharedField {
-                        field: "rules".into(),
-                        value: SyncValue::Rules(SyncRules {
-                            summary: rules.summary(),
-                        }),
-                    });
-                } else {
-                    shared.push(SyncSharedField {
-                        field: "member_count".into(),
-                        value: SyncValue::Integer(
-                            i64::try_from(server.members.len()).unwrap_or(i64::MAX),
-                        ),
-                    });
-                    shared.push(SyncSharedField {
-                        field: if server.members.len() > 50 {
-                            format!("members (first 50 of {})", server.members.len())
-                        } else {
-                            "members".into()
-                        },
-                        value: SyncValue::Set(server.members.iter().take(50).cloned().collect()),
-                    });
-                }
+                shared = collection_summary(server);
             }
             _ => {}
         }
@@ -1198,7 +1212,7 @@ pub(crate) fn journal_conflicts(ctx: &Context) -> EngineResult<Vec<SyncConflict>
             display_name,
             fields,
             shared,
-            deleted_asset_draft: None,
+            absent_server_draft: None,
         });
     }
     Ok(out)
@@ -1209,16 +1223,36 @@ fn bounded_display_name(value: &str) -> String {
     value.chars().take(MAX_CHARS).collect()
 }
 
+fn choice_field(field: &str) -> &str {
+    match field {
+        "type" => journal::COLLECTION_DEFINITION,
+        _ => field,
+    }
+}
+
 fn choice_for(choices: &[(String, String)], field: &str) -> Option<SyncChoice> {
+    match reviewed_choice(choices, field)? {
+        "local" => Some(SyncChoice::Local),
+        "server" => Some(SyncChoice::Server),
+        "combined" => Some(SyncChoice::Combined),
+        _ => None,
+    }
+}
+
+fn reviewed_choice<'a>(choices: &'a [(String, String)], field: &str) -> Option<&'a str> {
+    // Another client may have saved a legacy choice after we chose the
+    // complete definition. Require a fresh decision for both display and Apply.
+    if field == "type"
+        && choices
+            .iter()
+            .any(|(name, _)| matches!(name.as_str(), "type" | "members"))
+    {
+        return None;
+    }
     choices
         .iter()
-        .find(|(name, _)| name == field)
-        .and_then(|(_, value)| match value.as_str() {
-            "local" => Some(SyncChoice::Local),
-            "server" => Some(SyncChoice::Server),
-            "combined" => Some(SyncChoice::Combined),
-            _ => None,
-        })
+        .find(|(name, _)| name == choice_field(field))
+        .map(|(_, value)| value.as_str())
 }
 
 impl Command for Sync {
@@ -1338,6 +1372,18 @@ impl Command for Serve {
                 required: false,
                 positional: false,
                 doc: "unencrypted PEM server private key; requires tls-cert",
+            },
+            ParamSpec {
+                name: "auto-tls-host",
+                required: false,
+                positional: false,
+                doc: "generate or reuse HTTPS and token credentials for this DNS name or IP address (requires security-dir, replaces manual security flags)",
+            },
+            ParamSpec {
+                name: "security-dir",
+                required: false,
+                positional: false,
+                doc: "existing private directory for automatic HTTPS (requires auto-tls-host)",
             },
             ParamSpec {
                 name: "bind",

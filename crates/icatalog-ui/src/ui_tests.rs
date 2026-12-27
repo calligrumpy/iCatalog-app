@@ -1274,6 +1274,49 @@ fn seed_list_metadata(fixture: &Fixture) {
 }
 
 #[test]
+fn lazy_selection_and_thumbnail_reads_reject_a_reused_asset() {
+    let fixture = Fixture::new();
+    seed_list_metadata(&fixture);
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let context = open_catalogue(&fixture.path()).unwrap();
+    context
+        .catalog()
+        .connection()
+        .execute("UPDATE asset SET uid='replacement' WHERE id=1", [])
+        .unwrap();
+    let app = h.state_mut();
+    app.selection.ids.extend([1, 2]);
+    app.ensure_detail();
+    assert!(app.multi_annotation.is_none());
+    app.ensure_selection_collection_membership(true);
+    assert!(!app.selection_membership_loaded);
+    assert!(app.stale_assets);
+    app.attempted_thumbnails.remove(&1);
+    app.ensure_texture(&egui::Context::default(), 1);
+    assert!(!app.attempted_thumbnails.contains(&1));
+    settle(&mut h);
+    assert!(h.state().assets.iter().any(|a| a.uid == "replacement"));
+    assert!(!h.state().selection.ids.contains(&1));
+    assert!(h.state().selection.ids.contains(&2));
+}
+
+#[test]
+fn lazy_list_metadata_refreshes_a_reused_asset() {
+    let fixture = Fixture::new();
+    seed_list_metadata(&fixture);
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let context = open_catalogue(&fixture.path()).unwrap();
+    context
+        .catalog()
+        .connection()
+        .execute("UPDATE asset SET uid='replacement' WHERE id=1", [])
+        .unwrap();
+    h.get_by_label("List").click();
+    settle(&mut h);
+    assert!(h.state().assets.iter().any(|a| a.uid == "replacement"));
+}
+
+#[test]
 fn list_rows_present_metadata_columns_and_refresh_after_edit() {
     let fixture = Fixture::new();
     seed_list_metadata(&fixture);
@@ -2229,6 +2272,59 @@ fn interaction_selected_collection_toggles_off_and_preserves_search() {
 }
 
 #[test]
+fn search_drops_reused_collection_ids_and_range_anchors() {
+    for multiple in [false, true] {
+        let fixture = Fixture::new();
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        let cat = ctx.catalog();
+        let kept = cat.insert_collection("Keep").unwrap();
+        cat.add_to_collection(kept, 3).unwrap();
+        let id = cat.insert_collection("Favourites").unwrap();
+        cat.add_to_collection(id, 1).unwrap();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        if multiple {
+            h.get_by_label("Keep").click();
+            settle(&mut h);
+        }
+        h.get_by_label("Favourites")
+            .click_modifiers(egui::Modifiers {
+                ctrl: multiple,
+                ..Default::default()
+            });
+        settle(&mut h);
+        assert_eq!(h.state().collection_anchor, Some(id));
+        assert_eq!(h.state().assets[0].id, 1);
+        cat.delete_collection(id).unwrap();
+        let new = cat.insert_collection("Replacement").unwrap();
+        assert_eq!(id, new);
+        cat.add_to_collection(new, 2).unwrap();
+        h.get_by_label(search_control::SEARCH_HELP).click();
+        h.get_by_label(search_control::SEARCH_HELP).type_text("bmp");
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert_eq!(h.state().collection_anchor, None);
+        let ids: Vec<_> = h.state().assets.iter().map(|a| a.id).collect();
+        if multiple {
+            assert_eq!(
+                h.state().folder_sel,
+                FolderSelection::Collections(vec![kept])
+            );
+            assert_eq!(ids, [3]);
+        } else {
+            assert_eq!(h.state().folder_sel, FolderSelection::All);
+            assert_eq!(ids, [1, 2, 3]);
+        }
+        h.get_by_label("Keep")
+            .click_modifiers(egui::Modifiers::SHIFT);
+        settle(&mut h);
+        assert_eq!(
+            h.state().folder_sel,
+            FolderSelection::Collections(vec![kept])
+        );
+    }
+}
+
+#[test]
 fn interaction_collections_shift_ranges_ctrl_command_toggles_and_search() {
     let shift = egui::Modifiers {
         shift: true,
@@ -2441,6 +2537,181 @@ fn refresh_does_not_reselect_a_replacement_asset() {
     assert!(!h.state().attempted_thumbnails.contains(&1));
     assert_eq!(h.state().detail_for, None);
     assert!(context.catalog().annotation(1).unwrap().is_none());
+}
+
+#[test]
+fn clear_all_requires_the_visible_keywords_to_be_current() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    let cat = ctx.catalog();
+    let add = |name| {
+        cat.add_asset_keyword(1, cat.ensure_keyword(name, None).unwrap())
+            .unwrap()
+    };
+    add("First");
+    let mut h = fixture.harness([1100.0, 850.0]);
+    h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+        .click();
+    settle(&mut h);
+    assert_eq!(h.state().keywords, ["First"]);
+    add("Second");
+    h.get_by_label(search_control::SEARCH_HELP).click();
+    h.get_by_label(search_control::SEARCH_HELP).type_text("Red");
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().assets.len(), 1);
+    assert_eq!(h.state().keywords, ["First", "Second"]);
+    h.get_by_label("Add keyword").click();
+    h.get_by_label("Add keyword").type_text("draft");
+    add("Third");
+    h.get_by_label("Clear all").click();
+    settle(&mut h);
+    assert!(h.state().status.contains("catalogue changed"));
+    assert_eq!(h.state().keywords, ["First", "Second", "Third"]);
+    assert_eq!(cat.asset_keywords(1).unwrap().len(), 3);
+    assert_eq!(h.state().keyword_input, "draft");
+    h.get_by_label("Clear all").click();
+    settle(&mut h);
+    assert!(cat.asset_keywords(1).unwrap().is_empty());
+    assert_eq!(h.state().keyword_input, "draft");
+}
+
+#[test]
+fn keyword_bin_removes_only_its_exact_keyword() {
+    for (theme, scale) in [(egui::Theme::Dark, 1.0), (egui::Theme::Light, 2.0)] {
+        let fixture = Fixture::new();
+        let ctx = open_catalogue(&fixture.path()).unwrap();
+        let cat = ctx.catalog();
+        for name in ["one", "one, two"] {
+            cat.add_asset_keyword(1, cat.ensure_keyword(name, None).unwrap())
+                .unwrap();
+        }
+        let mut h = fixture.harness_with_display([1100.0, 850.0], scale, theme);
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        h.get_by_label("Add keyword").click();
+        h.get_by_label("Add keyword").type_text("draft");
+        settle(&mut h);
+        let bin = h.get(
+            By::new()
+                .label("Remove keyword one, two")
+                .role(egui::Role::Button),
+        );
+        let target = bin.rect();
+        let label = h.get_by_label("one, two").rect();
+        assert_eq!(target.size(), egui::Vec2::splat(24.0));
+        let frame = h
+            .output()
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if target.contains_rect(r.rect) => Some(r.rect),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(frame.size(), egui::Vec2::splat(18.0));
+        assert!((frame.center().y - label.center().y).abs() < 1.0);
+        assert!(frame.height() <= label.height() * 1.3);
+        if theme == egui::Theme::Dark {
+            bin.click();
+        } else {
+            bin.focus();
+            h.run_steps(2);
+            h.key_press(egui::Key::Enter);
+        }
+        settle(&mut h);
+        assert_eq!(h.state().keywords, ["one"]);
+        assert_eq!(h.state().keyword_input, "draft");
+        assert!(h.query_by_label("Remove keyword one").is_some());
+        assert!(h.query_by_label("Remove keyword one, two").is_none());
+        let remaining = cat.asset_keywords(1).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].name, "one");
+    }
+}
+
+#[test]
+fn enter_adds_one_keyword_to_the_selected_assets() {
+    for multiple in [false, true] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness([1100.0, 720.0]);
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        if multiple {
+            h.get(By::new().label("Blue.bmp").role(egui::Role::Button))
+                .click_modifiers(egui::Modifiers::CTRL);
+            settle(&mut h);
+        }
+        h.get_by_label("Add keyword").click();
+        h.get_by_label("Add keyword").type_text("  ");
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert_eq!(h.state().keyword_input, "  ");
+        assert!(h.get_by_label("Add keyword").is_focused());
+        h.get_by_label("Add keyword").type_text("one, two  ");
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert!(h.state().keyword_input.is_empty(), "{}", h.state().status);
+        let context = open_catalogue(&fixture.path()).unwrap();
+        for id in 1..=3 {
+            let names = context.catalog().asset_keywords(id).unwrap();
+            if id == 1 || (multiple && id == 2) {
+                assert_eq!(names.len(), 1);
+                assert_eq!(names[0].name, "one, two");
+            } else {
+                assert!(names.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn rejected_keyword_can_be_recovered_after_the_last_asset_disappears() {
+    for (theme, scale) in [
+        (egui::Theme::Dark, 1.0),
+        (egui::Theme::Light, 1.5),
+        (egui::Theme::Dark, 2.0),
+    ] {
+        let fixture = Fixture::new();
+        let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
+        h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+            .click();
+        settle(&mut h);
+        h.get_by_label("Add keyword").scroll_to_me();
+        settle(&mut h);
+        h.get_by_label("Add keyword").click();
+        h.get_by_label("Add keyword").type_text("retained draft");
+        let context = open_catalogue(&fixture.path()).unwrap();
+        context
+            .catalog()
+            .connection()
+            .execute("DELETE FROM asset", [])
+            .unwrap();
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert!(h.state().assets.is_empty());
+        assert_eq!(h.state().keyword_input, "retained draft");
+        assert_eq!(
+            h.get_by_label("Unsent keyword for previous selection")
+                .value()
+                .as_deref(),
+            Some("retained draft")
+        );
+        assert!(!h.state().can_close_catalogue());
+        assert!(h.query_by_label("Add").is_none());
+        assert!(h
+            .ctx
+            .viewport_rect()
+            .contains_rect(h.get_by_label("Copy keyword").rect()));
+        h.get_by_label("Discard draft").focus();
+        h.run_steps(2);
+        h.key_press(egui::Key::Space);
+        settle(&mut h);
+        assert!(h.state().keyword_input.is_empty());
+        assert!(h.state().can_close_catalogue());
+    }
 }
 
 #[test]
@@ -3337,6 +3608,23 @@ fn visual_snapshots() {
     collections_light
         .snapshot_options("catalogue-collections-light", &linux_pixel_rounding_options);
     results.extend(collections_light.take_snapshot_results());
+    collections_light
+        .get_by_label("Favourites")
+        .click_secondary();
+    settle(&mut collections_light);
+    collections_light
+        .get_by_label("Convert to Smart Collection…")
+        .click();
+    settle(&mut collections_light);
+    ensure_smart_rule(&mut collections_light, "Format");
+    collections_light.get_by_label("Format").click();
+    collections_light.run_steps(2);
+    collections_light.get_by_label("Format").type_text("BMP");
+    settle(&mut collections_light);
+    collections_light.event(egui::Event::PointerGone);
+    collections_light.run();
+    collections_light.snapshot("catalogue-convert-smart");
+    results.extend(collections_light.take_snapshot_results());
     collections.get_by_label("New Collection…").click();
     settle(&mut collections);
     collections.get_by_label("Name").type_text("Summer holiday");
@@ -3499,6 +3787,11 @@ fn visual_snapshots() {
         .connection()
         .execute("INSERT INTO annotation(asset_id,label) VALUES(1,8)", [])
         .unwrap();
+    let catalog = path_ctx.catalog();
+    for name in ["Checkerboard", "Red"] {
+        let keyword = catalog.ensure_keyword(name, None).unwrap();
+        catalog.add_asset_keyword(1, keyword).unwrap();
+    }
     for (name, theme) in [
         ("catalogue-inspector-path", egui::Theme::Dark),
         ("catalogue-inspector-path-light", egui::Theme::Light),
@@ -3664,6 +3957,18 @@ fn visual_snapshots() {
     smart.run();
     smart.snapshot("catalogue-rename-collection");
     results.extend(smart.take_snapshot_results());
+
+    let mut manual = smart_fixture.harness([800.0, 600.0]);
+    manual
+        .get_by_label("Highly rated (Smart)")
+        .click_secondary();
+    settle(&mut manual);
+    manual.get_by_label("Convert to Manual Collection…").click();
+    settle(&mut manual);
+    manual.event(egui::Event::PointerGone);
+    manual.run();
+    manual.snapshot("catalogue-convert-manual");
+    results.extend(manual.take_snapshot_results());
 
     let grouped_fixture = Fixture::new();
     let grouped_ctx = open_catalogue(&grouped_fixture.path()).unwrap();
@@ -3888,8 +4193,9 @@ fn interaction_busy_controls_and_failed_edit_recover() {
     h.run_steps(3);
     assert!(h.state().worker.is_some());
     assert!(h.get_by_label("Rating 4").accesskit_node().is_disabled());
-    // Disabled clicks must not enqueue a second edit.
+    // Disabled clicks and shortcuts must not enqueue a second edit.
     h.get_by_label("Rating 4").click();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num3);
     h.run_steps(2);
     lock.catalog().connection().execute_batch("COMMIT").unwrap();
     settle(&mut h);
@@ -4006,6 +4312,37 @@ fn original_actions_refuse_a_reused_asset_id() {
 }
 
 #[test]
+#[cfg(unix)]
+fn application_picker_cannot_follow_a_reopened_copy() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let ctx = h.ctx.clone();
+    let app = h.state_mut();
+    app.original_picker_asset = Some(OriginalAsset {
+        id: 1,
+        uid: "red".into(),
+        expected_file: app.ctx.opened_catalogue_identity(),
+    });
+    app.pickers.override_answer(
+        &ctx,
+        craft_dialogs::Answer::Paths(vec!["/nonexistent/editor".into()]),
+    );
+    app.pickers.ask(&ctx, pickers::Intent::OtherApplication);
+    let copy = fixture.dir.path().join("copy.icatalog");
+    std::fs::copy(fixture.path(), &copy).unwrap();
+    std::fs::rename(&copy, fixture.path()).unwrap();
+    app.ctx = open_catalogue(&fixture.path()).unwrap();
+    settle(&mut h);
+    assert!(h.state().original_picker_asset.is_none());
+    assert!(h.state().pending_original_app.is_none());
+    assert!(
+        h.state().status.contains("catalogue changed"),
+        "{}",
+        h.state().status
+    );
+}
+
+#[test]
 fn open_with_and_picker_result_keep_the_original_asset_uid() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([1100.0, 720.0]);
@@ -4036,11 +4373,100 @@ fn open_with_and_picker_result_keep_the_original_asset_uid() {
             h.state().status
         );
     }
-    h.state_mut().pending_original_app = Some((1, uid, "/nonexistent/editor".into()));
+    let asset = OriginalAsset {
+        id: 1,
+        uid,
+        expected_file: h.state().ctx.opened_catalogue_identity(),
+    };
+    h.state_mut().pending_original_app = Some((asset, "/nonexistent/editor".into()));
     settle(&mut h);
     assert!(
         h.state().status.contains("different asset"),
         "{}",
         h.state().status
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn delete_collection_refuses_a_replacement_copy() {
+    let fixture = Fixture::new();
+    let original = open_catalogue(&fixture.path()).unwrap();
+    let album = original.catalog().insert_collection("Album").unwrap();
+    original.catalog().add_to_collection(album, 1).unwrap();
+    let mut h = double_click_harness(&fixture);
+    h.get_by_label("Album").click_secondary();
+    settle(&mut h);
+    h.get_by_label("Delete…").click();
+    settle(&mut h);
+    let copy = fixture.dir.path().join("new.icatalog");
+    std::fs::copy(fixture.path(), &copy).unwrap();
+    std::fs::rename(&copy, fixture.path()).unwrap();
+    h.get(
+        By::new()
+            .label("Delete Collection")
+            .role(egui::accesskit::Role::Button),
+    )
+    .click();
+    settle(&mut h);
+    let after = open_catalogue(&fixture.path()).unwrap();
+    assert_eq!(after.catalog().collection_assets(album).unwrap(), vec![1]);
+    assert_eq!(
+        original.catalog().collection_assets(album).unwrap(),
+        vec![1]
+    );
+    assert!(h
+        .state()
+        .delete_collection
+        .as_ref()
+        .unwrap()
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("catalogue changed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn open_original_rechecks_copy() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    open_asset_menu(&mut h, "Red.bmp");
+    let copy = fixture.dir.path().join("copy.icatalog");
+    std::fs::copy(fixture.path(), &copy).unwrap();
+    let sentinel = fixture.dir.path().join("missing-from-copy.bmp");
+    let replacement = open_catalogue(&copy).unwrap();
+    replacement
+        .catalog()
+        .connection()
+        .execute(
+            "UPDATE asset SET path=?1 WHERE id=1",
+            [sentinel.to_str().unwrap()],
+        )
+        .unwrap();
+    drop(replacement);
+    std::fs::rename(&copy, fixture.path()).unwrap();
+    h.get_by_label("Open original").click();
+    settle(&mut h);
+    assert!(
+        !h.state().status.contains("missing-from-copy"),
+        "{}",
+        h.state().status
+    );
+    assert!(
+        h.state().status.contains("catalogue changed"),
+        "{}",
+        h.state().status
+    );
+}
+
+#[test]
+fn new_with_media_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("new.icatalog");
+    let journal = path.with_added_extension("media-operation.json");
+    std::fs::write(&journal, b"old operation").unwrap();
+    assert!(create_new_catalogue(&path).is_err());
+    assert!(!path.exists());
+    assert_eq!(std::fs::read(journal).unwrap(), b"old operation");
 }

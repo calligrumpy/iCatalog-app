@@ -41,7 +41,7 @@ replacement. The engine enforces the process media policy for both shells.
 |---|---|---|---|---|
 | `ivc` (`ivc-file-research/crates/ivc`) | L0 | nothing in the workspace | Legacy `.ivc` parser | EXISTS |
 | `icatalog-catalog` | L1 | `rusqlite` (`bundled`, `functions`) | [SQLite schema and migrations](schema.md) + model + CRUD + `AssetQuery`/`CatalogStats` (`query_assets`, `stats`) | EXISTS |
-| `icatalog-media` | L1 | `image` 0.25, `kamadak-exif`, `sha2`, [Craft libraries](media-support.md) (no workspace dependency) | Raster probe, EXIF read, grid JPEG thumbnails, content hash, RGBA decode (D8, D13); optional EXIF orientation for thumbnails/display (D31); `raw` (embedded JPEG preview of DNG/CR2/NEF/ARW/PEF/RAF/CR3) and `xmp` (packet locate + tolerant parse) modules (D17) | EXISTS |
+| `icatalog-media` | L1 | `image` 0.25, `kamadak-exif`, `heifer`, `sha2`, [Craft libraries](media-support.md) (no workspace dependency) | Raster probe, EXIF read, grid JPEG thumbnails, content hash, RGBA decode (D8, D13); optional EXIF orientation for thumbnails/display (D31); `raw` (embedded JPEG preview of DNG/CR2/NEF/ARW/PEF/RAF/CR3) and `xmp` (packet locate + tolerant parse) modules (D17) | EXISTS |
 | `icatalog-engine` | L2 | `icatalog-catalog`, `icatalog-media` | Session `Context`, application command registry and `dispatch_guarded` panic guard (D12/D23) | EXISTS |
 | `icatalog-sync` | L3 | `icatalog-catalog`, `icatalog-engine`, `tiny_http`, `ureq`, Rustls and security configuration helpers | Protocol v2 (D20/D44): NAS-side `serve`, verified replica `clone` (D45), revision-checked annotation/Collection uploads, catalogue/preview pulls, embedded replica baseline, per-entity conflict backups, verified atomic replacement; exposes its own command registry | EXISTS |
 | `icatalog-cli` | L4 | `icatalog-engine`, `icatalog-sync` | Binary `icatalog` dispatches [engine and sync commands](development.md#cli-command-reference) by ID. Catalogue creation is explicit (D72). | EXISTS |
@@ -112,11 +112,25 @@ Originals may already have moved. Journal cleanup runs after commit and can
 report an error even when the catalogue and files are already in place.
 [Inspect pending operations](development.md#organise-originals-on-disk-d146) before retrying.
 
+Update refreshes known paths across the scan before comparing additions with
+stored content hashes. It rechecks directory identity when returning to the
+queued paths (D212).
+
+Import treats a confirmed filename alias as an existing path. Update adopts
+the current spelling after reading the original while keeping the asset UID
+and annotations. Unicode folding narrows the candidates and the filesystem
+must confirm the same directory entry (D216).
+
 Scoped Update maps alternate source-root paths to the recorded source, preserving asset identity. Where overlapping source roots use different aliases, it refreshes an existing nested-source row when the selected path has no row of its own. Update checks paths beneath imported source roots without following nested links and rolls back if a scanned mount changes during the command. During `update`, catalogue errors propagate to that transaction; media that passes header probing but fails full decode is skipped before asset fields change. The rescan checks thumbnail derivation and streams a bounded content hash before treating matching size and mtime as unchanged (D70). Import and Update also bound the later full-file read to the observed size plus one byte; a source that changes size during scanning is not ingested and does not change its existing asset (D73). Image bytes are decoded when content changes or a thumbnail needs repair. `dispatch_guarded` also catches panics outside command execution. Sync retains its separate file-replacement protocol.
 
 Import uses exact path and current content-hash checks for duplicates (D66).
 Historical UIDs remain stable after Update and do not suppress reimport of
 their old bytes.
+
+The XMP subset resolves scoped namespace declarations before reading
+properties. It recognises XMP Rating and Label, Dublin Core subject and
+description, and RDF list items. Undeclared conventional prefixes remain
+usable in fragments. Each tag permits 64 namespace declarations (D220).
 
 The media layer's tolerant XMP entity decoder scans only the bounded entity
 name window after each `&` (D91), so malformed metadata cannot make import
@@ -167,11 +181,30 @@ Invalid command parameters must return an error. The [adversarial engine suite](
 
 ## 5. UI shell
 
+Before dispatching an edit, desktop engine workers reopen the current
+schema without migrating it and check that the open file still matches
+the desktop connection (D181). This includes Collection deletion, scans,
+source changes, preview management and operations on originals.
+
 With a catalogue open, the native macOS menu and egui fallback group actions
 under File, Catalogue, Server and View (D169). The [desktop menu guide](development.md#4a-driving-the-gui)
 lists the actions. The shell routes both menus to the existing handlers.
 
 - **EXISTS (D135):** A no-argument native desktop launch shows a catalogue-free, two-column home screen: a narrow action rail with primary Open and secondary New, and a wide pane for recent catalogues. Recent rows show a full-width contrasting hover background and remain unframed at rest. New uses the existing `init` command and safe publication path; Open and recent entries validate an existing, initialized catalogue before switching. Explicit command-line paths and Finder document events open directly. A bounded recent list is stored atomically in local desktop settings, outside catalogue and sync data. Missing or invalid recent entries leave the home screen usable and show an error.
+- **Desktop icon (D234–D236).** The UI enables the `app-icon` feature of
+  `icatalog-media`. Only the build script and package helper enable
+  `icon-build`, keeping the ICO codec out of the runtime media feature set.
+  Its bounded renderer takes only a pixel size and uses the embedded `app-icon.svg`
+  with resvg's font and raster image features disabled. The native viewport gets
+  a 256-pixel rendering. On macOS it uses the same PNG as the bundle's 256-pixel
+  icon to preserve the Dock margin. The build script writes this PNG or the
+  Windows ICO to `OUT_DIR`. The release helper uses the same renderers.
+  It writes premultiplied ARGB for the two small non-Retina ICNS slots
+  and PNGs for the other eight. It verifies the embedded SVG and records
+  the executable checksum alongside a copy of that SVG. Desktop packaging
+  checks both before using the icons. Home caches its own texture until the physical size
+  changes. The decorative icon leaves the heading's accessible name intact.
+  Catalogue import support is unchanged.
 - **EXISTS (D136):** File → Close releases the current desktop catalogue and returns to Home in the same window. The native macOS menu and in-app menu route to shell navigation, guarded against pending commands and drafts. Home retains the menu receiver, Finder event inbox and local appearance, workspace and recent-list controllers. A catalogue reopen failure also offers Close on its recovery screen; no engine command or catalogue write is involved.
 - **Browsing (D15/D23/D122).** The native egui desktop reads local catalogue data through `query_assets_page`, `thumbnail`, `annotation` and `asset_keywords`. It loads up to 512 assets per page, draws visible rows and caches visible and selected thumbnails. Display decoding uses `icatalog-media::decode_rgba_with_orientation` (D8/D31).
 - **Commands.** The shell dispatches `init`, `import`, `update`, `edit` and `collection` through the shared engine. A background worker serialises scans and edits and reports failures. Import and Update provide per-file progress and cooperative cancellation. Desktop keyword actions use exact names to preserve commas (D64).
@@ -185,6 +218,10 @@ UI verification (D24/D97): `egui_kittest` is a UI-only dev dependency. Headless 
 
 Folders rows (D42) use selectable buttons filling the remaining sidebar width, with left-aligned names, truncation and full-name hover text. All/Unassigned fill the content area; device and folder rows retain separate disclosure arrows and indentation. The device/folder tree scrolls inside its own dock panel below fixed All/Unassigned controls (D112). Selection and collapse behavior remain shell state. The UI-only `navigation` module (D114) paints original monochrome icons and unboxed Craft IconButton chevrons. Selectable rows retain their full remaining width and accessible names; decorative icons share the row hit target. Branches/leaves reserve identical disclosure width, with 14-point nesting and accessibility expanded state on disclosure controls.
 
+On refresh the browser checks the selected folder's source identity, relative
+path and parent in the same snapshot as the query. If the folder disappeared
+or changed, the scope resets to All (D215).
+
 Folder browsing (D43) sets `AssetQuery::folder_recursive` for desktop selections. The catalogue query follows `folder.parent_id` with a recursive CTE using `UNION` to deduplicate visited ids and terminate cycles. It filters the selected folder and descendants before ordering/paging, composing with search and other filters. Expansion state does not affect membership. Exact-folder queries remain the API default; the shell holds only selection/expansion state. No schema, command or dependency change.
 
 Asset name/path/description substring filters and Smart Collection text/camera/lens rules
@@ -197,9 +234,28 @@ The Collections scroll area fills its own dock panel below New Collection (D112)
 
 Collection renaming (D36) uses `collection rename --id … --name …` for both manual and Smart Collections. Every sidebar row offers Rename…; the shared collection modal and worker submit the same engine action as the CLI. Catalogue CRUD updates only `collection.name`; collection ids, membership and rules remain stable. No migration or dependency is needed.
 
+For conversion (D231), the desktop menu and CLI dispatch `collection`
+with `convert-smart` or `convert-manual`. The desktop reuses the grouped
+rule editor or confirms the catalogue-wide count. L2 checks the reviewed
+identity and pending recovery state in the command transaction. L1 replaces
+the definition in place. L3 transfers the complete definition with the
+existing Collection record and checks the server revision.
+
 Collection deletion uses `collection delete --id …` for either kind. The native sidebar context menu opens a confirmation before dispatch. The catalogue's foreign keys cascade membership and Smart rules, while assets remain. D125 allows replica deletion as a revision-checked Collection delta; v10 tombstones retain deleted UIDs for safe retry and conflict detection. Server catalogue deletion reaches clients through normal catalogue pulls.
 
-Visual comparisons allow no failed pixels. Selected Linux screenshots use measured per-pixel YIQ tolerances of 1.0 or 3.0 for Mesa/Metal rounding differences of at most two channel levels (D24/D96/D121/D129); other snapshots and platforms retain 0.6. D112 intentionally updated reviewed baselines for the dockable layout. See development.md for the evidence.
+Visual comparisons allow no failed pixels. Selected Linux screenshots use measured per-pixel YIQ tolerances of 1.0, 1.5 or 3.0 for Mesa/Metal rounding differences of at most two channel levels (D24/D96/D121/D129/D227). Other snapshots and platforms retain 0.6. D112 intentionally updated reviewed baselines for the dockable layout. See development.md for the evidence.
+
+Open With and recent catalogues reload their lists under a sibling file lock
+before saving. Application edits locate the original name and path in the
+latest list and reject a changed entry (D223).
+
+Open original, Reveal, Open With and the preview viewer carry the open
+catalogue's file identity through picker completion, navigation and worker
+dispatch. A replacement copy requires reopening the catalogue (D217).
+
+Details, selection summaries, memberships, List metadata and thumbnail loads
+check displayed asset UIDs and hashes in the read transaction. Stale rows
+schedule a refresh once open menus and viewers close (D214).
 
 List view (D32) renders a thumbnail and three metadata columns per asset: filename/rating/captured and modified dates/filesize; document type/camera/lens/focal length; dimensions/colour model/ICC description. It uses the browser pane width; Details visibility is shared across Grid and List and initially enabled (D112). Narrow windows and an open inspector use horizontal scrolling. Metadata reads are cached only for visible/selected rows and invalidated after refresh; errors are surfaced without repeating failed reads every frame. List display works from stored catalogue data, including offline media.
 
@@ -214,6 +270,11 @@ Desktop typography (D33/D119) is configured once for both egui themes in the UI-
 Inspector/dialog spacing (D47) is scoped to those UI children through the UI-only `spacing` module. The inspector uses an inset scrolling region and wrapping annotation rows; collection and sync modals set their own frame margins and field/button spacing. Smart rule grids use explicit column/row gaps to preserve the 800×600 form layout. Sidebar, grid and List spacing stay independent. Native OS pickers are unchanged; no new command, layer, dependency or schema is involved.
 
 The UI-only `fieldset::show` component (D48) groups related controls with inset content, a theme-styled outline with a legend gap, a real label and an accessible Group. Edit Rules wraps only its instructions/rule inputs; Name, preview and actions remain outside. The editor reserves the inset when aligning Name and widens its content to 464 logical points. No layer, command, dependency or schema change.
+
+The shared `footer::show` component (D173) draws the bottom panel and sets
+the hover cursor after the screen draws its content. Home shows the footer
+only for messages or warnings. The catalogue always shows it and owns its
+progress, sync controls and file details.
 
 App modal headings use the UI-only `dialog::header` component (D50): the title and a right-aligned, accessible X button. Collection and sync shells merge its click with their existing Cancel/Close signal; pending writes/transfers disable the button. Dismissal does not dispatch a command or cancel a running worker. Native picker controls are unchanged.
 
@@ -239,6 +300,18 @@ late result for a removed or replaced tile from overwriting a current image.
 Smart rules and conflict details display category names backed by the existing
 numeric `label` field.
 
+When a browser refresh observes a new catalogue generation, Details reloads
+annotations even if the displayed asset UID and media bytes stayed the same.
+Clear all sends the displayed asset UID and catalogue generation to `edit`
+(D192). The optional `--expected-generation` guard checks the generation
+inside the command transaction before editing any selected asset. A stale
+request leaves the keywords intact and refreshes Details for review.
+
+If the selected asset UIDs change while a keyword draft is open, the footer
+keeps the text available for copying or explicit discard (D196). This also
+works after a failed Add removes the last asset from view. Only the original
+selection can submit the draft.
+
 The UI-only `rating` module (D56) shares five-star display/editing across List, Details and Smart rule forms. List calls its display-only variant inside the existing selectable/draggable row; Details and Create/Edit Rules call its editor with five accessible 24-point star buttons in a labelled Group. The editor returns a changed response and updates only local `Option<i64>` view state: Details maps clearing to rating 0 and dispatches `edit`; Smart rule inputs preserve None versus Some(0) and serialize through existing collection commands/previews. Disabled parent UIs suppress edits. D56 added no engine command, dependency or schema change. D57 adds Maximum Rating to the same shared rule form and existing collection commands. The L1 model validates inclusive optional 0–5 bounds (and their ordering for legacy field input); D117 grouped bounds are independent predicates. All live queries/previews share the same matcher. Schema v8 rebuilds the rules table to permit maximum-only rules, preserving existing rules, Collection identities/revisions, membership and replica baseline bytes. D117 replaces the fixed form with scrollable rule/group rows; Name, preview and actions remain outside the scroll area at 800×600.
 
 The same UI-only formatting module exposes `exposure_time` for Details (D55). It trims decimal seconds to two fractional places, or two significant digits below 0.01 seconds, removing trailing zeros. Nonfinite/nonpositive values show —. It shortens the decimal representation without input-derived indexing, float-to-integer casts or multiplication overflow; stored exposure metadata stays unchanged.
@@ -249,7 +322,7 @@ Schema v7 introduced revision, replica and preview tables (D20/D44). Catalogue t
 
 Preview byte decoding/hashing stays in `icatalog-media`; the engine's shared `previews` module manages embedded/external files and verification, and the `previews` command generates, removes and converts stored previews. Generation uses the imported asset format to select the shared adapter, distinguishing raster TIFF decoding from RAW preview extraction/basic conversion because TIFF signatures alone do not distinguish them. Sync calls that same storage seam to serve/cache referenced previews using GET only.
 
-D57 keeps the v2 envelope and legacy records intact, adding Collection kind 3 only for rules with a maximum; new readers still decode kind 2 baselines with no maximum. Older readers reject kind 3 before applying a batch, preserving the client draft. D117 adds grouped Collection kind 4 and schema v9; D125 adds deletion kind 5 and schema v10. D152 adds ten colour categories in schema v11. Server and clients need v11 support to exchange current catalogues, even though the protocol remains v2.
+D57 keeps the v2 envelope and legacy records intact, adding Collection kind 3 only for rules with a maximum; new readers still decode kind 2 baselines with no maximum. Older readers reject kind 3 before applying a batch, preserving the client draft. D117 adds grouped Collection kind 4 and schema v9; D125 adds deletion kind 5 and schema v10. D152 adds ten colour categories in schema v11. D198 repairs oversized legacy Collection UIDs in schema v12. Server and clients need v12 support to exchange current catalogues, even though the protocol remains v2.
 
 The native viewer reads stored previews (D101). Established replicas support
 annotation and Collection edits. Media generation and removal run on the
@@ -299,6 +372,17 @@ records each format's extraction/render path and resource limits. Upstream types
 stay inside the media crate. The native unwind guard reports decoder failures;
 component budgets do not constitute process isolation.
 
+D232 adds a bounded HEIF container reader for HEIC and AVIF stills. It
+resolves the primary item and linked metadata in conventional files and
+uses Heifer to unpack compact `mif3` files. Both paths ask Heifer for a
+thumbnail or primary. D233 checks the local extents of linked alpha images
+and their tiles before decoding. For transparent primaries that need resizing,
+the adapter averages samples composited over white, keeping one row of sums
+across grid regions. The JPEG encoder honours the catalogue
+orientation without repeating the decoder's rotation or mirror. Import,
+Update, Refresh and Generate Previews share this path. See
+[coverage and limits](media-support.md#heic-and-avif-stills).
+
 D106 adds `.clip` saved canvas PNGs using craft-sqlite's pure Rust wire helpers
 at the same Craft pin. The media adapter reads bounded rowid table/overflow pages
 without executing SQL or opening a database file. Only one observed canvas and
@@ -322,7 +406,18 @@ have display orientation. No layer renderer or new engine command is needed.
 [Procreate evidence](procreate-format.md) separates the private real-file
 validation from the owner-authorized ProCraft corpus fixtures.
 
-Thumbnail generator 3 participates in Update's unchanged-file checks. For
+D174 adds [Moko](moko-format.md) with fixed ZIP entry names and a typed
+`serde_json` manifest reader. Moko, Rebelle and Procreate/ProCraft share
+ZIP preflight, entry budgets and PNG geometry checks in
+`icatalog-media::zip_preview`. Each adapter validates its own metadata.
+
+D237 adds [InDesign saved previews](media-support.md#indesign-documents-and-templates)
+in `icatalog-media::indesign`. The reader locates the active XMP packet,
+uses the pinned Craft XML parser to resolve RDF namespaces and passes decoded
+Base64 to the bounded JPEG reader. It never opens linked artwork.
+
+Update checks the thumbnail generator version for the detected format
+(4 for HEIC and AVIF, 3 otherwise). For
 stored previews, Generate checks the generator marker, recorded source hash,
 preview checksum and JPEG header dimensions. It can reuse a preview without
 decoding its pixels. See [preview cache checks](media-support.md#preview-cache-checks)
@@ -370,7 +465,8 @@ and Llama decoder. It resizes the entire frame to 512 × 512 and groups each
 inside a single chat turn. Greedy decoding stops at a likely sentence break,
 the end of the assistant turn or 64 new tokens, whichever comes first.
 Generation uses the local cache and verified, already oriented
-JPEG previews. No original file is opened. The desktop worker and CLI
+JPEG previews. Generation checks the same format-specific generator version
+as preview reuse (D233). No original file is opened. The desktop worker and CLI
 dispatch the same `describe` command. Before generation the desktop worker
 checks the open file identity, since a replacement copy can have the same
 catalogue ID.
@@ -425,6 +521,13 @@ The modal retains inputs on errors and shows the complete command output, includ
 
 ## 13. Desktop sync checks and recovery (D99)
 
+Every browser refresh restores selected Collections by the UIDs displayed
+before the operation, including Sync, Apply choices and sync, and staged
+recovery (D186, D197). The sidebar and asset query share a SQLite read
+transaction. Vanished Collections drop out of the filter, falling back to
+all assets when none survive. A replacement that reuses a local row number
+cannot inherit the selection or a Shift-click range anchor.
+
 L3 exposes typed check, sync and conflict-resolution outcomes to the desktop
 without changing HTTP protocol v2. `sync-check` is read-only against the
 catalogue; `sync-resolve` lists/shows durable conflicts, records field choices
@@ -446,8 +549,19 @@ D151 records a server-deleted asset in the companion journal with its stable
 key, local draft and bounded display name. The verified server snapshot
 replaces the replica after backup. L3 validates the backup and UID when the
 user accepts deletion, and L4 renders the saved draft and the single choice.
+D230 extends this path to server snapshots missing a locally edited or new
+Collection. The local draft supplies its name and full membership or rules.
+L3 keeps the absence marker in the companion and validates the draft against
+the backup. L4 uses the entity kind to describe the choice.
 
 ## 12. Sync transport security (D98)
+
+For opt-in private issuance (D226), L3 `security::automatic` uses `rcgen` to
+issue one server certificate and system randomness for a 32-byte token. The
+dedicated server directory persists separately from the catalogue. Rustls
+checks the issued certificate against the distributed CA and configured host
+on each startup. The desktop stages both paths from a client folder together
+and leaves credential loading to the existing transport.
 
 L3 owns token-file loading, URL validation, TLS configuration and HTTP
 authentication. L4 passes optional token/CA filenames through the existing
@@ -486,9 +600,11 @@ Whole-catalogue and selection jobs use the scan result card. The viewer offers a
 explicit single-asset job for missing previews, checksum failures and invalid
 headers or dimensions. On success it reloads the same asset UID through
 `preview`. The generator checks JPEG header dimensions before reusing
-hash-verified cache entries. External writes check for a catalogued original
-at the destination. Cancellation rolls back SQLite changes and may leave
-external cache files for reuse.
+hash-verified cache entries. Before creating or repairing an external
+preview, check original paths including aliases of the parent directory
+and missing originals (D189). A bounded set of possible JPEG names avoids
+repeated catalogue scans for ordinary destinations. Cancellation rolls
+back SQLite changes and may leave external cache files for reuse.
 
 For both generation and removal, the worker compares the file identity captured
 by the open session with the file it reopened. A copy can share a catalogue
@@ -499,11 +615,21 @@ generator markers and unreferenced blobs. The command never deletes files.
 
 The read-only `preview --id` engine command returns typed `PreviewImage` pixels, identity and dimensions. It reads only referenced SHA-256-verified embedded/external bytes through the shared preview store. `icatalog-media::decode_preview_rgba` accepts JPEG only with a 1920-pixel edge limit and a bounded decoder allocation; the engine checks dimensions against the reference. Stored orientation is already applied. No original media, migration, generation or network operation is attempted. The CLI opens a read-only Context and prints metadata. The desktop uses a read-only worker and keeps one texture, with Fit/100% viewing, scrolling, and Close/Escape. D102 adds an explicit Fetch preview control on editable replicas with an external reference. It dispatches the existing GET-only `sync --preview` command on a worker, then retries the read-only preview command. The initial request and retry both carry the selected asset UID, so reusing a row ID cannot display the replacement’s preview. Ephemeral security-file selections remain in the viewer; read-only and recovery states can view cache but cannot fetch because the current cache operation may write SQLite. CLI fetching remains available.
 
+The desktop carousel (D178) snapshots the selected IDs, UIDs and display names
+in browser order. Navigation changes the viewer index independently of browser
+selection. Each slide uses the same UID-checked command and its own fetch
+source. While a read is running, further navigation updates the target and
+queues at most one read. The viewer discards the superseded result before
+texture upload. Dismissal clears the queue and retains the running worker
+until it finishes.
+
 The UI-only `search_control` helper (D115) groups the browser TextEdit and the
 magnifying-glass button, which exposes the accessible name Search. The helper
 reserves field padding for the Clear search button and reports submit/clear
 intent to the shell refresh path. Long text scrolls within the edit area, and
-clearing restores edit focus.
+clearing restores edit focus. The shell snapshots the trimmed query only
+on Enter, Search or Clear (D203). Catalogue refreshes, including worker
+completion and navigation, reuse that query and preserve the editable draft.
 
 Smart Collection rows use the already-bundled monochrome sparkle glyph as a
 decorative marker (D116); manual Collections use a bundled briefcase glyph.
@@ -545,10 +671,11 @@ values; expandable full Rules details expose conditions beyond the preview.
 
 
 Pending `snapshot_ready` recovery defers Context migration until the recorded
-file generation/digest have been verified and the journal finalized. Main-file
-handles remain read-only during that interval, including replacement reopens;
-normal migration resumes after successful recovery. An unreadable companion
-also prevents migration until its state can be inspected safely.
+file generation/digest have been verified and the journal finalized. During
+writable open, brief probes allow SQLite to roll back interrupted writes in
+the catalogue and its companion before checking the recovery phase (D187).
+The retained connection stays read-only while recovery is pending or the
+companion cannot be validated. Migration resumes after successful recovery.
 
 
 D122 keeps large-library browsing in the existing layers. The catalogue owns
@@ -564,3 +691,9 @@ D139 extends `edit` with bounded multi-asset ids. One dispatch transaction appli
 each edit to every selected asset, retaining independent annotation revisions for
 sync. A catalogue aggregate query supplies common or mixed rating and label
 values to the Details panel, which caches them for the exact selection.
+
+The desktop checks for rating shortcuts after drawing the workspace so text
+fields and menus get the first chance to handle input (D175). Grid and List
+use the same selection regardless of Details visibility. As with inspector
+edits, the shell attaches the selected asset UIDs and the engine verifies
+them inside the `edit` transaction before changing any rating.

@@ -1,5 +1,5 @@
 //! Shared, bounded source adapter for import, update and stored previews.
-use crate::{ColorInfo, ExifData, MediaError, Result, Thumbnail};
+use crate::{is_raw_extension, ColorInfo, ExifData, MediaError, Result, Thumbnail};
 use image::DynamicImage;
 use std::io::Cursor;
 
@@ -19,72 +19,6 @@ pub struct PreparedMedia {
     pub xmp_packet: Option<String>,
     pub thumbnail: Thumbnail,
     pub source: &'static str,
-}
-
-/// Extensions whose camera containers are read for saved previews before sensor decoding.
-pub fn is_raw_extension(ext: &str) -> bool {
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "dng"
-            | "cr2"
-            | "cr3"
-            | "crw"
-            | "nef"
-            | "nrw"
-            | "arw"
-            | "sr2"
-            | "srf"
-            | "pef"
-            | "raf"
-            | "rwl"
-            | "rw2"
-            | "orf"
-            | "srw"
-            | "mrw"
-            | "erf"
-            | "mef"
-            | "mos"
-            | "3fr"
-            | "fff"
-            | "dcr"
-            | "kdc"
-            | "raw"
-    )
-}
-
-/// Candidate extensions; acceptance still requires a usable, validated rendition.
-pub fn supported_extension(ext: &str) -> bool {
-    is_raw_extension(ext)
-        || matches!(
-            ext.to_ascii_lowercase().as_str(),
-            "jpg"
-                | "jpeg"
-                | "png"
-                | "gif"
-                | "webp"
-                | "bmp"
-                | "tif"
-                | "tiff"
-                | "psd"
-                | "psb"
-                | "kra"
-                | "ora"
-                | "afphoto"
-                | "afdesign"
-                | "afpub"
-                | "af"
-                | "eps"
-                | "pdf"
-                | "ai"
-                | "pcraft"
-                | "vectorcraft"
-                | "ecproj"
-                | "clip"
-                | "reb"
-                | "ptg"
-                | "procreate"
-                | "procraft"
-        )
 }
 
 pub fn prepare_media(bytes: &[u8], format_hint: &str, long_edge: u32) -> Result<PreparedMedia> {
@@ -126,6 +60,9 @@ fn prepare(
     override_orientation: Option<i64>,
 ) -> Result<PreparedMedia> {
     let hint = hint.to_ascii_lowercase();
+    if crate::heif::candidate(bytes) && !is_raw_extension(&hint) {
+        return crate::heif::read(bytes)?.prepare(long_edge, override_orientation);
+    }
     let mut exif = ExifData::default();
     let mut metadata_errors = 0;
     let mut color = ColorInfo::default();
@@ -145,6 +82,9 @@ fn prepare(
         color = result.color;
         source = result.source;
         (result.pixels, result.format, Some(result.dimensions))
+    } else if matches!(hint.as_str(), "indd" | "indt") && crate::indesign::candidate(bytes) {
+        source = "indesign_xmp";
+        (crate::indesign::preview(bytes)?, hint, None)
     } else if hint == "clip" {
         let preview = crate::clip::extract_preview(bytes)?;
         source = "clip_canvas_preview";
@@ -156,6 +96,14 @@ fn prepare(
     } else if hint == "reb" {
         let preview = crate::reb::extract_preview(bytes)?;
         source = "reb_canvas_preview";
+        (
+            crate::decode_image(&preview.png)?,
+            hint,
+            Some((preview.canvas_width, preview.canvas_height)),
+        )
+    } else if hint == "moko" {
+        let preview = crate::moko::extract_preview(bytes)?;
+        source = "moko_preview";
         (
             crate::decode_image(&preview.png)?,
             hint,
@@ -227,6 +175,7 @@ fn prepare(
             | "clip"
             | "reb"
             | "ptg"
+            | "moko"
             | "procreate"
             | "procraft"
             | "psb"
@@ -745,7 +694,7 @@ fn merge_missing(primary: &mut ExifData, other: ExifData) {
 
 // Saved document renditions use straight alpha. Preserve the existing raster
 // policy, but explicitly show new document previews on a white page background.
-fn white_background(image: DynamicImage) -> DynamicImage {
+pub(super) fn white_background(image: DynamicImage) -> DynamicImage {
     if !image.color().has_alpha() {
         return image;
     }

@@ -150,6 +150,12 @@ impl App {
                 }
             }
             Some(super::preview::Action::Cancel) => self.cancel_preview_generation(),
+            Some(super::preview::Action::Navigate(index)) => {
+                if let Some(target) = self.preview.target(index) {
+                    let source = self.preview_fetch_source(target.id, &target.uid.clone());
+                    self.preview.navigate(&self.path, index, source);
+                }
+            }
             None => {}
         }
         // Draft and viewer state can change without a catalogue refresh.

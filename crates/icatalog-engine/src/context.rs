@@ -104,6 +104,46 @@ impl Context {
         })
     }
 
+    /// Reject any occupied catalogue or companion name before creation.
+    /// Use OS strings so the check also applies to non-UTF-8 filenames.
+    pub fn require_new_destination(path: &Path) -> std::io::Result<()> {
+        for suffix in [
+            "",
+            "-journal",
+            "-wal",
+            "-shm",
+            ".sync-state.sqlite",
+            ".sync-state.sqlite-journal",
+            ".sync-state.sqlite-wal",
+            ".sync-state.sqlite-shm",
+            ".media-operation.json",
+            ".sync.toml",
+            ".sync-url",
+        ] {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(suffix);
+            let path = Path::new(&name);
+            match std::fs::symlink_metadata(path) {
+                Ok(_) => {
+                    let kind = match suffix {
+                        "" => "catalogue destination",
+                        ".media-operation.json" => "folder operation journal",
+                        ".sync.toml" | ".sync-url" => "connection settings file",
+                        s if s.starts_with(".sync-state") => "sync recovery state",
+                        _ => "SQLite sidecar",
+                    };
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        format!("{kind} already exists at {}. Choose a new path or use sync for an existing replica.", path.display()),
+                    ));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
     /// Open (creating if absent) the catalogue at `path`.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::open_with_mode(path.as_ref(), OpenMode::Create)
@@ -146,11 +186,14 @@ impl Context {
     /// Open a catalogue using SQLite read-only flags, without migrations.
     pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
+        let before = CatalogueFileIdentity::at_path(&path).ok();
         let catalog = icatalog_catalog::Catalog::open_read_only(&path)?;
+        let catalogue_file =
+            before.filter(|id| CatalogueFileIdentity::at_path(&path).ok() == Some(*id));
         Ok(Context {
             path,
             catalog,
-            catalogue_file: None,
+            catalogue_file,
             read_only: true,
             media_read_only: false,
             migrations_deferred: false,
@@ -184,6 +227,32 @@ impl Context {
             return Err(crate::commands::media_operation::recovery_required());
         }
         Ok(())
+    }
+
+    /// Called inside the command transaction after reading the catalogue.
+    /// Keep one companion connection for a whole batch of annotation edits.
+    pub(crate) fn pending_conflicts(
+        &self,
+        catalogue_id: &str,
+    ) -> Result<Option<icatalog_catalog::sync_state::SyncStateDb>> {
+        use icatalog_catalog::sync_state::{companion_path, SyncStateDb};
+        if self.path == Path::new(":memory:") || !self.catalog.is_replica()? {
+            return Ok(None);
+        }
+        self.verify_open_catalogue_path()?;
+        match std::fs::symlink_metadata(companion_path(&self.path)?) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+            Ok(_) => {}
+        }
+        let state = SyncStateDb::open(&self.path, catalogue_id, false)?;
+        match state.recovery_phase()?.as_deref() {
+            Some("snapshot_ready") => Err(EngineError::Unsupported(
+                "recover the interrupted sync snapshot before editing".into(),
+            )),
+            Some("conflicts" | "applying" | "retry") => Ok(Some(state)),
+            _ => Ok(None),
+        }
     }
 
     pub(crate) fn require_no_pending_sync_snapshot(&self, catalogue_id: &str) -> Result<()> {
@@ -332,6 +401,30 @@ impl Context {
     /// path replacements. Compare with a worker's connection before dispatch.
     pub fn opened_catalogue_identity(&self) -> Option<CatalogueFileIdentity> {
         self.catalogue_file
+    }
+
+    /// Bind a reviewed command to this open file without imposing sync's
+    /// separate restrictions on aliases. A renamed file can keep its identity.
+    pub(crate) fn reviewed_file_id(&self) -> Result<[u8; 16]> {
+        let mut bytes = [0; 16];
+        if self.path != Path::new(":memory:") {
+            let current = self.verify_catalogue_identity()?;
+            bytes[..8].copy_from_slice(&current.0.to_le_bytes());
+            bytes[8..].copy_from_slice(&current.1.to_le_bytes());
+        }
+        Ok(bytes)
+    }
+
+    /// Compare the live pathname with this connection without imposing
+    /// the stricter link rules for replacing a replica.
+    pub fn verify_catalogue_identity(&self) -> Result<CatalogueFileIdentity> {
+        let current = CatalogueFileIdentity::at_path(&self.path)?;
+        if self.catalogue_file != Some(current) {
+            return Err(EngineError::Unsupported(
+                "catalogue file changed. Reopen it and review the source again.".into(),
+            ));
+        }
+        Ok(current)
     }
 
     /// Inspect the replaceable file currently found at the catalogue path.
@@ -539,6 +632,12 @@ fn open_catalogue(
     Option<CatalogueFileIdentity>,
 )> {
     let before = CatalogueFileIdentity::at_path(path);
+    if mode == OpenMode::Create
+        && path != Path::new(":memory:")
+        && matches!(&before, Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        Context::require_new_destination(path)?;
+    }
     let (catalogue, deferred) = open_catalogue_contents(path, mode)?;
     let after = CatalogueFileIdentity::at_path(path).ok();
     let identity = match before {
@@ -551,8 +650,8 @@ fn open_catalogue(
     Ok((catalogue, deferred, identity))
 }
 
-/// Opening a recovery companion is read-only and catalogue-ID bound. If its
-/// state cannot be inspected, keep the main file untouched and let sync-check /
+/// Let SQLite recover interrupted transactions before inspecting sync state.
+/// If the companion cannot be inspected, defer migration and let sync-check /
 /// sync-resolve report the original error. This also preserves existing desktop
 /// behavior: a damaged companion permits browsing but never enables edits.
 fn open_catalogue_contents(
@@ -566,14 +665,11 @@ fn open_catalogue_contents(
         Err(error) => return Err(error.into()),
     };
     if companion_exists {
-        let catalog = icatalog_catalog::Catalog::open_read_only(path)?;
-        let row = catalog
-            .catalogue()?
-            .ok_or_else(|| EngineError::Unsupported("catalogue is not initialised".into()))?;
-        let pending = icatalog_catalog::sync_state::SyncStateDb::open(path, &row.id, false)
-            .and_then(|state| state.snapshot_recovery_pending());
+        let row = icatalog_catalog::Catalog::inspect_for_recovery(path)?;
+        let pending =
+            icatalog_catalog::sync_state::SyncStateDb::inspect_for_recovery(path, &row.id);
         if !matches!(pending, Ok(false)) {
-            return Ok((catalog, true));
+            return Ok((icatalog_catalog::Catalog::open_read_only(path)?, true));
         }
     }
     let catalog = match mode {

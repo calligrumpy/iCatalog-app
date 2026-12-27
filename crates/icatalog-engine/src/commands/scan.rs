@@ -3,6 +3,7 @@ use super::media_root::MediaRoot;
 use crate::{Context, EngineError, Result};
 use icatalog_catalog::{Annotation, Asset, AssetMeta, MetadataRaw, Thumbnail as CatalogThumbnail};
 use icatalog_media::XmpData;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -97,7 +98,13 @@ pub(super) fn preview_cache_directories(ctx: &Context) -> Vec<PathBuf> {
         .collect()
 }
 
-fn is_known_preview_copy(ctx: &Context, dir: &Path, name: &Path, hash: &str) -> Result<bool> {
+fn is_known_preview_copy(
+    ctx: &Context,
+    dir: &Path,
+    media: &MediaRoot,
+    relative: &Path,
+    hash: &str,
+) -> Result<bool> {
     if !dir
         .file_name()
         .and_then(|name| name.to_str())
@@ -108,10 +115,7 @@ fn is_known_preview_copy(ctx: &Context, dir: &Path, name: &Path, hash: &str) -> 
     }
     // A catalogue can generate a cache beside a symlink in another directory.
     // Require a recorded hash and matching bytes outside its known stores.
-    let Ok(file) = std::fs::canonicalize(dir)
-        .and_then(super::media_root::MediaRoot::open)
-        .and_then(|root| root.open_file(name))
-    else {
+    let Ok(file) = media.open_file(relative) else {
         return Ok(false);
     };
     let limit = icatalog_catalog::MAX_PREVIEW_BYTES as u64;
@@ -122,6 +126,7 @@ fn is_known_preview_copy(ctx: &Context, dir: &Path, name: &Path, hash: &str) -> 
 /// Bounded walk: depth <= `MAX_DEPTH`; skips symlink entries and preview JPEGs.
 pub(super) fn walk(
     root: &Path,
+    media: &MediaRoot,
     recursive: bool,
     ctx: &Context,
     preview_directories: &[PathBuf],
@@ -133,7 +138,13 @@ pub(super) fn walk(
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
     while let Some((dir, depth)) = stack.pop() {
         ctx.check_cancelled()?;
-        let Ok(rd) = std::fs::read_dir(&dir) else {
+        let relative = dir
+            .strip_prefix(root)
+            .map_err(|_| EngineError::Unsupported("directory is outside the scan root".into()))?;
+        let Ok(rd) = media
+            .check_directory(relative)
+            .and_then(|()| std::fs::read_dir(&dir))
+        else {
             out.errors += 1;
             continue;
         };
@@ -167,7 +178,9 @@ pub(super) fn walk(
                             && std::fs::canonicalize(&dir)
                                 .is_ok_and(|path| preview_directories.contains(&path))
                     });
-                    if known_store || is_known_preview_copy(ctx, &dir, Path::new(&name), hash)? {
+                    if known_store
+                        || is_known_preview_copy(ctx, &dir, media, &relative.join(&name), hash)?
+                    {
                         continue;
                     }
                 }
@@ -207,6 +220,8 @@ pub(super) enum SkipReason {
     DocumentNoPreview,
     /// The current catalogue path model cannot represent this filename.
     NonUtf8Path,
+    /// A discovered path matches the display spelling of a legacy row only.
+    AmbiguousPath,
 }
 
 impl SkipReason {
@@ -220,6 +235,7 @@ impl SkipReason {
                 "document preview unavailable (unsupported, damaged or exceeds limits)"
             }
             SkipReason::NonUtf8Path => "path is not UTF-8",
+            SkipReason::AmbiguousPath => "ambiguous catalogue path",
         }
     }
 }
@@ -253,12 +269,17 @@ pub(super) enum Ingested {
     Failed,
 }
 
-fn mtime_secs(md: &std::fs::Metadata) -> i64 {
-    md.modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
+/// Round down to the start of the containing Unix second, including
+/// fractional times before 1970. Leave unavailable times out of the catalogue.
+fn unix_seconds(time: std::time::SystemTime) -> Option<i64> {
+    let seconds = match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => i128::from(elapsed.as_secs()),
+        Err(error) => {
+            let before = error.duration();
+            -i128::from(before.as_secs()) - i128::from(before.subsec_nanos() != 0)
+        }
+    };
+    i64::try_from(seconds).ok()
 }
 
 /// Write previously decoded EXIF metadata and grid thumbnail.
@@ -266,7 +287,7 @@ fn write_derived(
     ctx: &Context,
     asset_id: i64,
     file_size: i64,
-    mtime: i64,
+    mtime: Option<i64>,
     prepared: icatalog_media::PreparedMedia,
 ) -> Result<u64> {
     capture_color(ctx, asset_id, &prepared.color)?;
@@ -306,8 +327,8 @@ fn write_derived(
         height: t.height,
         orientation_applied: t.orientation_applied,
         bytes: t.bytes,
-        derived_from: Some(format!("{file_size}:{mtime}")),
-        generator_version: icatalog_media::GENERATOR_VERSION,
+        derived_from: mtime.map(|time| format!("{file_size}:{time}")),
+        generator_version: icatalog_media::generator_version(Some(&prepared.format)),
     })?;
     Ok(errors)
 }
@@ -411,15 +432,62 @@ fn seed_xmp(ctx: &Context, asset_id: i64, data: &XmpData) -> Result<()> {
     Ok(())
 }
 
+/// A folded filename only narrows the candidates. Confirm both spellings
+/// resolve to the same directory entry before selecting a catalogue row.
+#[derive(Default)]
+pub(super) struct CaseAliases(HashMap<PathBuf, Vec<String>>);
+
+impl CaseAliases {
+    fn key(path: &Path) -> Option<PathBuf> {
+        use caseless::Caseless;
+        use unicode_normalization::UnicodeNormalization;
+        let name = path.file_name()?.to_str()?;
+        let key: String = name.chars().nfd().default_case_fold().nfd().collect();
+        Some(path.with_file_name(key))
+    }
+
+    pub(super) fn record(&mut self, path: &str) {
+        if let Some(key) = Self::key(Path::new(path)) {
+            self.0.entry(key).or_default().push(path.to_owned());
+        }
+    }
+
+    pub(super) fn lookup(&self, path: &Path) -> Result<Option<&str>> {
+        let Some(candidates) = Self::key(path).and_then(|key| self.0.get(&key)) else {
+            return Ok(None);
+        };
+        if candidates.iter().any(|old| Path::new(old) == path) {
+            return Ok(None);
+        }
+        let mut found = None;
+        for old in candidates {
+            // Distinct hard links can have the same inode. Compare actual
+            // names instead and never follow an obsolete leaf symlink.
+            if !std::fs::symlink_metadata(old).is_ok_and(|md| md.is_file())
+                || std::fs::canonicalize(old)? != std::fs::canonicalize(path)?
+            {
+                continue;
+            }
+            if found.replace(old.as_str()).is_some() {
+                return Err(EngineError::Unsupported(
+                    "multiple catalogue rows match the renamed original".into(),
+                ));
+            }
+        }
+        Ok(found)
+    }
+}
+
 /// Ingest one file. With `refresh`, a file already catalogued at this path is
 /// compared and updated in place (uid stays stable, `missing` is cleared);
 /// without it, content already known by uid is a duplicate.
 pub(super) fn ingest(
     ctx: &Context,
     path: &Path,
+    alias: Option<&str>,
     refresh: bool,
     folder_id: Option<i64>,
-    confined: Option<(&MediaRoot, &Path)>,
+    (root, relative): (&MediaRoot, &Path),
 ) -> Result<Ingested> {
     ctx.check_cancelled()?;
     if !has_image_ext(path) {
@@ -428,21 +496,42 @@ pub(super) fn ingest(
     let Some(path_str) = path.to_str() else {
         return Ok(Ingested::Skipped(SkipReason::NonUtf8Path));
     };
-    if let Some((root, relative)) = confined {
-        let Ok(file) = root.open_file(relative) else {
+    let mut existing = ctx.catalog().asset_by_path(path_str)?;
+    if let Some(old) = alias {
+        if existing.is_some() {
+            return Ok(Ingested::Skipped(SkipReason::AmbiguousPath));
+        }
+        let Some(name) = Path::new(old).file_name() else {
+            return Ok(Ingested::Skipped(SkipReason::AmbiguousPath));
+        };
+        if root.open_file(&relative.with_file_name(name)).is_err()
+            || std::fs::canonicalize(old)? != std::fs::canonicalize(path)?
+        {
+            return Ok(Ingested::Failed);
+        }
+        let Some(row) = ctx.catalog().asset_by_path(old)? else {
             return Ok(Ingested::Failed);
         };
-        let existing = ctx.catalog().asset_by_path(path_str)?;
-        return ingest_opened(ctx, file, path_str, folder_id, existing, None);
+        if row.name_raw.is_some() || ctx.catalog().asset_path_conflicts(old, row.id)? {
+            return Ok(Ingested::Skipped(SkipReason::AmbiguousPath));
+        }
+        existing = Some(row);
     }
-    let Ok(md) = std::fs::metadata(path) else {
+    if existing
+        .as_ref()
+        .is_some_and(|asset| super::media_root::original_path(asset).is_err())
+    {
+        return Ok(Ingested::Skipped(SkipReason::AmbiguousPath));
+    }
+    let Ok(file) = root.open_file(relative) else {
+        return Ok(Ingested::Failed);
+    };
+    let Ok(md) = file.metadata() else {
         return Ok(Ingested::Failed);
     };
     if md.len() > MAX_FILE {
         return Ok(Ingested::Skipped(SkipReason::TooLarge));
     }
-    let known_path = ctx.catalog().asset_by_path(path_str)?;
-    let mut existing = known_path;
     if !refresh {
         if let Some(asset) = existing.as_mut() {
             // Explicit reimport can reattach a previously detached original.
@@ -452,27 +541,45 @@ pub(super) fn ingest(
             {
                 if md.is_file()
                     && !ctx.catalog().asset_path_conflicts(path_str, asset.id)?
-                    && std::fs::File::open(path)
-                        .and_then(|file| {
-                            icatalog_media::content_hash_reader(
-                                file.take(md.len().saturating_add(1)),
-                            )
-                        })
+                    && icatalog_media::content_hash_reader(file.take(md.len().saturating_add(1)))
                         .is_ok_and(|(actual, len)| len == md.len() && actual == hash)
                 {
                     ctx.check_cancelled()?;
                     asset.folder_id = Some(folder_id);
                     asset.missing = false;
+                    if alias.is_some() {
+                        adopt_spelling(asset, path_str)?;
+                    }
                     ctx.catalog().update_asset(asset)?;
                 }
             }
             return Ok(Ingested::Duplicate);
         }
     }
-    let Ok(file) = File::open(path) else {
-        return Ok(Ingested::Failed);
-    };
-    ingest_opened(ctx, file, path_str, folder_id, existing, Some(md.len()))
+    let outcome = ingest_opened(ctx, file, path_str, folder_id, existing, Some(md.len()))?;
+    // Save the new spelling only after a successful read, including the
+    // fast path where the content and thumbnail already match.
+    if let (Some(old), Ingested::Unchanged | Ingested::Changed { .. }) = (alias, &outcome) {
+        let mut asset = ctx.catalog().asset_by_path(old)?.ok_or_else(|| {
+            EngineError::Unsupported("renamed original changed during update".into())
+        })?;
+        adopt_spelling(&mut asset, path_str)?;
+        ctx.catalog().update_asset(&asset)?;
+        if matches!(outcome, Ingested::Unchanged) {
+            return Ok(Ingested::Changed { errors: 0 });
+        }
+    }
+    Ok(outcome)
+}
+
+fn adopt_spelling(asset: &mut Asset, path: &str) -> Result<()> {
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| EngineError::Unsupported("renamed original lacks a filename".into()))?;
+    asset.path = path.to_owned();
+    asset.name = name.to_owned();
+    Ok(())
 }
 
 /// Refresh the identified row, even when a legacy catalogue shares its path
@@ -480,6 +587,27 @@ pub(super) fn ingest(
 pub(super) fn refresh_opened(ctx: &Context, file: File, asset: Asset) -> Result<Ingested> {
     let path = asset.path.clone();
     ingest_opened(ctx, file, &path, None, Some(asset), None)
+}
+
+/// Both unchanged paths reuse the prior grid image. Check the stored pixels
+/// within the same encoded-byte limit as the desktop thumbnail loader.
+fn reusable_thumbnail(ctx: &Context, asset: &Asset) -> Result<bool> {
+    let Some((size, time)) = asset.file_size.zip(asset.mtime) else {
+        return Ok(false);
+    };
+    let edge = i64::from(icatalog_media::GRID_LONG_EDGE);
+    let Some(t) = ctx
+        .catalog()
+        .thumbnail_bounded(asset.id, edge, 8 * 1024 * 1024)?
+    else {
+        return Ok(false);
+    };
+    let version = icatalog_media::generator_version(asset.format.as_deref());
+    Ok(t.generator_version == version
+        && t.source != "heif_placeholder"
+        && t.derived_from.as_deref() == Some(format!("{size}:{time}").as_str())
+        && t.format == "jpeg"
+        && icatalog_media::valid_grid_jpeg(&t.bytes, t.width, t.height))
 }
 
 fn ingest_opened(
@@ -504,48 +632,37 @@ fn ingest_opened(
         return Ok(Ingested::Skipped(SkipReason::TooLarge));
     }
     let file_size = i64::try_from(md.len()).unwrap_or(i64::MAX);
-    let mtime = mtime_secs(&md);
-    let mut needs_thumbnail_repair = false;
+    let mtime = md.modified().ok().and_then(unix_seconds);
+    let mut reuse_thumbnail = false;
     if let Some(a) = &existing {
-        needs_thumbnail_repair = ctx
-            .catalog()
-            .thumbnail_generator_version(a.id, i64::from(icatalog_media::GRID_LONG_EDGE))?
-            != Some(icatalog_media::GENERATOR_VERSION);
+        reuse_thumbnail = mtime.is_some() && reusable_thumbnail(ctx, a)?;
         let has_color_info = ctx
             .catalog()
             .metadata_raw_for_asset_scheme(a.id, "image_info")?
             .iter()
             .any(|m| m.key == "color_model");
-        if a.file_size == Some(file_size) && a.mtime == Some(mtime) && has_color_info {
-            let derived_from = format!("{file_size}:{mtime}");
-            needs_thumbnail_repair |= ctx
-                .catalog()
-                .thumbnail_derivation(a.id, i64::from(icatalog_media::GRID_LONG_EDGE))?
-                .as_deref()
-                != Some(derived_from.as_str());
-            if !needs_thumbnail_repair {
-                // Size and second-resolution mtime can remain unchanged after
-                // replacement. Hash before taking the unchanged fast path.
-                let Ok((current_hash, read_len)) = icatalog_media::content_hash_reader(
-                    (&mut file).take(MAX_FILE.saturating_add(1)),
-                ) else {
-                    return Ok(Ingested::Failed);
-                };
-                if read_len > MAX_FILE {
-                    return Ok(Ingested::Skipped(SkipReason::TooLarge));
+        if a.file_size == Some(file_size) && a.mtime == mtime && has_color_info && reuse_thumbnail {
+            // Size and second-resolution mtime can remain unchanged after
+            // replacement. Hash before taking the unchanged fast path.
+            let Ok((current_hash, read_len)) =
+                icatalog_media::content_hash_reader((&mut file).take(MAX_FILE.saturating_add(1)))
+            else {
+                return Ok(Ingested::Failed);
+            };
+            if read_len > MAX_FILE {
+                return Ok(Ingested::Skipped(SkipReason::TooLarge));
+            }
+            if read_len != md.len() {
+                return Ok(Ingested::Failed);
+            }
+            if a.content_hash.as_deref() == Some(current_hash.as_str()) {
+                if a.missing {
+                    ctx.catalog().set_asset_missing(a.id, false)?;
                 }
-                if read_len != md.len() {
-                    return Ok(Ingested::Failed);
-                }
-                if a.content_hash.as_deref() == Some(current_hash.as_str()) {
-                    if a.missing {
-                        ctx.catalog().set_asset_missing(a.id, false)?;
-                    }
-                    return Ok(Ingested::Unchanged);
-                }
-                if file.seek(SeekFrom::Start(0)).is_err() {
-                    return Ok(Ingested::Failed);
-                }
+                return Ok(Ingested::Unchanged);
+            }
+            if file.seek(SeekFrom::Start(0)).is_err() {
+                return Ok(Ingested::Failed);
             }
         }
     }
@@ -568,7 +685,17 @@ fn ingest_opened(
                 SkipReason::RawNoPreview
             } else if matches!(
                 hint.to_ascii_lowercase().as_str(),
-                "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff"
+                "jpg"
+                    | "jpeg"
+                    | "png"
+                    | "gif"
+                    | "webp"
+                    | "bmp"
+                    | "tif"
+                    | "tiff"
+                    | "heic"
+                    | "heif"
+                    | "avif"
             ) {
                 SkipReason::NotImage
             } else {
@@ -582,35 +709,24 @@ fn ingest_opened(
     let hash = icatalog_media::content_hash(&bytes);
     if let Some(mut a) = existing {
         let same = a.content_hash.as_deref() == Some(hash.as_str());
-        let prior_derivation = a
-            .file_size
-            .zip(a.mtime)
-            .map(|(size, time)| format!("{size}:{time}"));
-        let stored_derivation = ctx
-            .catalog()
-            .thumbnail_derivation(a.id, i64::from(icatalog_media::GRID_LONG_EDGE))?;
-        if same
-            && !needs_thumbnail_repair
-            && stored_derivation.is_some()
-            && stored_derivation.as_deref() == prior_derivation.as_deref()
-        {
+        if same && reuse_thumbnail {
+            let retag = a.file_size != Some(file_size) || a.mtime != mtime;
             a.file_size = Some(file_size);
-            a.mtime = Some(mtime);
+            a.mtime = mtime;
             a.missing = false;
             capture_color(ctx, a.id, &prepared.color)?;
             ctx.catalog().update_asset(&a)?;
-            let current_derivation = format!("{file_size}:{mtime}");
-            if stored_derivation.as_deref() != Some(current_derivation.as_str()) {
+            if let Some(mtime) = mtime.filter(|_| retag) {
                 ctx.catalog().retag_thumbnail(
                     a.id,
                     i64::from(icatalog_media::GRID_LONG_EDGE),
-                    &current_derivation,
+                    &format!("{file_size}:{mtime}"),
                 )?;
             }
             return Ok(Ingested::Unchanged);
         }
         a.file_size = Some(file_size);
-        a.mtime = Some(mtime);
+        a.mtime = mtime;
         a.missing = false;
         a.content_hash = Some(hash);
         a.format = Some(format);
@@ -640,7 +756,7 @@ fn ingest_opened(
         width,
         height,
         color_space: None,
-        mtime: Some(mtime),
+        mtime,
         content_hash: Some(hash),
         missing: false,
     };
@@ -656,6 +772,21 @@ fn ingest_opened(
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn signed_unix_seconds_round_towards_the_earlier_second() {
+        use std::time::{Duration, UNIX_EPOCH};
+        assert_eq!(unix_seconds(UNIX_EPOCH), Some(0));
+        assert_eq!(
+            unix_seconds(UNIX_EPOCH + Duration::from_millis(500)),
+            Some(0)
+        );
+        assert_eq!(
+            unix_seconds(UNIX_EPOCH - Duration::from_millis(500)),
+            Some(-1)
+        );
+        assert_eq!(unix_seconds(UNIX_EPOCH - Duration::from_secs(1)), Some(-1));
+    }
 
     #[test]
     fn source_read_stops_when_bytes_grow_past_observed_size_or_cap() {

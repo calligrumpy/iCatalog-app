@@ -199,8 +199,12 @@ impl Drop for Server {
 }
 
 fn start(directory: &Path, port: u16) -> Server {
+    launch(service_command(UNIT, directory, port), port)
+}
+
+fn launch(mut command: Command, port: u16) -> Server {
     let mut server = Server(
-        service_command(UNIT, directory, port)
+        command
             // Exercise the same originals policy as the supplied Docker service.
             .env("ICATALOG_READ_ONLY_MEDIA", "true")
             .stdout(Stdio::null())
@@ -217,6 +221,89 @@ fn start(directory: &Path, port: u16) -> Server {
         assert!(Instant::now() < deadline, "service did not start");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn automatic_https_reuses_the_client_folder_and_supports_token_rotation() {
+    let scratch = tempfile::tempdir().unwrap();
+    let catalogue = scratch.path().join("server.icatalog");
+    let security = scratch.path().join("security");
+    let client = scratch.path().join("client");
+    let replica = scratch.path().join("replica.icatalog");
+    std::fs::create_dir(&security).unwrap();
+    std::fs::create_dir(&client).unwrap();
+    success(cli().arg("init").arg(&catalogue).output().unwrap());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let url = format!("https://127.0.0.1:{port}");
+    let serve = || {
+        let mut server = cli();
+        server
+            .arg("serve")
+            .arg(&catalogue)
+            .args([
+                "--port",
+                &port.to_string(),
+                "--auto-tls-host",
+                "127.0.0.1",
+                "--security-dir",
+            ])
+            .arg(&security);
+        launch(server, port)
+    };
+    let server = serve();
+    let pair = security.join("identity/client");
+    for file in ["sync.token", "ca.pem"] {
+        std::fs::copy(pair.join(file), client.join(file)).unwrap();
+    }
+    let (token, ca) = icatalog_sync::security::client_files(&client).unwrap();
+    let connect = |action: &str| {
+        cli()
+            .arg(action)
+            .arg(&replica)
+            .args(["--url", &url, "--ca-file"])
+            .arg(&ca)
+            .arg("--token-file")
+            .arg(&token)
+            .output()
+            .unwrap()
+    };
+    success(connect("clone"));
+    drop(server);
+    let restarted = serve();
+    success(connect("sync"));
+    drop(restarted);
+    success(
+        cli()
+            .arg("collection")
+            .arg(&replica)
+            .args(["create", "--name", "Offline draft"])
+            .output()
+            .unwrap(),
+    );
+    let before = std::fs::read(&replica).unwrap();
+    let replacement = "synthetic-replacement-for-rotation-only";
+    std::fs::write(pair.join("sync.token"), replacement).unwrap();
+    let _rotated = serve();
+    let denied = connect("sync");
+    assert!(!denied.status.success());
+    let error = String::from_utf8_lossy(&denied.stderr);
+    assert!(error.contains("authentication failed"));
+    assert!(!error.contains(replacement));
+    assert!(!error.contains(&std::fs::read_to_string(&token).unwrap()));
+    assert_eq!(std::fs::read(&replica).unwrap(), before);
+    std::fs::copy(pair.join("sync.token"), &token).unwrap();
+    success(connect("sync"));
+    let listed = success(
+        cli()
+            .arg("collection")
+            .arg(&catalogue)
+            .arg("list")
+            .output()
+            .unwrap(),
+    );
+    assert!(String::from_utf8_lossy(&listed.stdout).contains("Offline draft"));
 }
 
 #[test]

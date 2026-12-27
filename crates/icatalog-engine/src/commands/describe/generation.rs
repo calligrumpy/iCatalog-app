@@ -263,7 +263,11 @@ fn prepare(
     }
     if let Some(reference) = ctx.catalog().preview(*id)? {
         if Some(&reference.source_hash) == hash.as_ref()
-            && previews::current_generator(ctx, &reference)?
+            && previews::current_generator(
+                ctx,
+                &reference,
+                icatalog_media::generator_version(asset.format.as_deref()),
+            )?
         {
             match preview::read_image(ctx, asset.name, reference) {
                 Ok(image) => return Ok(Some((image, previous))),

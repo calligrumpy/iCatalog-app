@@ -5,6 +5,11 @@ Offsets are absolute file offsets unless prefixed `+` (relative to the start of 
 Status tags: **CONFIRMED** (holds in every sample), **PARTIAL**, **UNKNOWN** (byte range given, semantics not claimed).
 Reference implementation: `crates/ivc` (the tests walk all 16 samples).
 
+From the repository root, run `cargo run -p ivc --example dump -- <file> ...`
+to inspect catalogues. The example opens each native path as supplied, including
+non-UTF-8 paths on Unix. It reports read and parse errors separately on stderr,
+continues with the remaining files and exits unsuccessfully if any file failed.
+
 ## 1. File layout
 
 ```
@@ -22,6 +27,11 @@ Empty catalogs (N = 0): the chunk sequence starts at 0x08 (e.g. `iView157-01`, `
   `iView157-01`: `025i` at 0x42c, value 8. `Expression1-s02` (8320 B): `025i` at 0x2078, value 0x10fa = offset of `FSM!`. `Expression2-s01`: 0x9266.
   The value is therefore *not* always 8 (earlier hypothesis refuted by `Expression1-s02`).
 * `030i` files: last **12** bytes = magic `030i` + `u64` chunk-start offset (`PhaseOneMediaPro1`: `00 00 00 00 00 00 42 3c`, `FSM!` at 0x423c; `PhaseOneMediaPro2`: 0x3aac).
+
+The parser bounds item records by this offset and requires the item walk
+to finish exactly there (D205). Both trailer widths reject offsets before
+the end of the header, beyond the start of the trailer or inconsistent with
+the item count and lengths.
 
 ## 2. Chunks — CONFIRMED framing
 `4-char type` + `u32 length` (length **excludes** the 8-byte header) + payload. Chunks run back-to-back from the trailer offset up to the trailer; every sample walks exactly to the trailer start.
@@ -81,6 +91,14 @@ Zero or more of, until the next item (first byte non-zero = path length) or chun
 * **IPTC-style datasets**: `1c|1d  record  dataset  u16 len  value` (e.g. `1c 02 50 00 25 "1992 ACCUSOFT INC, ALL RIGHTS RESERVE"` in `Expression2-s02`; `1d 02 50 00 0e "Tyler Thorsted"` in `PhaseOneMediaPro2`). First byte is `1c`, but `1d` also observed on the first dataset — UNKNOWN why.
 * Plain items (`Expression2-s01`) have no tail.
 Item end is determined by walking these; every sample's last item ends exactly at the trailer's chunk offset.
+
+**Parser rule (D202).** When another item is expected, `1c` and `1d` can
+also mean a Pascal path of 28 or 29 bytes. Before consuming a dataset, the
+parser checks that a candidate item has room for its name, a complete PICT
+of the declared length and the PICT v2 version opcode at +0x40a. For example,
+the second item of `Expression2-s01` starts at 0x28e6 with path length `3c`,
+PICT length `00 00 12 18` at 0x2cda and `00 11 02 ff` at 0x2cf0.
+The 28- and 29-byte cases use synthetic variations of this item in memory.
 
 ### 3.4 Dimensions / metadata exposed by `crates/ivc`
 path, name, format, file size, width, height, colour space, PICT bytes, JPEG slice, tail blocks, IPTC records.

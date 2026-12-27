@@ -14,6 +14,7 @@ if ($version -cne $uiVersion -or $version -cnotmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z
 $binaryDir = if ($env:ICATALOG_RELEASE_BINARY_DIR) { $env:ICATALOG_RELEASE_BINARY_DIR } else { "target/$Target/release" }
 $outputDir = if ($env:ICATALOG_RELEASE_OUTPUT_DIR) { $env:ICATALOG_RELEASE_OUTPUT_DIR } else { 'target/release-assets' }
 $arch = if ($Target -eq 'x86_64-pc-windows-msvc') { 'x64' } else { 'arm64' }
+& "$PSScriptRoot/windows/check-artwork.ps1" -BinaryDir $binaryDir -Target $Target
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 $archive = Join-Path $outputDir "icatalog-$version-windows-$arch.zip"
 # Build with the static MSVC runtime (see release.yml), so no redistributable is required.
@@ -38,7 +39,17 @@ if (Test-Path -LiteralPath 'licenses/ui-fonts' -PathType Container) {
 } elseif (Test-Path -LiteralPath 'crates/icatalog-ui/assets/fonts' -PathType Container) {
     throw 'Missing licenses/ui-fonts notices required by this application source.'
 }
-if ((Test-Path -LiteralPath 'licenses/craft-libs' -PathType Container) -or (Test-Path -LiteralPath 'licenses/ui-fonts' -PathType Container)) {
+if ((Test-Path -LiteralPath 'licenses/heifer' -PathType Container) -or (Select-String -LiteralPath 'Cargo.lock' -Pattern '^name = "heifer"$' -Quiet)) {
+    foreach ($required in @('LICENSE-MIT', 'NOTICE')) {
+        $notice = "licenses/heifer/$required"
+        if (!(Test-Path -LiteralPath $notice -PathType Leaf) -or (Get-Item -LiteralPath $notice).Length -eq 0) {
+            throw "Missing dependency notice: $notice"
+        }
+    }
+}
+if ((Test-Path -LiteralPath 'licenses/craft-libs' -PathType Container) -or
+    (Test-Path -LiteralPath 'licenses/ui-fonts' -PathType Container) -or
+    (Test-Path -LiteralPath 'licenses/heifer' -PathType Container)) {
     $contents += 'licenses'
 }
 Compress-Archive -LiteralPath $contents -DestinationPath $archive -Force

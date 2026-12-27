@@ -1,6 +1,6 @@
 # iCatalog SQLite schema
 
-Purpose: catalogue schema and migrations. Status vocabulary: **Decided** (owner decision or golden rule), **Proposed** (designed here), **Open** (unresolved). Migrations v1 through v11 are **implemented** in `crates/icatalog-catalog` (EXISTS, tested); the Rust model and CRUD cover every table below.
+Purpose: catalogue schema and migrations. Status vocabulary: **Decided** (owner decision or golden rule), **Proposed** (designed here), **Open** (unresolved). Migrations v1 through v12 are **implemented** in `crates/icatalog-catalog` (EXISTS, tested); the Rust model and CRUD cover every table below.
 
 ## 1. Basis
 
@@ -17,7 +17,7 @@ filename or SQLite header alone is not a catalogue identity check.
 
 - Versioned, **forward-only**, each migration in a single transaction.
 - A `schema_migrations` table records applied versions; it is created in code (not in a migration file) before migrations run.
-- Migrations: `v1.sql` (catalogue, folder, asset, thumbnail, metadata_raw, asset_meta, collection, collection_asset) `v2.sql` (keyword, asset_keyword, annotation, `find` indexes), `v3.sql` (`asset.missing` + index, D14), `v4.sql` (`source`, `folder.source_id`/`folder.path`, D21), `v5.sql` (`source.device_id`/`device_label`, D21), `v6.sql` (`smart_collection` typed rules and membership guards, D35), `v7.sql` (stable Collection UIDs, transactional revisions/generations, replica baseline and previews, D20/D44), `v8.sql` (inclusive maximum rating and ordered rating bounds, D57), `v9.sql` (grouped All/Any rules, D117), `v10.sql` (Collection deletion tombstones and replica deletion, D125), and `v11.sql` (ten color categories, D152). `foreign_keys` is ON for every connection.
+- Migrations: `v1.sql` (catalogue, folder, asset, thumbnail, metadata_raw, asset_meta, collection, collection_asset) `v2.sql` (keyword, asset_keyword, annotation, `find` indexes), `v3.sql` (`asset.missing` + index, D14), `v4.sql` (`source`, `folder.source_id`/`folder.path`, D21), `v5.sql` (`source.device_id`/`device_label`, D21), `v6.sql` (`smart_collection` typed rules and membership guards, D35), `v7.sql` (stable Collection UIDs, transactional revisions/generations, replica baseline and previews, D20/D44), `v8.sql` (inclusive maximum rating and ordered rating bounds, D57), `v9.sql` (grouped All/Any rules, D117), `v10.sql` (Collection deletion tombstones and replica deletion, D125), `v11.sql` (ten color categories, D152) and `v12.sql` (oversized legacy Collection UIDs, D198). `foreign_keys` is ON for every connection.
 - A catalogue with a newer schema version than the app knows is refused with an actionable error before migrations write.
 - Every migration has a round-trip test on synthetic data; a never-panic test feeds corrupt or truncated files.
 - Back up before migrating a user catalogue (**Open**: exact mechanism).
@@ -101,7 +101,7 @@ CREATE TABLE asset (
   width       INTEGER,
   height      INTEGER,
   color_space INTEGER,
-  mtime       INTEGER,                 -- Unix epoch seconds (UTC instant)
+  mtime       INTEGER,                 -- signed Unix seconds, NULL when unavailable (D224)
   content_hash TEXT,
   missing     INTEGER NOT NULL DEFAULT 0  -- v3 (D14/D77): 1 when a rescan confirmed the file absent
 );
@@ -116,7 +116,7 @@ CREATE TABLE thumbnail (
   height      INTEGER NOT NULL,
   orientation_applied INTEGER NOT NULL,
   bytes       BLOB NOT NULL,
-  derived_from TEXT,           -- "<file_size>:<mtime>" (D13)
+  derived_from TEXT,           -- "<file_size>:<mtime>" or NULL if time unavailable (D13, D224)
   generator_version INTEGER NOT NULL,
   PRIMARY KEY (asset_id, size_class)
 );
@@ -204,6 +204,19 @@ CREATE INDEX idx_annotation_label ON annotation(label);
 
 `AssetQuery` and `find` treat an absent annotation row as rating 0 and label 0. A minimum rating of 0 includes every asset; an exact label of 0 includes both explicitly unlabelled assets and assets without annotations. Smart Collection rules use the same zero defaults.
 
+### v12 legacy Collection UIDs (D198)
+
+A catalogue ID may occupy all 1,024 bytes allowed for a sync identifier.
+When the exact v7-generated `legacy:<catalogue-id>:<numeric-id>` exceeds
+that limit, v12 assigns `legacy-long:` followed by the lowercase hexadecimal
+SHA-256 digest of the complete original UID, including the catalogue ID.
+Independent upgrades of the same catalogue agree. All in-limit UIDs and
+existing tombstones, memberships, rules and revisions survive unchanged.
+The unique index and tombstone check remain active. A collision rolls
+back the migration, including the temporary removal of the immutability
+trigger. Generation advances once per repaired row and once for the
+schema version. Read-only opens leave the original file untouched.
+
 ### v11 color categories (D152)
 
 An asset has one category ID from 1 through 10 or 0 for None. The existing
@@ -266,7 +279,7 @@ Previews default to embedded bytes. External mode records the same hash and refe
 
 Notes (**Proposed**, per D8):
 
-- **Thumbnail sources.** For current values see [generator metadata](#craft-generator-invalidation-d105-no-migration). Proposed sources include `legacy_ivc_jfif`, `legacy_ivc_pict`, `exif_ifd1` and `mpf_preview`. The proposed legacy importer would retain embedded JPEGs unchanged.
+- **Thumbnail sources.** For current values see [generator metadata](#generator-invalidation-d105-d233). Proposed sources include `legacy_ivc_jfif`, `legacy_ivc_pict`, `exif_ifd1` and `mpf_preview`. The proposed legacy importer would retain embedded JPEGs unchanged.
 - **`metadata_raw` rows:** EXIF as one blob, XMP as one packet, IPTC one row per field, `ex??` one row per block. Legacy `tail_blocks` go to scheme `ivc_tail`. Changed-media Update replaces the `xmp_packet` scheme from the new source bytes and removes it when the replacement has no XMP (D80); user annotations remain separate.
 - **Source colour display data (D32, EXISTS):** `metadata_raw` scheme `image_info`, keys `color_model` and `icc_profile`, `seq=0`, contain UTF-8 model/profile descriptions from supported source image headers/ICC data. Empty values mean unavailable; both rows are replaced together during import/changed-file Update, so lost profiles clear. Update fills absent rows in older entries, retaining unchanged thumbnail bytes and asset identity. RAW entries store empty values rather than the embedded preview's colour. The existing integer `asset.color_space` is unchanged. No migration or whole ICC blob is needed; `metadata_raw_for_asset_scheme` reads one scheme without loading unrelated binary packets.
 - **Legacy `pict` (planned).** Retain raw PICT bytes for items without an embedded JPEG so a future pixmap decoder can generate a thumbnail.
@@ -290,15 +303,24 @@ Expressions require a nonempty group root and are bounded to 128 total nodes, ei
 
 Trusted SQL evaluates node predicates against an asset; the catalogue-owned `icatalog_smart_match` aggregate validates and evaluates their All/Any structure. Empty, disconnected, cyclic or otherwise malformed stored trees return an error. Saved membership, collection counts, mixed unions and filtered queries share this matcher. The fixed SQL shape preserves bounded parameter use for up to 32,000 selected collection IDs. `Catalog::count_smart_matches` validates the draft and binds its nodes as a VALUES CTE using the same matcher, writing no catalogue rows or asset result set.
 
+Collection conversion (D231) uses the existing tables and triggers.
+`convert_to_smart` validates the new rules before removing explicit members.
+`convert_to_manual` reads the bounded tree, removes the Smart row and inserts
+matches with a single SQL query using the preview matcher. A savepoint
+protects both changes, including the revision and generation increments.
+The Collection row stays in place and no deletion tombstone is created.
+Conflicting hidden rows block conversion to preserve them for repair.
+
 Schema v9 migrates each old rule row into an All root with a leaf for every populated field. Format lists remain one predicate. Migration copies without firing edit-tracking triggers, preserves Collection IDs/UIDs/revisions, manual memberships and baseline bytes, and advances generation through the schema-version update. Failure rolls back the migration; reopen is idempotent. Node changes track revision/generation, while identical complete-rule saves write nothing. Rule replacement and optional rename remain one engine transaction.
 
 Read-only v6–v8 catalogues (including recovery backups) use a connection-local TEMP view projecting the old flat columns into equivalent node rows. Their on-disk bytes, schema and revisions remain unchanged. The adapter is enabled only for recorded legacy versions; missing rule tables in v9 are corruption, not a reason to fall back.
 
 Pending `snapshot_ready` recovery defers Context migration until the recorded
-file generation/digest have been verified and the journal finalized. Main-file
-handles remain read-only during that interval, including replacement reopens;
-normal migration resumes after successful recovery. An unreadable companion
-also prevents migration until its state can be inspected safely.
+file generation/digest have been verified and the journal finalized. During
+writable open, brief probes allow SQLite to roll back interrupted writes in
+the catalogue and its companion before checking the recovery phase (D187).
+The retained connection stays read-only while recovery is pending or the
+companion cannot be validated. Migration resumes after successful recovery.
 
 Schema v10 (D125) removes the replica Collection-delete guard and adds
 `collection_tombstone(uid TEXT PRIMARY KEY, revision INTEGER NOT NULL)`. A
@@ -326,7 +348,7 @@ both asset and preview, and the preview hash and asset UID must match their
 current rows. A successful model switch (D164) replaces this derived row
 for the asset, leaving `annotation.caption` unchanged. There is no per-model
 history. Existing triggers advance generation, block replica
-writes and cascade asset deletion. Schema v11 needs no migration.
+writes and cascade asset deletion. Descriptions require no additional migration.
 
 General text searches include the description via the metadata primary key
 and a Unicode substring predicate. The description-only filter matches the
@@ -338,7 +360,7 @@ text alone. Smart Collection text rules continue to match filename/path.
   proposal needs confirmed person assignments and local embedding storage.
 
 - **Encoding:** resolved by D10 (decoded text plus raw bytes). Mac Roman detection remains an `ivc` RE item.
-- **Path normalisation:** separators (legacy Mac paths versus POSIX/Windows), case, Unicode normalisation, and the rule that a catalogued path is never trusted to stay inside a directory (**Decided** in golden rules; representation **Open**).
+- **Path normalisation:** Import and Update recognise confirmed case-only filename aliases within a directory (D216). Broader questions include path separators (legacy Mac paths versus POSIX/Windows), case, Unicode normalisation, and the rule that a catalogued path is never trusted to stay inside a directory (**Decided** in golden rules; representation **Open**).
 - Stable asset UIDs are used by D20 sync and preserved when a whole source is relinked (D143). Detecting individual files moved within a source remains open.
 - **Source identity:** the absolute import-root path. D143 relinks a moved root by updating its identity and mount path in place while preserving the source ID. Automatic volume UUID/label detection remains **Open**.
 - `size_class` (long edge in pixels, grid = 256), `source` (`"rendered"` for ordinary raster images), `derived_from` (`"<file_size>:<mtime>"`) and `content_hash` (`"sha256:<hex>"`) are **RESOLVED per D13**. New imports use a random 128-bit `asset.uid` prefixed with `asset:` (D147). Import and Update deduplicate by `content_hash`. Existing rows retain their original UIDs, including historical hash-based IDs (D66). Since D31, generator version 2 sets `orientation_applied` true when a valid EXIF orientation (1–8, including identity) has been applied to the thumbnail pixels. Thumbnail width/height describe the oriented pixels; asset dimensions and `asset_meta.orientation` retain source values. Missing/invalid orientation leaves pixels unchanged and the flag false. Older false-flag thumbnails use stored asset orientation at display time without a migration or rewrite. Raw-versus-decoded metadata storage is answered by D8.
@@ -349,10 +371,11 @@ text alone. Smart Collection text rules continue to match filename/path.
 
 D46 desktop sync uses the same v7 replica baseline and L3 commands without a migration. D99 stores URL and behavior settings outside SQLite in optional local `<catalogue>.sync.toml` preferences; token/CA file paths are stored only by opt-in, and token contents are never stored. These preferences are not catalogue data or uploaded state. Legacy `<catalogue>.sync-url` files migrate to the new settings format. The companion recovery journal is documented above and likewise does not change catalogue schema.
 
-### Craft generator invalidation (D105; no migration)
+### Generator invalidation (D105, D233)
 
-`thumbnail.generator_version` is now 3 and participates in Update's unchanged-file
-fast path. Stored preview generation records `metadata_raw` scheme
+`thumbnail.generator_version` is 4 for assets with format `heic` or `avif`
+and 3 otherwise. Update checks this value before reusing a thumbnail.
+Stored preview generation uses the same version and records `metadata_raw` scheme
 `preview_generator`, key `jpeg`, seq 0, UTF-8 value
 `<generator-version>:<preview-hash>`. It complements the unchanged source hash
 and verified stored blob; absent/older/mismatched markers cause regeneration.
@@ -361,11 +384,13 @@ and verified stored blob; absent/older/mismatched markers cause regeneration.
 
 | Value | Origin |
 |---|---|
+| `heif_thumbnail` | Decoded thumbnail linked to the primary HEIC or AVIF image (D232). A decoded primary uses `rendered`. |
 | `raw_preview` | Embedded RAW preview |
 | `psd_resource` | Photoshop thumbnail resource |
 | `clip_canvas_preview` | CLIP saved canvas |
 | `reb_canvas_preview` | Rebelle saved canvas |
 | `ptg_canvas_preview` | ArtRage saved canvas |
+| `moko_preview` | Moko saved root PNG |
 | `procreate_quicklook` | Procreate or ProCraft QuickLook image |
 | `rendered` | Other paths, including ordinary raster decoding and RAW conversion |
 

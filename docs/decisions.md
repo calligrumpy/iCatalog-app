@@ -49,7 +49,7 @@ Decision (owner approved the direction; nothing is built, library choices are pl
    - **FilmCraft** (`storytold/filmcraft`, MIT OR Apache-2.0, pure-Rust decoders and containers, `unsafe_code = "forbid"`, no FFmpeg/GPL/LGPL; only `symphonia` MPL-2.0 for audio): planned provider of **video metadata + a single-frame thumbnail** (`filmcraft-media` `MediaSource::video_frame(FrameRequest{time,scale})`, `MediaInfo`).
    - **ffmpeg sidecar is not the default:** an optional, user-installed, native-only escape hatch; never bundled, never auto-downloaded; deferred. Phone/camera H.264/HEVC in MP4/MOV is covered by FilmCraft, keeping us LGPL/GPL-free and wasm-clean.
 5. **RAW: preview + metadata only, no demosaic**, deferred past M2. `rawler`/`rawloader` are LGPL-2.1: **banned**. Fallback if LightCraft is not ready (proposed): hand-rolled preview locators for DNG/CR2/NEF/ARW/PEF/RAF/CR3.
-6. **HEIC/AVIF: metadata only**, placeholder thumbnail; no libheif/libde265 (LGPL).
+6. **HEIC/AVIF** originally called for metadata and a placeholder. D232 supersedes that policy and requires real image pixels. The libheif/libde265 exclusion remains.
 7. **Thumbnails:** canonical grid thumbnails live in **SQLite** (the wasm client and sync cannot regenerate them). A LightCraft-style disk preview cache is derived, external, desktop-only, deferred to M4+. Decoded RGBA textures live only in an in-memory UI cache.
 8. **Metadata is stored raw-first** plus normalised columns; **user annotations are authoritative** and separate. Display/merge order (iCatalog policy): **EXIF -> IPTC fills gaps -> XMP overrides -> the user's edit wins**.
 9. **Enforcement (planned):** cargo-deny licence allow-list + bans (`rawler`, `rawloader`, `ac-ffmpeg`, `ffmpeg-sys*`, libheif, libvips); `ATTRIBUTION.md` generated and diff-checked in CI; a fuzz target per public entry point in `icatalog-media`/`ivc`; `cargo check -p ivc -p icatalog-media --target wasm32-unknown-unknown` joins the gate once the target is installed.
@@ -431,7 +431,7 @@ This extends the existing read-only browsing query; the shell holds selection/ex
 
 The owner requested D20 and explicitly chose to sync Collection edits as well as annotations. Schema v7 implements server-authoritative media/metadata with user-edit deltas keyed by stable asset/Collection UIDs. Existing Collection UIDs derive deterministically from catalogue ID and numeric ID; new Collections use random 128-bit UIDs. Local numeric IDs are never wire identities.
 
-Choose whole-asset rating/label/keyword revisions and whole-Collection name/rule/manual-membership revisions. Compare-and-swap rejects stale entities while applying independent entities in the same atomic batch. Missing assets/members conflict. Already-present desired values are successful no-ops, making lost-response retries idempotent. Collection creation, rename, rules and membership sync; deletion and manual/Smart conversion remain unsupported. New keyword names are sent directly. Captions and other annotation text fields are not part of this upload surface.
+Choose whole-asset rating/label/keyword revisions and whole-Collection name/rule/manual-membership revisions. Compare-and-swap rejects stale entities while applying independent entities in the same atomic batch. Missing assets/members conflict. Already-present desired values are successful no-ops, making lost-response retries idempotent. The initial sync scope covered Collection creation, rename, rules and membership. D125 added deletion and D231 added conversion. New keyword names are sent directly. Captions and other annotation text fields are not part of this upload surface.
 
 A bounded user-state baseline lives inside the replica database. First v2 sync (including upgrade from D18/D19) downloads the server state and backs up the previous local copy without uploading unknown edits. Subsequent sync pushes pending edits before pulling; conflicts print stable keys and preserve drafts in a timestamped backup. Idle sync makes no upload or generation change. Baseline bookkeeping replaces the old best-effort fingerprint sidecar. Triggers advance generation on catalogue-data writes and track revisions transactionally; overflow aborts writes. Established replicas reject media-derived writes, while Collection and annotation editing remains available. `set_annotation` updates existing rows before trying an insert, so replica rating/label edits preserve server-owned annotation text without firing the insert guard. Desktop Import/Update controls follow those restrictions.
 
@@ -551,7 +551,7 @@ The owner requested static CLI builds for x86-64 and ARM64 Linux. Add `nas:build
 
 Extend `release:package` with CLI-only `icatalog-<version>-<triple>.tar.gz` archives for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`. Check the actual ELF machine, executable type, load segments, absence of an interpreter and absence of NEEDED shared libraries. Native release tests cover existing CLI behavior, including clone/edit/sync; the extracted archive originally contained only the executable (D105 adds required licence notices), report the expected version and create/reopen a synthetic SQLite catalogue. Archive layout/permissions/path-with-spaces checks run on Unix hosts; Linux-specific regressions accept a static ELF and reject dynamic, wrong-architecture and corrupt files.
 
-Use native `ubuntu-24.04` and `ubuntu-24.04-arm` runners in a reusable `nas.yml`, also triggered on PRs, main pushes and manual dispatch. The release workflow passes its resolved application commit and recovery tooling revision to the reusable workflow and waits for both NAS jobs before publishing eight assets and checksums. No extra write permissions are granted to build jobs. Validation update (2026-11-12): native x86-64/ARM64 build, archive and extracted-CLI checks passed in [hosted run 43113311921](https://github.com/atwright147/iCatalog/actions/runs/43113311921) at `a26a708` on 2026-11-11. At that validation date NAS release publication was unverified; the historical v0.1.0 release still has its original six desktop assets. Both NAS archives were subsequently published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). Docker/Compose, systemd installation and TLS/auth are separate work.
+Use native `ubuntu-24.04` and `ubuntu-24.04-arm` runners in a reusable `nas.yml`, also triggered on PRs, main pushes and manual dispatch. The release workflow passes its resolved application commit and recovery tooling revision to the reusable workflow and waits for both NAS jobs before publishing eight assets and checksums. No extra write permissions are granted to build jobs. Validation update (2026-11-12): native x86-64/ARM64 build, archive and extracted-CLI checks passed in [hosted run 43113311921](https://github.com/calligrumpy/iCatalog-app/actions/runs/43113311921) at `a26a708` on 2026-11-11. At that validation date NAS release publication was unverified; the historical v0.1.0 release still has its original six desktop assets. Both NAS archives were subsequently published in [v0.2.0](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.2.0). Docker/Compose, systemd installation and TLS/auth are separate work.
 
 ## D59. Project-scoped development agents (2026-11-08)
 
@@ -607,7 +607,7 @@ ARM64 CI also exercises the supplied Compose stop/down/up lifecycle. Images rema
 local; the workflow has read-only repository permissions and no registry login,
 push, deployment or release-publication step. Validation update (2026-11-12): native
 x86-64/ARM64 Docker runtime and supplied Compose up/stop/down/replacement checks
-passed in [hosted run 43113311871](https://github.com/atwright147/iCatalog/actions/runs/43113311871)
+passed in [hosted run 43113311871](https://github.com/calligrumpy/iCatalog-app/actions/runs/43113311871)
 at `a26a708` on 2026-11-11.
 
 References: [Dockerfile USER and exec-form ENTRYPOINT](https://docs.docker.com/reference/dockerfile/),
@@ -1037,9 +1037,9 @@ and early-rejection/TLS regressions with a committed standalone test lockfile.
 Validation update (2026-11-13): native ARM64 Linux static build, archive checks,
 all 10 HTTPS/authentication tests and 27 sync integration tests passed at `36bf941`
 after retrying the local Podman VM. Hosted validation at `f59b12b` then passed on
-both native x86-64 and ARM64 in [NAS run 43439617184](https://github.com/atwright147/iCatalog/actions/runs/43439617184):
+both native x86-64 and ARM64 in [NAS run 43439617184](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617184):
 static build, CLI/packaging checks, all 10 security and 27 sync integration tests,
-extracted-archive checks and artifact uploads. [Container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)
+extracted-archive checks and artifact uploads. [Container run 43439617255](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617255)
 also passed Docker/Compose round trips and replacement checks on both architectures
 with the TLS-enabled build (HTTP container fixtures). Release/registry publication
 remains separate unfinished work.
@@ -1070,8 +1070,8 @@ change the SQLite catalogue schema or protocol v2 records. Persist the URL and
 behavior settings. Offer an explicit `remember_security_files` option for
 token/CA file paths; never persist token contents. Read-only state comes from
 the companion journal, not a preference. Do not add automatic background
-syncing. Server-deleted conflict entities remain preserved locally but are not
-currently resolvable in the field-choice workflow.
+syncing. The initial field-choice workflow preserved server-deleted
+conflict entities locally. D151 and D230 add explicit recovery for them.
 
 Validation must cover offline/check-on-open behavior, read-only command gating,
 durable conflict choices, mixed field decisions, retry and rollback after
@@ -1685,7 +1685,7 @@ that expected Unix mount roots from macOS-style fixture paths. The host-specific
 `device_of` implementation correctly returns the Windows root for those foreign
 paths. Tests now assert each host behavior without changing production code.
 
-Final D121 validation: [artifact-only release run 46172707782](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46172707782) passed Windows x64/ARM64, macOS ARM64, desktop Linux x64, native NAS musl x64/ARM64 and Debian/Fedora/Arch install checks. [UI run 46147477437](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477437), [NAS run 46147477451](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477451) and [container run 46147477461](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/46147477461) passed on the validation branch. Local `task ci` and `task ui:visual` passed. No release was published.
+Final D121 validation: [artifact-only release run 46172707782](https://github.com/calligrumpy/iCatalog-app/actions/runs/46172707782) passed Windows x64/ARM64, macOS ARM64, desktop Linux x64, native NAS musl x64/ARM64 and Debian/Fedora/Arch install checks. [UI run 46147477437](https://github.com/calligrumpy/iCatalog-app/actions/runs/46147477437), [NAS run 46147477451](https://github.com/calligrumpy/iCatalog-app/actions/runs/46147477451) and [container run 46147477461](https://github.com/calligrumpy/iCatalog-app/actions/runs/46147477461) passed on the validation branch. Local `task ci` and `task ui:visual` passed. No release was published.
 
 
 ## D122 — Bounded browsing and cancellable scans (2026-11-28)
@@ -1784,9 +1784,9 @@ format remain; older peers reject the new schema or record. Conflict recovery
 offers an explicit choice between the local deletion and the server Collection,
 with the server type, complete bounded Smart rules or a labelled member preview
 visible before deciding. Recovery uses the existing durable journal and backup
-policy. Update server and clients together. Manual-to-Smart conversion,
-automatic background sync and incremental
-catalogue pulls remain separate work.
+policy. Update server and clients together. Incremental catalogue pulls
+(D162) and Collection conversion (D231) followed separately. Automatic
+background sync remains open.
 
 Validation: synthetic v9→v10 migration, rollback, missing-revision and cascade
 tests; malformed-wire/baseline tests; real HTTP deletion, lost-response retry,
@@ -1893,7 +1893,7 @@ tests or independent human assessment.
 
 ## D133 — Prepare releases as drafts (2026-12-03)
 
-Add a project-scoped publishing skill for alpha, beta and stable releases. Dispatch the release matrix manually against a draft tag; upload eight checked packages and checksums only after the build, install and NAS jobs pass. Verify assets before separately publishing the draft. Artifact-only dispatch remains available. Explicit recovery permits replacement and published-release uploads, preserving historical packaging repair without silently clobbering releases. Dispatched tooling overlays remain as in D34. The draft-status check is not atomic with GitHub's upload API. Validation update: the draft-first workflow passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47435106322), including the final upload job.
+Add a project-scoped publishing skill for alpha, beta and stable releases. Dispatch the release matrix manually against a draft tag; upload eight checked packages and checksums only after the build, install and NAS jobs pass. Verify assets before separately publishing the draft. Artifact-only dispatch remains available. Explicit recovery permits replacement and published-release uploads, preserving historical packaging repair without silently clobbering releases. Dispatched tooling overlays remain as in D34. The draft-status check is not atomic with GitHub's upload API. Validation update: the draft-first workflow passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/calligrumpy/iCatalog-app/actions/runs/47435106322), including the final upload job.
 
 ## D134 — Show scan results in a desktop notification (2026-12-03)
 
@@ -1909,11 +1909,11 @@ Add File → Close to the native macOS and in-app File menus, with the platform'
 
 ## D137 — Add native Windows installers beside portable archives (2026-12-04)
 
-Build per-user x64 and ARM64 MSIs with WiX 5.0.2 on the native Windows release runners. MSI provides standard install, upgrade and uninstall behavior for both the desktop app and CLI, and permits managed deployment. Install under the current user's Local AppData Programs directory without elevation. Add a Start menu shortcut and register `.icatalog` for Open with and Default apps without taking over the user's chosen default. Keep the existing ZIPs and their opt-in association helper for portable use. Include the same licence notices in both formats. WiX 5 is pinned to avoid WiX 6/7's Open Source Maintenance Fee terms; it is a build tool, not an application dependency. The release matrix tests MSI install, CLI use, registration and uninstall on each native architecture before publishing. The upload now expects ten packages plus checksums. MSI ProductVersion uses the numeric X.Y.Z part of prerelease versions, with same-version major upgrades allowed. Signing remains separate. Windows x64 and ARM64 MSI install/uninstall checks passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47435106322).
+Build per-user x64 and ARM64 MSIs with WiX 5.0.2 on the native Windows release runners. MSI provides standard install, upgrade and uninstall behavior for both the desktop app and CLI, and permits managed deployment. Install under the current user's Local AppData Programs directory without elevation. Add a Start menu shortcut and register `.icatalog` for Open with and Default apps without taking over the user's chosen default. Keep the existing ZIPs and their opt-in association helper for portable use. Include the same licence notices in both formats. WiX 5 is pinned to avoid WiX 6/7's Open Source Maintenance Fee terms; it is a build tool, not an application dependency. The release matrix tests MSI install, CLI use, registration and uninstall on each native architecture before publishing. The upload now expects ten packages plus checksums. MSI ProductVersion uses the numeric X.Y.Z part of prerelease versions, with same-version major upgrades allowed. Signing remains separate. Windows x64 and ARM64 MSI install/uninstall checks passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/calligrumpy/iCatalog-app/actions/runs/47435106322).
 
 ## D138 — Preserve release ordering and independent Windows registrations (2026-12-04)
 
-Run tagged application tests before overlaying current packaging on recovery builds, including NAS tests. Check the current upload script separately against the exact ten expected asset names. Map alpha, beta, RC and stable releases to increasing MSI numeric versions and reject unsupported version ranges, so stable upgrades RC while an older RC cannot replace stable. Give the MSI its own ProgID and Default Apps registration, leaving the portable ZIP helper's existing identity intact. The Windows lifecycle check covers removal in both orders. Hosted MSI validation passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47435106322).
+Run tagged application tests before overlaying current packaging on recovery builds, including NAS tests. Check the current upload script separately against the exact ten expected asset names. Map alpha, beta, RC and stable releases to increasing MSI numeric versions and reject unsupported version ranges, so stable upgrades RC while an older RC cannot replace stable. Give the MSI its own ProgID and Default Apps registration, leaving the portable ZIP helper's existing identity intact. The Windows lifecycle check covers removal in both orders. Hosted MSI validation passed in [v0.4.0-alpha.2 run 47435106322](https://github.com/calligrumpy/iCatalog-app/actions/runs/47435106322).
 
 ## D139 — Edit annotations across selected assets (2026-12-04)
 
@@ -1925,7 +1925,7 @@ The pinned `winrt-notification` crate links a Windows import library that it doe
 
 ## D141 — Share Windows scan notifications across x64 and ARM64 (2026-12-05)
 
-Replace the x64-only toast crate with the safe Rust bindings already used for Windows APIs, updated to a version with a safe COM apartment initializer. Build a text-only WinRT toast on the background notification thread for both Windows architectures. Register a distinct per-user AppUserModelID for portable launches, and put the same ID on the MSI Start menu shortcut. Registry and WinRT failures are best effort and do not change the scan result or in-app card. [Artifact-only run 47569668986](https://github.com/giant-jungle-squirrel/iCatalog-app/actions/runs/47569668986) passed native x64/ARM64 compilation and MSI shortcut checks; a logged-in desktop check is still needed to confirm visible system presentation. D141 supersedes D140's ARM64 omission without changing catalogue commands, schema or sync.
+Replace the x64-only toast crate with the safe Rust bindings already used for Windows APIs, updated to a version with a safe COM apartment initializer. Build a text-only WinRT toast on the background notification thread for both Windows architectures. Register a distinct per-user AppUserModelID for portable launches, and put the same ID on the MSI Start menu shortcut. Registry and WinRT failures are best effort and do not change the scan result or in-app card. [Artifact-only run 47569668986](https://github.com/calligrumpy/iCatalog-app/actions/runs/47569668986) passed native x64/ARM64 compilation and MSI shortcut checks; a logged-in desktop check is still needed to confirm visible system presentation. D141 supersedes D140's ARM64 omission without changing catalogue commands, schema or sync.
 
 ## D142 — Show the installed version and check releases on request (2026-12-06)
 
@@ -2296,3 +2296,557 @@ pre-replacement backup. Different drafts can share an ID and generation.
 Retire the keys only when finalising the matching installed snapshot.
 Keep the catalogue schema and protocol v2 unchanged. Older clients lack
 this check, so finish interrupted uploads with an updated client.
+
+## D173 — Shared status bar with an arrow cursor (2026-12-22)
+
+Use one footer component for Home and the catalogue. Each screen supplies
+its content and keeps its own panel ID so egui tracks their sizes separately.
+
+Home and catalogue status messages are read-only. Show the standard arrow
+when hovering over them, including the catalogue file name. Preserve text
+selection so users can copy messages and leave button cursors unchanged.
+
+## D174 — Read the saved Moko PNG (2026-12-22)
+
+Use the root `preview.png` in the observed Moko v1 ZIP. Require the
+`mokobrush` version 25 manifest with codec `native-half-v3` and validate both
+sets of dimensions. Keep canvas dimensions on the asset and use the saved
+pixels without enlargement. Never follow document paths or decode layer packs.
+
+Share the ZIP and PNG limits with Rebelle and Procreate/ProCraft. Keep the
+existing catalogue commands, generator version and sync protocol. The optional
+corpus checks the original PNG bytes and compares pixels with the export.
+See [Moko evidence and limits](moko-format.md).
+
+## D175 — Rate selected assets from the keyboard (2026-12-22)
+
+Use Ctrl or Cmd with 1–5 in Grid and List to set an absolute star rating.
+Send one `edit` for the current selection, including when Details is hidden.
+Ignore key repeats and keep the existing focused star controls for clearing
+ratings and editing Smart Collection rules.
+
+Respect the workspace and catalogue edit guards. Leave text input and
+popups alone. If reloading Details would discard an unfinished keyword,
+keep the draft and tell the user how to finish it first.
+
+## D176 — Open a stored preview with Space (2026-12-22)
+
+In Grid and List, plain Space opens the D101 viewer for the focused asset,
+or the primary selection when no widget has focus. Leave Space available to
+other controls and ignore key repeats. Check for a preview reference before
+opening so a thumbnail alone does not bring up a dialog. Reuse the same
+UID-checked preview command as double-click. Generation and fetching remain
+explicit actions.
+
+## D177 — Centre images in the preview dialog (2026-12-22)
+
+Centre the image in the space between the zoom controls and the footer.
+Keep the existing Fit and 100% scales. At 100%, centre each dimension that
+fits and let the user scroll from edge to edge in any larger dimension.
+
+## D178 — Browse a selection with Space and the arrow keys (2026-12-22)
+
+With multiple assets selected, Space opens a carousel in Grid or List order.
+Start on the focused member or the primary selection. Left and Right wrap
+at the ends, as do the Previous and Next buttons. Keep the browser selection intact.
+Show the filename and position even if the preview is missing. Keep generation
+and fetching explicit and specific to the current item.
+
+Capture asset IDs and UIDs when the viewer opens. Reuse D101's single
+background reader and texture. If navigation overtakes a read, discard the
+result and load the latest requested item. A picker, fetch or generation
+keeps its current target until it finishes.
+
+## D179 — Place carousel controls beside the image (2026-12-22)
+
+Use filled triangles in rounded square buttons at the left and right edges
+of the viewing area. Centre both buttons vertically and reserve equal space
+so they leave the image and scrollbars visible. Keep Previous and Next as
+accessible names and show the arrow key shortcuts on hover.
+
+## D180 — Centre preview captions below the image (2026-12-22)
+
+Centre the filename directly below the viewing area. Centre the carousel
+position in the footer alongside Close, moving it below the buttons if
+space is tight. A single preview shows only the centred filename.
+Shorten long names in the middle, retaining the full filename on hover and
+for assistive technology.
+
+## D181 — Bind desktop writes to the open file (2026-12-23)
+
+Desktop engine workers reopening an existing catalogue for edits use the
+current schema and compare the file identity captured at open. Replacing a
+catalogue with a copy can preserve all row UIDs. Reopen the intended file
+before retrying. Smart rule previews use a read-only connection.
+
+## D182 — Keep manual Sync bound to the reviewed replica (2026-12-23)
+
+Capture the desktop file identity before releasing the reader for Sync or
+recovery. Check it on the worker connection. When the dialog opened on a
+replica, require its baseline under the sync writer reservation, including
+for manual Sync. A standalone copy still requires acknowledgement.
+
+## D183 — Check the resulting sync baseline before committing uploads (2026-12-23)
+
+The server encodes the complete post-edit baseline under the transaction
+that applies an upload. If independent edits together exceed a sync limit,
+roll back the batch and its generation changes. Clones and downloads use
+the same encoder.
+
+## D184 — Bind conflict actions to the reviewed choices (2026-12-23)
+
+Derive the current session ID from the durable journal session and all saved
+choices. Read the ID and displayed values together. Verify the ID under the
+writer lock before changing choices or preparing Apply. Return the resulting
+ID from Choose and retain it in the desktop dialog. Existing journals need
+no migration and the HTTP protocol is unchanged.
+
+## D185 — Keep a keyword draft with its selected assets (2026-12-23)
+
+Details associates unfinished keyword text with the set of selected asset
+UIDs. A rating or category edit that reloads the same selection preserves
+the text. A successful Add clears the submitted draft. A different selection
+cannot inherit it.
+
+## D186 — Restore displayed Collection identities after sync (2026-12-23)
+
+Sync, conflict Apply and staged recovery capture UIDs from the desktop
+sidebar before replacement. Resolve those UIDs in the resulting catalogue.
+Drop vanished Collections and reset the range anchor. If none survive, show
+all assets.
+
+## D187 — Allow rollback before inspecting sync recovery (2026-12-23)
+
+During a writable open with a sync companion, inspect both existing files
+using SQLite connections that permit automatic rollback of hot journals.
+These probes never create or migrate databases. Keep the retained handle
+read-only when migration is deferred. Explicit read-only opens stay read-only.
+
+## D188 — Recheck the reviewed Collection before saving (2026-12-23)
+
+The desktop supplies the displayed UID and original name when renaming a
+Collection. Edit Rules also supplies the original Smart rules. Compare these
+values under the command transaction before writing either field. Compare
+canonical expressions so equivalent stored representations remain editable.
+Keep the draft open if the check fails.
+
+## D189 — Reserve aliased original paths during external preview writes (2026-12-23)
+
+External preview generation, conversion and fetching compare the recorded
+path and resolved parent directory before publishing a JPEG. Check missing
+originals too. Build a bounded set of potential cache filenames once per
+batch, falling back to paged matching if it fills up. New entries use
+exclusive publication. Reuse identical bytes and limit replacement of
+different bytes to repairs of referenced external previews.
+
+## D190 — Bind conflict recovery to the reviewed replica baseline (2026-12-23)
+
+Require the tracked server generation and a digest of the reviewed
+baseline under the catalogue writer reservation before applying a merge
+or retrying its transfer. Store the digest in the opaque session identity.
+For older companions check the recorded server values and revisions
+against the baseline. Reject untracked replacements before local writes.
+
+## D191 — Revalidate the source and affected originals (2026-12-23)
+
+Bind source tokens to the catalogue file identity and displayed source
+details. For Relink and both Forget modes include ordered asset IDs, UIDs,
+paths and hashes, in bounded pages. Recompute the token in the command
+transaction. Older tokens require another preview.
+
+## D192 — Guard Clear all against concurrent annotation edits (2026-12-23)
+
+Clear all supplies the reviewed catalogue generation alongside the selected
+asset UID. The edit command checks this optional generation inside the
+transaction, including for batch edits. Reload Details on generation changes.
+
+## D193 — Respect local edits after a committed merge (2026-12-23)
+
+Resume prepared writes only in the applying phase. Once the journal
+records applied, validate the session, replica baseline and any required
+backup, then retry transfer using the current local state.
+
+## D194 — Protect conflicted entities during review and recovery (2026-12-23)
+
+Check stable asset and Collection keys against the replica companion
+inside engine transactions. Refuse changes to affected records while
+review, prepared writes or a failed replacement retry still depend on
+them. Allow unrelated work and edits after a committed local merge.
+
+## D195 — Confine discovered originals to the scanned root (2026-12-23)
+
+Import retains the selected directory identity through discovery and
+processing. Open each candidate beneath that root, including cache checks
+and reattachment. Check both selected and recorded roots before accepting
+the scan. Update uses its walk root for unassigned files.
+
+## D196 — Keep unfinished keywords attached to their original selection (2026-12-23)
+
+A changed or empty selection exposes the read-only keyword text, Copy
+keyword and Discard draft in the footer even with Details hidden. Only
+the original selection can submit the draft.
+
+## D197 — Restore Collection filters in the refresh snapshot (2026-12-23)
+
+Resolve the displayed or pre-sync Collection UIDs in the same SQLite
+snapshot as the membership query. Keep surviving selections in their
+original order, return to All when none remain and clear range anchors
+whose rows disappeared or changed identity.
+
+## D198 — Bound legacy Collection identities across catalogue upgrades (2026-12-23)
+
+Schema v12 replaces only exact v7-generated UIDs above 1,024 bytes
+with a namespaced SHA-256 digest of the entire original UID. This keeps
+independent upgrades deterministic and distinct catalogue IDs separate.
+Keep uniqueness and tombstone checks active throughout the repair and
+restore immutability in the same transaction. Update server and clients
+before opening catalogues for writing.
+
+## D199 — Reject ambiguous original paths (2026-12-23)
+
+Original, Refresh and new preview generation require an absolute local path
+without unresolved raw path bytes. Generation checks a recorded content
+hash before storing new pixels. Refresh can establish the hash for an
+unambiguous file. Cached viewing remains independent.
+
+## D200 — Validate grid pixels before reuse (2026-12-23)
+
+Check the derivation, generator, JPEG boundaries, bounded decode and
+recorded dimensions before either unchanged path in Update and Refresh.
+Limit reads of cached grid JPEGs to 8 MiB. Rebuild damaged entries from
+the original in the command transaction and retain the fast path for
+unchanged originals with a usable thumbnail.
+
+## D201 — Preserve native paths in the legacy dump example (2026-12-23)
+
+Read OS arguments without text conversion. Report file reads separately
+from parse errors, continue with later paths and return failure if any failed.
+
+## D202 — Distinguish Pascal paths from IPTC markers (2026-12-23)
+
+With items remaining, inspect the next fixed head and bounded PICT v2
+header before consuming 0x1c or 0x1d as metadata. Synthetic path lengths
+27–30 with and without preceding IPTC cover both cases.
+
+## D203 — Keep draft and submitted search text separate (2026-12-23)
+
+Only Enter, Search and Clear update the filter. Refreshes after editing,
+navigation, preview work and retries reuse the submitted query while
+preserving draft text. Opening a backup or cloning resets both.
+
+## D204 — Bound RAW fallback JPEG retries (2026-12-23)
+
+Advance the start marker search monotonically and share a budget of
+two walk iterations per input byte across all candidates. Charge segment,
+fill-byte and entropy loops, retain candidates already found and keep
+declared CR3 preview walks inside their boxes.
+
+## D205 — Validate legacy trailer offsets (2026-12-23)
+
+Reject chunk offsets outside the item area, bound reads to the declared
+boundary and require the item walk to end there for both 025i and 030i.
+
+## D206 — Submit a keyword with Enter in Details (2026-12-23)
+
+The Keywords field vertically centres its hint and typed text. Pressing
+Enter in the field uses the same Add action for one or more selected assets.
+Both paths trim surrounding whitespace, ignore empty names and clear the
+submitted draft only after the edit succeeds (D185, D196).
+
+## D207 — Use a bin button for each assigned keyword (2026-12-23)
+
+In Details, each assigned keyword has a compact bin button. The icon
+matches the height of the adjacent text. Its tooltip and accessible name
+identify the keyword it removes. **Clear all** keeps its text label so the
+two actions are easy to distinguish.
+
+## D208 — Restart the desktop app on source changes (2026-12-23)
+
+`task ui:watch` uses a pinned, project-local Watchexec to restart the same
+Cargo command as `task ui:run`. Task's built-in watcher left the running
+macOS app unchanged during testing. Keep restarts opt-in because stopping
+the process discards unsaved state. The normal launch and CI do not need
+Watchexec.
+
+## D209 — Check the displayed Collection revision before deletion (2026-12-24)
+
+The desktop reads the local revision alongside the Collection in the browser
+snapshot. Delete checks that revision and UID inside its command transaction
+before removing membership or rules and recording a tombstone. Unrelated
+Collection changes leave the confirmation valid.
+
+## D210 — Preserve connection settings at a Clone destination (2026-12-24)
+
+Clone checks for current and legacy desktop settings before download and
+again before publication. The desktop publishes its first preferences file
+with an exclusive hard link. A late collision leaves the completed replica
+and existing settings intact and reports the settings error.
+
+## D211 — Keep keyword recovery available after a failed reopen (2026-12-24)
+
+Show Copy and Discard on the reopen error screen while a keyword is pending.
+Close still requires an empty draft. A hidden conflict dialog may be closed
+with the failed session because saved conflict choices are durable.
+
+## D212 — Deduplicate additions after refreshing known assets (2026-12-24)
+
+An edited original and a copy can appear in either order in a scan. Defer
+new paths until existing in-scope hashes have been refreshed. Reopen each
+directory against its recorded identity and roll back on a mismatch.
+
+## D213 — Validate original paths before planning moves and renames (2026-12-24)
+
+Apply the original viewer's absolute path and raw byte checks to every moved
+asset and every asset beneath a renamed folder. Refuse ambiguous locations
+before creating the recovery journal or changing the filesystem.
+
+## D214 — Bind lazy browser reads to the displayed assets (2026-12-24)
+
+Verify each displayed UID and content hash in the same SQLite snapshot as
+the requested metadata or thumbnail. Drop stale results and refresh the page
+without retargeting an open menu or viewer.
+
+## D215 — Check folder scope before restoring a search (2026-12-24)
+
+A reused folder number can point at an unrelated source. Compare the source
+identity, folder path, parent and source ID when restoring the scope. Keep
+source label changes. Compare the whole row for legacy folders. Identical
+recreation at the same location remains indistinguishable without a folder UID.
+
+## D216 — Retain asset identity across case-only filename changes (2026-12-24)
+
+Match candidate filenames within their recorded parent using Unicode folding.
+Require matching canonical paths and recheck through the scan root. This
+keeps distinct directory entries separate even when they share an inode.
+Update adopts a confirmed spelling after a successful read. This does not
+repair existing duplicates or infer arbitrary renames.
+
+## D217 — Keep original and preview reads on the opened copy (2026-12-24)
+
+Two copies can share catalogue and asset IDs while referring to different
+files. Carry the opened file identity through deferred launch, read-only
+worker dispatch, preview navigation and retries. Check the displayed asset
+before looking up a reference for preview fetching.
+
+## D218 — Verify the serving catalogue at its current path (2026-12-24)
+
+An open SQLite connection can survive a move. Compare the serving file with
+the identity captured at open, including when reusing snapshot data and
+inside the upload transaction. Reject a different copy even if it has the
+same catalogue ID and generation. Retain the existing server alias policy.
+
+## D219 — Use one destination check for new catalogues (2026-12-24)
+
+Check the catalogue name and all associated sidecar, journal and settings
+names before creating a missing catalogue. Desktop New and Clone repeat
+the check before publication. Existing catalogues keep their normal open
+and recovery behaviour.
+
+## D220 — Resolve XMP fields by namespace (2026-12-24)
+
+Use the declared namespace URI and property name at the point of use.
+Apply declarations before reading attributes and restore outer bindings
+on close. Preserve conventional undeclared prefixes for partial packets.
+First ingest still seeds annotations once, so existing ratings stay intact.
+
+## D221 — Merge concurrent desktop connection changes (2026-12-24)
+
+Compare the draft with its previous saved values and the latest settings
+under a shared file lock. Retain independent edits, skip unchanged saves
+and flag conflicting changes for review. Keep session-only paths transient.
+Publish legacy settings migrations exclusively.
+
+## D222 — Keep opening checks specific to the chosen server (2026-12-24)
+
+Compare the resolver address with the previous URL before saving it.
+A changed address clears check-on-open even if applying the choices fails.
+
+## D223 — Preserve shared Open With and recent lists (2026-12-24)
+
+Re-read each list under its settings lock before applying a change. Match
+applications by their displayed name and path after a reorder. Reject stale
+edits or unreadable files. For recent catalogues, move the opened path to the
+front and enforce the existing size limit after merging.
+
+## D224 — Preserve signed modification times (2026-12-24)
+
+Import, Update and Refresh store the start of the containing Unix second,
+including negative timestamps. An unavailable or unrepresentable time
+leaves the asset time and grid thumbnail derivation marker NULL. A missing
+marker prevents reuse of an unverified thumbnail.
+
+## D225 — Separate functional and security reviews (2026-12-24)
+
+Keep `reviewer` and `codebase_reviewer` focused on functional behaviour, including
+crashes, data loss and recovery. Assign security review only on explicit user
+request to the existing `security_reviewer` (D132). For mixed requests, use
+separate passes so functional review can proceed independently.
+
+## D226 — Optional private HTTPS for NAS sync (2026-12-24)
+
+Keep D98 manual credentials and trusted-LAN HTTP compatible. An explicit
+Compose override selects automatic setup in `serve`, so the scratch image
+needs no shell, public CA service or extra process. Issue one certificate
+valid for 1,095 days for a single DNS name or IP. Discard the CA key after
+signing. Renew or change names by provisioning a fresh directory and
+redistributing the client files. Reuse complete identities and stop on
+partial or inconsistent state. A new desktop picker selects both client paths
+with the existing D99 consent rules. No schema or protocol change.
+
+## D227 — Calibrate three Linux preview comparisons (2026-12-24)
+
+The [Linux screenshots from run 51571037366](https://github.com/calligrumpy/iCatalog-app/actions/runs/51571037366)
+matched the reviewed layout and differed by at most 2/255 per RGB channel.
+Following D96, use the lowest reported YIQ thresholds with zero failing
+pixels for the unavailable preview in dark (3.0) and light (1.5) themes
+and for the dark removal dialog (1.0). Keep the baselines and all other
+comparisons unchanged.
+
+## D228 — Run hosted checks on demand and for releases (2026-12-24)
+
+Remove branch push triggers from UI and NAS. Retain PR checks and allow
+manual runs on the selected branch. Standalone manual runs on `main` can
+refresh dependency caches (D158). Keep self-hosted Mac smoke tests manual.
+
+GitHub omits draft creation events from Actions. **Create draft release**
+creates a fresh tag and draft, then calls the release workflow directly.
+Normal draft uploads wait for the hosted UI checks and Docker/Compose in
+addition to the existing package checks. Keep D133's manual build and
+explicit recovery paths. A GitHub `release.published` event runs the matrix
+for preprod (prerelease) and prod (stable) without uploading to the release.
+See [workflow triggers](development.md#github-actions-triggers-d228).
+
+## D229 — Set binary versions during draft creation (2026-12-24)
+
+[Draft run 1](https://github.com/calligrumpy/iCatalog-app/actions/runs/51610606584)
+stopped before tagging because both binaries still declared the prior alpha.
+Use the requested new tag to set both versions and update their lockfile
+entries. Push the version commit and new tag atomically to the selected
+branch and tag refs. Keep matching versions on their existing commit.
+Pass the resulting commit to the draft, builds and upload check because
+the dispatch SHA can precede the version commit. Existing tags, recovery
+and publication builds retain strict read-only version validation.
+
+## D230 — Recover Collection drafts absent from the server (2026-12-24)
+
+Use the verified download to identify a missing Collection by UID, even
+when the server accepted the edit before another writer removed it. A
+missing UID can also mean a new manual Collection failed to upload because
+a member disappeared. Describe the absence without assuming a deletion.
+
+Extend D151's backup and explicit server choice to these drafts. Preserve
+complete membership or Smart rules for manual recovery. Automatic recreation
+could undo a deliberate deletion or drop unavailable members. When both
+sides already lack the UID, no draft needs resolution. Keep server revision
+checks, tombstones, the HTTP protocol and the catalogue schema unchanged.
+See [conflict recovery](sync.md#conflict-policy-and-retries).
+
+## D231 — Convert between manual and Smart Collections (2026-12-24)
+
+Keep the Collection row, name and UID. Converting to Smart replaces manual
+membership with explicit rules. Converting to manual replaces the rules
+with every match in the local catalogue at conversion time. The current
+search, folder and page never restrict the result. An empty result is valid.
+Each conversion is one transaction. Converting back cannot recover a prior
+list or rule definition.
+
+The desktop shows the effect before dispatch and binds both actions to the
+displayed UID and revision. Freezing a match set also checks the catalogue
+generation because a change to asset metadata can change the matches without
+changing the Collection revision or count.
+
+Use the existing revision-checked Collection upload. Send frozen asset UIDs
+even if the server would now evaluate the rules differently. When the two
+kinds differ, resolve the entire membership or rule tree together and allow
+the name to be chosen separately. Require a fresh review of older choices
+that treated kind and membership separately. See [sync](sync.md#conflict-policy-and-retries).
+
+## D232. Require a real thumbnail for HEIC and AVIF stills
+
+The owner superseded D8 item 6. Import an image only when the grid can show
+real pixels. If neither the primary nor a linked thumbnail decodes, skip it.
+A failed replacement keeps the last good catalogue entry. Update rebuilds
+any grid labels from the interim development build.
+
+Use Heifer 1.11.0 with only its HEIC and AVIF features in `icatalog-media`.
+This extends the D8 pixel stack for these codecs. The existing JPEG encoder
+still produces the grid and stored previews. Keep D17's first-ingest XMP
+policy. Detect HEIF from the container and use Heifer to unpack compact
+`mini` boxes. Use source dimensions before rotation and apply container transforms
+once, falling back to EXIF when the container supplies no orientation.
+
+[Media support](media-support.md#heic-and-avif-stills) describes image choice
+and resource limits. The [dependency notices](../ATTRIBUTION.md) ship with
+the packages. No migration or protocol change is needed.
+
+## D233. Renew HEIC and AVIF renditions independently
+
+Use generator 4 for decoded `heic` and `avif` assets. Other formats keep
+generator 3. Base cache checks on the catalogue format so misleading file
+extensions do not affect renewal. Update and Refresh can recover missed
+EXIF fields and replace old thumbnails. Generate Previews remains explicit.
+
+Validate local image inputs including alpha masks, grid tiles and HEVC
+prediction references. Composite transparent samples over white before
+averaging them. For large tiled images, carry a row of sums between decoded
+strips to stay within the D232 limits. See [media support](media-support.md#heic-and-avif-stills).
+
+## D234. Use one SVG for the desktop icon and Home
+
+Keep the editable VectorCraft document and its outlined SVG export together in
+[`packaging/icons/`](../packaging/icons/). The SVG determines the appearance
+on every platform. Home renders it at the display scale beside the iCatalog
+heading. Linux installs the SVG directly. Keep the generated ICNS, Dock PNG and
+ICO under version control so ordinary builds need no artwork conversion tools.
+See [updating the icon](development.md#updating-the-desktop-icon-d234).
+
+## D235. Build desktop icons from the SVG automatically
+
+Supersede D234's checked-in derivatives. Keep the VectorCraft document for
+editing and use its outlined SVG export as the only build input for artwork.
+Cargo tracks that export. The UI build script and release helper share the
+Rust renderers in `icatalog-media`. Release packaging checks the build's copy
+of the SVG before using generated macOS and Windows icons. Linux uses the
+SVG directly. See [updating the icon](development.md#updating-the-desktop-icon-d234).
+
+## D236. Keep release artwork with the executable and its tag
+
+The SVG is application source even though it lives under `packaging/`.
+Preserve the tagged artwork when overlaying updated release tooling. Check
+the SVG embedded in the desktop binary before staging icons and record the
+binary's SHA-256 so a later replacement cannot reuse those checks.
+
+Write the ten ICNS slots in Rust. Apple's PNG conversion can lose colour
+at translucent edges in the small non-Retina slots. Encode those two slots
+as premultiplied ARGB and verify the decoded samples in that representation.
+Unpack with `iconutil` in a fresh directory and check only the expected files.
+
+## D237. Read saved InDesign page previews
+
+D105 deferred InDesign because the pinned Craft API offered conversion to
+IDML without a standalone preview reader. The [upstream interface checked
+on 2026-12-27](https://github.com/storytold/craft-libs/blob/43988d84095148f23f906af9cfa87cddb55e3675/crates/indd/src/lib.rs)
+still has that boundary. Keep the pin and read the current document XMP
+object directly using Adobe's documented layout, Craft XML and the existing
+JPEG decoder. The workspace already resolves `base64` 0.22.1.
+
+Craft's [`Preview` type](https://github.com/storytold/indd-utils/blob/7f3060e5bce78d21ea70e0d5eacb96edce15dfbe/src/lib.rs#L169-L196)
+holds placed graphics. The underlying library exposes the
+[raw XMP packet](https://github.com/storytold/indd-utils/blob/7f3060e5bce78d21ea70e0d5eacb96edce15dfbe/src/container.rs#L134-L143)
+through `Container::xmp`. The Craft wrapper does not expose that method.
+Reading the packet still leaves page selection and JPEG extraction to the caller.
+
+Use one saved image per document or template through the shared media path.
+Skip files without a usable preview and preserve previous catalogue data
+on failed updates. Avoid copying potentially many page images into raw
+metadata. No document conversion, page renderer or schema change is required.
+See [InDesign coverage and limits](media-support.md#indesign-documents-and-templates).
+
+## D238. Check documented extensions against file discovery
+
+Keep the extension lists in `icatalog-media` alongside the lookup functions
+used by Import and Update. A unit test compares those lists with the
+[media guide](media-support.md) and checks that the importer still rejects
+the unsupported examples. Recognition includes files such as EffectCraft
+projects that can be identified but have no usable preview. Format-specific
+tests cover actual decoding.

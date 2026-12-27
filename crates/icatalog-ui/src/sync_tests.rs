@@ -265,16 +265,8 @@ fn opted_in_open_check_prompts_once_and_browse_choice_is_read_only() {
             .click();
         settle(&mut h);
         h.get_by_label("Sync now").click();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            h.run_steps(2);
-            if h.state().worker.is_none() {
-                break;
-            }
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert!(h.state().replica);
+        settle(&mut h);
+        assert!(h.state().replica, "{}", h.state().status);
     }
     let server_ctx = Context::open(fixture.dir.path().join("startup-server.sqlite")).unwrap();
     server_ctx
@@ -294,23 +286,9 @@ fn opted_in_open_check_prompts_once_and_browse_choice_is_read_only() {
     )
     .unwrap();
     let mut h = fixture.harness([800.0, 600.0]);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        h.run_steps(2);
-        if h.state().sync_decision.is_some()
-            || (!h.state().opening_check
-                && !h.state().opening_recovery
-                && !h.state().opening_check_pending
-                && h.state().worker.is_none())
-        {
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    assert!(h.state().sync_decision.is_some());
+    settle(&mut h);
+    assert!(h.state().sync_decision.is_some(), "{}", h.state().status);
     assert!(h.state().sync_read_only);
-    h.run_steps(2);
     assert!(h
         .get_by_label("Server changes are available")
         .rect()
@@ -353,6 +331,96 @@ fn dismissing_opening_consent_with_escape_keeps_catalogue_read_only() {
     assert!(!h.state().can_edit_catalogue());
 }
 
+fn choose_client_folder(h: &mut Harness<'_, App>, answer: craft_dialogs::Answer) {
+    let ctx = h.ctx.clone();
+    h.state_mut().pickers.override_answer(&ctx, answer);
+    h.get_by_label("Choose client folder…").click_accesskit();
+    settle(h);
+    assert!(!h.state().pickers.pending());
+    assert!(h.state().worker.is_none());
+}
+
+fn client_folder(fixture: &Fixture) -> (PathBuf, PathBuf, PathBuf) {
+    let folder = fixture.dir.path().join("client");
+    std::fs::create_dir(&folder).unwrap();
+    let token = folder.join("sync.token");
+    let ca = folder.join("ca.pem");
+    std::fs::write(&token, "synthetic-token").unwrap();
+    std::fs::write(&ca, "synthetic-ca").unwrap();
+    (folder, token, ca)
+}
+
+#[test]
+fn connect_and_sync_select_both_client_files_or_keep_the_previous_draft() {
+    use craft_dialogs::Answer;
+
+    let fixture = Fixture::new();
+    let (folder, token, ca) = client_folder(&fixture);
+    let incomplete = fixture.dir.path().join("incomplete");
+    std::fs::create_dir(&incomplete).unwrap();
+    std::fs::write(incomplete.join("sync.token"), "different-token").unwrap();
+    for clone in [true, false] {
+        let mut h = fixture.harness([800.0, 600.0]);
+        h.state_mut().open_sync_dialog(clone);
+        settle(&mut h);
+        h.get_by_label("Server address")
+            .type_text("https://nas:8443");
+        settle(&mut h);
+        h.get_by_label("Security settings").click();
+        settle(&mut h);
+        choose_client_folder(&mut h, Answer::Paths(vec![folder.clone()]));
+        assert!(h.state().sync_dialog.as_ref().unwrap().error.is_none());
+        choose_client_folder(&mut h, Answer::Cancelled);
+        choose_client_folder(&mut h, Answer::Paths(vec![incomplete.clone()]));
+        let dialog = h.state().sync_dialog.as_ref().unwrap();
+        assert!(dialog.error.as_ref().unwrap().contains("ca.pem"));
+        assert_eq!(dialog.token_file.as_ref(), Some(&token));
+        assert_eq!(dialog.ca_file.as_ref(), Some(&ca));
+        assert!(!dialog.remember_security_files);
+        assert_eq!(dialog.url, "https://nas:8443");
+        assert!(h.state().sync_preferences.token_file.is_none());
+        choose_client_folder(&mut h, Answer::Paths(vec![folder.clone()]));
+        assert!(h.state().sync_dialog.as_ref().unwrap().error.is_none());
+        h.get_by_label("Server address").click();
+        settle(&mut h);
+        h.get_by_label("Server address").type_text(".changed");
+        settle(&mut h);
+        let dialog = h.state().sync_dialog.as_ref().unwrap();
+        assert!(dialog.token_file.is_none() && dialog.ca_file.is_none());
+    }
+}
+
+#[test]
+fn settings_client_folder_stays_session_only_without_consent() {
+    use craft_dialogs::Answer;
+
+    let fixture = Fixture::new();
+    let (folder, token, ca) = client_folder(&fixture);
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().open_connection_settings();
+    settle(&mut h);
+    h.get_by_label("Server address")
+        .type_text("https://nas:8443");
+    settle(&mut h);
+    choose_client_folder(&mut h, Answer::Paths(vec![folder.clone()]));
+    choose_client_folder(&mut h, Answer::Paths(vec![fixture.dir.path().into()]));
+    let dialog = h.state().settings_dialog.as_ref().unwrap();
+    assert!(dialog.error.as_ref().unwrap().contains("ca.pem"));
+    assert_eq!(dialog.token_file.as_ref(), Some(&token));
+    assert_eq!(dialog.ca_file.as_ref(), Some(&ca));
+    assert!(!dialog.remember_security_files);
+    assert!(h.state().sync_preferences.token_file.is_none());
+    choose_client_folder(&mut h, Answer::Paths(vec![folder]));
+    h.get_by_label("Save connection settings").click_accesskit();
+    settle(&mut h);
+    assert!(h.state().settings_dialog.as_ref().unwrap().saved);
+    let session = &h.state().sync_preferences;
+    assert_eq!(session.token_file.as_deref(), token.to_str());
+    assert_eq!(session.ca_file.as_deref(), ca.to_str());
+    let saved = sync_ui::load_preferences(&fixture.path(), &catalogue_id(&fixture.path())).unwrap();
+    assert!(saved.token_file.is_none() && saved.ca_file.is_none());
+}
+
 #[test]
 fn remembered_security_paths_are_opt_in_and_restore_without_storing_contents() {
     let fixture = Fixture::new();
@@ -364,6 +432,10 @@ fn remembered_security_paths_are_opt_in_and_restore_without_storing_contents() {
         settle(&mut h);
         let token = fixture.dir.path().join("security/token.txt");
         let ca = fixture.dir.path().join("security/ca.pem");
+        let marker = "synthetic-settings-check-token-0123456789abcdef";
+        std::fs::create_dir_all(fixture.dir.path().join("security")).unwrap();
+        std::fs::write(&token, marker).unwrap();
+        assert_eq!(std::fs::read_to_string(&token).unwrap(), marker);
         {
             let dialog = h.state_mut().settings_dialog.as_mut().unwrap();
             dialog.token_file = Some(token.clone());
@@ -407,9 +479,77 @@ fn remembered_security_paths_are_opt_in_and_restore_without_storing_contents() {
             PathBuf::from(name)
         })
         .unwrap();
-        assert!(!stored.contains("credential contents"));
+        assert!(!stored.contains(marker));
+        assert_eq!(std::fs::read_to_string(&token).unwrap(), marker);
         h.get_by_label("Cancel").click();
         settle(&mut h);
+    }
+}
+
+#[test]
+fn repeated_settings_saves_preserve_synthetic_tokens_and_follow_path_opt_in() {
+    let fixture = Fixture::new();
+    let security = fixture.dir.path().join("security");
+    std::fs::create_dir(&security).unwrap();
+    let mut name = fixture.path().as_os_str().to_os_string();
+    name.push(".sync.toml");
+    let settings = PathBuf::from(name);
+    let id = catalogue_id(&fixture.path());
+    let mut files = Vec::new();
+    for round in 0..40 {
+        let remember = round % 2 == 0;
+        let (theme, scale) = if round % 4 < 2 {
+            (egui::Theme::Dark, 1.0)
+        } else {
+            (egui::Theme::Light, 2.0)
+        };
+        let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
+        h.state_mut().open_settings();
+        settle(&mut h);
+        h.get_by_label("Sync — current catalogue").click();
+        settle(&mut h);
+        let token = security.join(format!("choice-{round}.txt"));
+        let length = match (round / 4) % 3 {
+            0 => 32,
+            1 => 128,
+            _ => 4096,
+        };
+        let marker = format!("synthetic-only-{round:02}");
+        let value = format!("{marker}{}", "x".repeat(length - marker.len()));
+        std::fs::write(&token, &value).unwrap();
+        files.push((token.clone(), value));
+        {
+            let draft = h.state_mut().settings_dialog.as_mut().unwrap();
+            draft.url = "https://catalogue.example".into();
+            draft.token_file = Some(token.clone());
+            draft.remember_security_files = remember;
+        }
+        settle(&mut h);
+        h.get_by_label("Save connection settings").click_accesskit();
+        settle(&mut h);
+        assert!(h.state().settings_dialog.as_ref().unwrap().saved);
+        h.get_by_label("Close").click();
+        settle(&mut h);
+        h.state_mut().open_sync_dialog(false);
+        settle(&mut h);
+        let current = h.state().sync_dialog.as_ref().unwrap();
+        assert_eq!(current.token_file.as_ref(), Some(&token));
+        assert_eq!(current.remember_security_files, remember);
+        let saved = sync_ui::load_preferences(&fixture.path(), &id).unwrap();
+        assert_eq!(saved.remember_security_files, remember);
+        assert_eq!(
+            saved.token_file.as_deref(),
+            remember.then(|| token.to_str().unwrap())
+        );
+        let stored = std::fs::read_to_string(&settings).unwrap();
+        assert!(!stored.contains("synthetic-only-"));
+        for (path, original) in &files {
+            assert_eq!(&std::fs::read_to_string(path).unwrap(), original);
+            assert_eq!(
+                stored.contains(path.file_name().unwrap().to_str().unwrap()),
+                remember && path == &token
+            );
+        }
     }
 }
 
@@ -427,15 +567,20 @@ fn changing_sync_draft_address_clears_credentials_without_changing_saved_prefere
     };
     sync_ui::save_preferences(&fixture.path(), &old).unwrap();
     let mut h = fixture.harness([800.0, 600.0]);
+    // Check on open starts a worker. Sync cannot open until that worker finishes.
+    settle(&mut h);
     h.state_mut().open_sync_dialog(false);
     settle(&mut h);
-    assert!(h.state().sync_dialog.as_ref().unwrap().token_file.is_some());
+    let dialog = h.state().sync_dialog.as_ref().unwrap();
+    assert_eq!(dialog.url, old.url);
+    assert!(dialog.token_file.is_some() && dialog.ca_file.is_some());
+    assert!(dialog.remember_security_files);
     h.get_by_label("Server address").type_text(" ");
     settle(&mut h);
     let dialog = h.state().sync_dialog.as_ref().unwrap();
     assert!(dialog.token_file.is_none() && dialog.ca_file.is_none());
     assert!(!dialog.remember_security_files);
-    assert!(h.state().sync_preferences.check_on_open);
+    assert_eq!(h.state().sync_preferences, old);
     assert_eq!(
         sync_ui::load_preferences(&fixture.path(), &id).unwrap(),
         old
@@ -470,7 +615,7 @@ fn conflict_resolver_exposes_field_choices_and_combines_only_list_values() {
                     field: "label".into(),
                     value: icatalog_engine::SyncValue::Integer(2),
                 }],
-                deleted_asset_draft: None,
+                absent_server_draft: None,
             }],
             session_id: Some("session-1".into()),
             total_conflicts: 30,
@@ -517,7 +662,7 @@ fn conflict_resolver_exposes_field_choices_and_combines_only_list_values() {
                         display_name: "Blue.bmp".into(),
                         fields: vec![],
                         shared: vec![],
-                        deleted_asset_draft: None,
+                        absent_server_draft: None,
                     }],
                     applied: false,
                     recovery_backup: None,
@@ -554,7 +699,7 @@ fn collection_deletion_conflict_names_the_two_outcomes() {
                 choice: None,
             }],
             shared: vec![],
-            deleted_asset_draft: None,
+            absent_server_draft: None,
         }],
         session_id: Some("session-1".into()),
         total_conflicts: 1,
@@ -595,7 +740,7 @@ fn successful_resolution_clears_page_and_restores_editing() {
         display_name: "Red.bmp".into(),
         fields: vec![],
         shared: vec![],
-        deleted_asset_draft: None,
+        absent_server_draft: None,
     }];
     h.state_mut().sync_job = Some(sync_ui::SyncJob {
         path: fixture.path(),
@@ -640,7 +785,7 @@ fn ordinary_sync_after_applied_recovery_clears_cached_conflicts() {
         display_name: "Red.bmp".into(),
         fields: vec![],
         shared: vec![],
-        deleted_asset_draft: None,
+        absent_server_draft: None,
     }];
     h.state_mut().sync_job = Some(sync_ui::SyncJob {
         path: fixture.path(),
@@ -674,7 +819,7 @@ fn reopening_conflicts_reloads_saved_page_before_apply() {
         display_name: "Red.bmp".into(),
         fields: vec![],
         shared: vec![],
-        deleted_asset_draft: None,
+        absent_server_draft: None,
     }];
     h.state_mut().recovery_page = 1;
     h.state_mut().recovery_total_conflicts = 26;
@@ -719,6 +864,16 @@ fn completed_sync_reports_an_error_if_its_catalogue_disappears_before_reopen() {
     h.get_by_label("Close").click();
     settle(&mut h);
 
+    h.get(By::new().label("Red.bmp").role(egui::Role::Button))
+        .click();
+    settle(&mut h);
+    h.get_by_label("Add keyword").scroll_to_me();
+    settle(&mut h);
+    h.get_by_label("Add keyword").click();
+    h.get_by_label("Add keyword")
+        .type_text("unfinished keyword");
+    settle(&mut h);
+    assert_eq!(h.state().keyword_input, "unfinished keyword");
     let blocker = Context::open(&client).unwrap();
     blocker
         .catalog()
@@ -754,6 +909,25 @@ fn completed_sync_reports_an_error_if_its_catalogue_disappears_before_reopen() {
     let dialog = h.state().sync_dialog.as_ref().unwrap();
     assert!(dialog.result.is_none());
     assert!(dialog.error.as_ref().unwrap().contains("Cannot reopen"));
+
+    settle(&mut h);
+    h.get_by_label("Cancel").click();
+    settle(&mut h);
+    h.get_by_label("Close catalogue").click();
+    settle(&mut h);
+    assert_eq!(h.state().keyword_input, "unfinished keyword");
+    assert!(!h.state().close_catalogue_requested);
+    assert!(
+        h.query_by_label("Copy keyword").is_some() && h.query_by_label("Discard draft").is_some(),
+        "{}",
+        h.state().status
+    );
+    h.get_by_label("Discard draft").click();
+    settle(&mut h);
+    h.get_by_label("Close catalogue").click();
+    settle(&mut h);
+    assert!(h.state().keyword_input.is_empty());
+    assert!(h.state().close_catalogue_requested);
 }
 
 #[test]
@@ -1163,6 +1337,110 @@ fn deleted_asset_conflict_can_be_reopened_and_accepted() {
 }
 
 #[test]
+fn server_deleted_collection_keeps_the_draft_and_leaves_a_replacement_untouched() {
+    check_absent_collection(true, egui::Theme::Dark, 1.0);
+}
+
+#[test]
+fn offline_collection_with_a_removed_member_keeps_its_draft() {
+    check_absent_collection(false, egui::Theme::Light, 1.5);
+}
+
+fn check_absent_collection(existing: bool, theme: egui::Theme, scale: f32) {
+    let fixture = Fixture::new();
+    let canonical = Context::open_existing(fixture.path()).unwrap();
+    let server_id = existing.then(|| canonical.catalog().insert_collection("Album").unwrap());
+    let url = server(fixture.path());
+    let mut h = fixture.harness_with_display([800.0, 600.0], scale, theme);
+    connect(
+        &mut h,
+        &url,
+        fixture.dir.path().join("absent-collection.sqlite"),
+    );
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    let local = h.state().ctx.catalog();
+    let id = if let Some(id) = server_id {
+        local.rename_collection(id, "Offline album").unwrap();
+        canonical.catalog().delete_collection(id).unwrap();
+        id
+    } else {
+        canonical.catalog().delete_asset(1).unwrap();
+        local.insert_collection("Offline album").unwrap()
+    };
+    local.add_to_collection(id, 1).unwrap();
+    assert_eq!(
+        canonical
+            .catalog()
+            .insert_collection("Replacement")
+            .unwrap(),
+        id
+    );
+
+    sync_now(&mut h);
+    let backup_path = h
+        .state()
+        .conflict_dialog
+        .as_ref()
+        .unwrap()
+        .recovery_backup
+        .clone()
+        .unwrap();
+    assert!(h
+        .get_by_label("Your saved Collection in the recovery backup")
+        .rect()
+        .is_positive());
+    for value in ["Offline album", "manual", "red"] {
+        assert!(h.get_by_label(value).rect().is_positive());
+    }
+    assert!(h
+        .query_by_label("Delete Collection and server changes")
+        .is_none());
+    assert!(h.query_by_label("Keep server Collection").is_none());
+    assert!(h
+        .get_by_label("Apply choices and sync")
+        .accesskit_node()
+        .is_disabled());
+    h.get_by_label("Accept server absence").focus();
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    h.get_by_label("Resolve later").click();
+    settle(&mut h);
+    assert!(h.state().conflict_dialog.is_none());
+    assert!(!h.state().can_edit_catalogue());
+    h.state_mut().show_conflict_resolution();
+    settle(&mut h);
+    assert!(!h
+        .get_by_label("Apply choices and sync")
+        .accesskit_node()
+        .is_disabled());
+    h.get_by_label("Apply choices and sync").focus();
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+
+    assert!(h.state().conflict_dialog.is_none(), "{}", h.state().status);
+    assert!(
+        h.state().can_edit_catalogue(),
+        "{:?} {}",
+        h.state().catalogue_access_state(),
+        h.state().status
+    );
+    for catalog in [canonical.catalog(), h.state().ctx.catalog()] {
+        assert_eq!(catalog.all_collections().unwrap().len(), 1);
+        assert_eq!(catalog.collection(id).unwrap().unwrap().name, "Replacement");
+        assert!(catalog.collection_assets(id).unwrap().is_empty());
+    }
+    let backup = Context::open_read_only(backup_path).unwrap();
+    assert_eq!(
+        backup.catalog().collection(id).unwrap().unwrap().name,
+        "Offline album"
+    );
+    assert_eq!(backup.catalog().collection_assets(id).unwrap(), vec![1]);
+}
+
+#[test]
 fn sync_dialog_cancel_validation_and_modal_guards_preserve_the_session() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([800.0, 600.0]);
@@ -1221,6 +1499,10 @@ fn pending_sync_disables_controls_and_blocks_escape_and_other_commands() {
     settle(&mut h);
     h.get_by_label("Sync now").click();
     h.run_steps(3);
+    assert!(h
+        .get_by_label("Choose client folder…")
+        .accesskit_node()
+        .is_disabled());
     assert!(h
         .get_by_label("Choose token file…")
         .accesskit_node()
@@ -1566,6 +1848,48 @@ fn security_files_reach_clone_and_sync_workers_without_saving_credentials() {
 }
 
 #[test]
+fn conflict_apply_requires_review_of_concurrently_changed_files() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    let token = fixture.dir.path().join("session-token.txt");
+    let ca = fixture.dir.path().join("session-ca.pem");
+    let prefs = &mut h.state_mut().sync_preferences;
+    prefs.url = "https://127.0.0.1:1".into();
+    prefs.remember_security_files = true;
+    prefs.token_file = Some(token.to_str().unwrap().into());
+    prefs.ca_file = Some(ca.to_str().unwrap().into());
+    sync_ui::save_preferences(&fixture.path(), prefs).unwrap();
+    let mut newer = prefs.clone();
+    let replacement = fixture.dir.path().join("new-ca.pem");
+    newer.ca_file = Some(replacement.to_str().unwrap().into());
+    sync_ui::save_preferences(&fixture.path(), &newer).unwrap();
+    h.state_mut().conflict_dialog = Some(sync_ui::ConflictDialog {
+        conflicts: vec![],
+        session_id: Some("synthetic-missing-session".into()),
+        total_conflicts: 0,
+        page: 0,
+        page_size: 25,
+        selected_conflict: 0,
+        all_choices_made: true,
+        error: None,
+        recovery_backup: None,
+        url: "https://127.0.0.1:1".into(),
+        token_file: Some(token.clone()),
+        ca_file: Some(ca.clone()),
+        remember_security_files: true,
+    });
+    settle(&mut h);
+    h.get_by_label("Apply choices and sync").click();
+    settle(&mut h);
+
+    let dialog = h.state().conflict_dialog.as_ref().unwrap();
+    assert_eq!(dialog.ca_file.as_ref(), Some(&replacement));
+    assert!(dialog.error.as_deref().unwrap().contains("Review them"));
+    assert!(h.state().worker.is_none());
+    assert!(h.state().sync_job.is_none());
+}
+
+#[test]
 fn conflict_apply_preserves_session_security_paths_without_persisting_them() {
     let fixture = Fixture::new();
     let mut h = fixture.harness([800.0, 600.0]);
@@ -1629,4 +1953,314 @@ fn conflict_address_change_clears_security_files() {
     assert!(dialog.token_file.is_none(), "url: {}", dialog.url);
     assert!(dialog.ca_file.is_none());
     assert!(!dialog.remember_security_files);
+}
+
+#[test]
+fn manual_sync_requires_the_reviewed_replica() {
+    for replace_file in [false, true] {
+        if replace_file && !cfg!(unix) {
+            continue;
+        }
+        let fixture = Fixture::new();
+        let url = server(fixture.path());
+        let mut h = fixture.harness([1100.0, 720.0]);
+        let client = fixture.dir.path().join("client.sqlite");
+        connect(&mut h, &url, client.clone());
+        h.get_by_label("Close").click();
+        settle(&mut h);
+        menu(&mut h, "Sync…");
+        if replace_file {
+            let other = fixture.dir.path().join("standalone.sqlite");
+            std::fs::copy(fixture.path(), &other).unwrap();
+            std::fs::rename(other, &client).unwrap();
+        } else {
+            Context::open_existing(&client)
+                .unwrap()
+                .catalog()
+                .connection()
+                .execute("DELETE FROM replica_base", [])
+                .unwrap();
+        }
+        dispatch_guarded(
+            &mut Context::open_existing(&client).unwrap(),
+            "edit",
+            &edit_params(1, "rating", "4"),
+        )
+        .unwrap();
+        assert!(h
+            .query_by_label("Use server state and preserve my current catalogue in a backup")
+            .is_none());
+        h.get_by_label("Sync now").click();
+        settle(&mut h);
+        let after = Context::open_existing(&client).unwrap();
+        assert!(!after.catalog().is_replica().unwrap());
+        assert_eq!(after.catalog().annotation(1).unwrap().unwrap().rating, 4);
+        let server = Context::open_existing(fixture.path()).unwrap();
+        assert!(server.catalog().annotation(1).unwrap().is_none());
+        let error = h
+            .state()
+            .sync_dialog
+            .as_ref()
+            .unwrap()
+            .error
+            .as_deref()
+            .unwrap();
+        assert!(
+            error.contains(if replace_file {
+                "changed at this path"
+            } else {
+                "requires an established replica"
+            }),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn conflict_apply_does_not_select_a_reused_collection_id() {
+    let fixture = Fixture::new();
+    let mut canonical = Context::open_existing(fixture.path()).unwrap();
+    let id = canonical.catalog().insert_collection("Album").unwrap();
+    canonical.catalog().add_to_collection(id, 1).unwrap();
+    let url = server(fixture.path());
+    let mut h = fixture.harness([1100.0, 720.0]);
+    connect(&mut h, &url, fixture.dir.path().join("client.sqlite"));
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    h.state_mut().folder_sel = FolderSelection::Collections(vec![id]);
+    h.state_mut()
+        .run_command("edit", &edit_params(1, "rating", "4"));
+    settle(&mut h);
+    dispatch_guarded(&mut canonical, "edit", &edit_params(1, "rating", "5")).unwrap();
+    sync_now(&mut h);
+    h.get_by_label("Keep server version for rating").focus();
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().folder_sel, FolderSelection::Collections(vec![id]));
+    canonical.catalog().delete_collection(id).unwrap();
+    assert_eq!(
+        canonical
+            .catalog()
+            .insert_collection("Replacement")
+            .unwrap(),
+        id
+    );
+    h.get_by_label("Apply choices and sync").click();
+    settle(&mut h);
+    assert!(h.state().conflict_dialog.is_none(), "{}", h.state().status);
+    assert_eq!(
+        h.state()
+            .ctx
+            .catalog()
+            .collection(id)
+            .unwrap()
+            .unwrap()
+            .name,
+        "Replacement"
+    );
+    assert_eq!(h.state().folder_sel, FolderSelection::All);
+}
+
+#[test]
+fn sync_uses_the_displayed_collection_after_local_id_reuse() {
+    let fixture = Fixture::new();
+    let canonical = Context::open_existing(fixture.path()).unwrap();
+    let id = canonical.catalog().insert_collection("Album").unwrap();
+    let url = server(fixture.path());
+    let mut h = fixture.harness([1100.0, 720.0]);
+    let client = fixture.dir.path().join("client.sqlite");
+    connect(&mut h, &url, client.clone());
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    h.state_mut().folder_sel = FolderSelection::Collections(vec![id]);
+    menu(&mut h, "Sync…");
+    let other = Context::open_existing(&client).unwrap();
+    other.catalog().delete_collection(id).unwrap();
+    assert_eq!(
+        other.catalog().insert_collection("Replacement").unwrap(),
+        id
+    );
+    drop(other);
+    h.get_by_label("Sync now").click();
+    settle(&mut h);
+    assert!(canonical
+        .catalog()
+        .all_collections()
+        .unwrap()
+        .iter()
+        .any(|c| c.name == "Replacement"));
+    assert_eq!(h.state().folder_sel, FolderSelection::All);
+}
+
+#[test]
+fn conflict_apply_does_not_edit_an_untracked_catalogue() {
+    let fixture = Fixture::new();
+    let mut canonical = Context::open_existing(fixture.path()).unwrap();
+    let url = server(fixture.path());
+    let mut h = fixture.harness([1100.0, 720.0]);
+    connect(&mut h, &url, fixture.dir.path().join("client.sqlite"));
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    h.state_mut()
+        .run_command("edit", &edit_params(1, "rating", "4"));
+    settle(&mut h);
+    dispatch_guarded(&mut canonical, "edit", &edit_params(1, "rating", "5")).unwrap();
+    sync_now(&mut h);
+    h.get_by_label("Keep your saved edits for rating").focus();
+    settle(&mut h);
+    h.key_press(egui::Key::Enter);
+    settle(&mut h);
+
+    let other = Context::open_existing(&h.state().path).unwrap();
+    other
+        .catalog()
+        .connection()
+        .execute("DELETE FROM replica_base", [])
+        .unwrap();
+    drop(other);
+    h.get_by_label("Apply choices and sync").click();
+    settle(&mut h);
+    assert!(h
+        .state()
+        .conflict_dialog
+        .as_ref()
+        .unwrap()
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("baseline changed"));
+    assert_eq!(
+        h.state()
+            .ctx
+            .catalog()
+            .annotation(1)
+            .unwrap()
+            .unwrap()
+            .rating,
+        5
+    );
+    assert_eq!(
+        canonical.catalog().annotation(1).unwrap().unwrap().rating,
+        5
+    );
+}
+
+#[test]
+fn clone_with_existing_preferences() {
+    let fixture = Fixture::new();
+    let url = server(fixture.path());
+    let dest = fixture.dir.path().join("client.sqlite");
+    let sidecar = dest.with_added_extension("sync.toml");
+    let original = "version = 1\ncatalogue_id = 'previous'\nurl = 'http://127.0.0.1:5'\ncheck_on_open = false\n";
+    std::fs::write(&sidecar, original).unwrap();
+    let mut h = fixture.harness([1100.0, 720.0]);
+    connect(&mut h, &url, dest.clone());
+    assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), original);
+    assert!(!dest.exists());
+}
+
+#[test]
+fn sync_keeps_newer_settings() {
+    let fixture = Fixture::new();
+    let url = server(fixture.path());
+    let path = fixture.dir.path().join("client.sqlite");
+    let mut h = fixture.harness([1100.0, 720.0]);
+    connect(&mut h, &url, path.clone());
+    h.get_by_label("Close").click();
+    settle(&mut h);
+    let id = catalogue_id(&path);
+    let mut newer = sync_ui::load_preferences(&path, &id).unwrap();
+    assert!(!newer.check_on_open);
+    newer.check_on_open = true;
+    sync_ui::save_preferences(&path, &newer).unwrap();
+    sync_now(&mut h);
+    assert_eq!(sync_ui::load_preferences(&path, &id).unwrap(), newer);
+}
+
+#[test]
+fn conflict_server_changed() {
+    let fixture = Fixture::new();
+    let mut h = fixture.harness([800.0, 600.0]);
+    h.state_mut().sync_preferences.url = "http://127.0.0.1:2".into();
+    h.state_mut().sync_preferences.check_on_open = true;
+    sync_ui::save_preferences(&fixture.path(), &h.state().sync_preferences).unwrap();
+    h.state_mut().conflict_dialog = Some(sync_ui::ConflictDialog {
+        conflicts: vec![],
+        session_id: Some("synthetic-missing-session".into()),
+        total_conflicts: 0,
+        page: 0,
+        page_size: 25,
+        selected_conflict: 0,
+        all_choices_made: true,
+        error: None,
+        recovery_backup: None,
+        url: "http://127.0.0.1:1".into(),
+        token_file: None,
+        ca_file: None,
+        remember_security_files: false,
+    });
+    settle(&mut h);
+    h.get_by_label("Apply choices and sync").click();
+    settle(&mut h);
+    let stored =
+        sync_ui::load_preferences(&fixture.path(), &catalogue_id(&fixture.path())).unwrap();
+    assert_eq!(stored.url, "http://127.0.0.1:1");
+    assert!(!stored.check_on_open);
+}
+
+#[test]
+fn conversion_conflicts_offer_complete_rules_or_membership() {
+    for local_smart in [false, true] {
+        let fixture = Fixture::new();
+        let mut server_ctx = Context::open_existing(fixture.path()).unwrap();
+        let id = server_ctx.catalog().insert_collection("Trip").unwrap();
+        let url = server(fixture.path());
+        let mut h = fixture.harness([800.0, 600.0]);
+        connect(&mut h, &url, fixture.dir.path().join("conversion.sqlite"));
+        h.get_by_label("Close").click();
+        settle(&mut h);
+        let mut convert = Params::new();
+        convert
+            .set("action", "convert-smart")
+            .set("id", id.to_string())
+            .set("min-rating", "4");
+        let mut add = Params::new();
+        add.set("action", "add")
+            .set("id", id.to_string())
+            .set("asset", "1");
+        let (local, remote) = if local_smart {
+            (&convert, &add)
+        } else {
+            (&add, &convert)
+        };
+        h.state_mut().run_command("collection", local);
+        settle(&mut h);
+        dispatch_guarded(&mut server_ctx, "collection", remote).unwrap();
+        sync_now(&mut h);
+        let (local_label, server_label) = if local_smart {
+            ("Keep your Smart rules", "Keep server manual membership")
+        } else {
+            ("Keep your manual membership", "Keep server Smart rules")
+        };
+        assert!(h.get_by_label(server_label).rect().is_positive());
+        assert!(h.query_by_label("Combine both lists for type").is_none());
+        assert!(h.query_by_label("Combine both lists for members").is_none());
+        h.get_by_label(local_label).focus();
+        settle(&mut h);
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        h.get_by_label("Apply choices and sync").focus();
+        settle(&mut h);
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        assert!(h.state().conflict_dialog.is_none(), "{}", h.state().status);
+        for catalog in [server_ctx.catalog(), h.state().ctx.catalog()] {
+            assert_eq!(catalog.smart_rules(id).unwrap().is_some(), local_smart);
+            assert_eq!(
+                catalog.collection_assets(id).unwrap(),
+                if local_smart { vec![] } else { vec![1] }
+            );
+        }
+    }
 }

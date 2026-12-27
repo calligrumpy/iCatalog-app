@@ -1,6 +1,7 @@
 //! Preview storage shared by engine commands and pull-only sync.
 use crate::{EngineError, Result};
 use icatalog_catalog::{valid_preview_hash, Catalog, MAX_PREVIEW_BYTES};
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -100,53 +101,109 @@ pub fn read_recoverable(c: &Catalog, path: &Path, hash: &str) -> Result<Option<V
         other => other,
     }
 }
-fn write_external(c: &Catalog, path: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
+
+/// Compare parent directories so an aliased original is protected even
+/// when the file itself is currently missing.
+fn check_originals(
+    c: &Catalog,
+    dir: &Path,
+    name: &str,
+    names: Option<&HashSet<String>>,
+) -> Result<()> {
+    let resolved = std::fs::canonicalize(dir)?;
+    let occupied = |path: &str| {
+        EngineError::Unsupported(format!(
+            "preview destination is a catalogued original: {path}. Move the catalogue or use embedded previews."
+        ))
+    };
+    for candidate in [dir.join(name), resolved.join(name)] {
+        if let Some(path) = candidate.to_str() {
+            if c.asset_by_path(path)?.is_some() {
+                return Err(occupied(path));
+            }
+        }
+    }
+    if names.is_some_and(|names| !names.contains(name)) {
+        return Ok(());
+    }
+    let mut after = None;
+    loop {
+        let candidates = c.preview_path_candidates(name, after)?;
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        for (id, original) in candidates {
+            after = Some(id);
+            let path = Path::new(&original);
+            if !path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            {
+                continue;
+            }
+            let Some(parent) = path.parent() else {
+                continue;
+            };
+            match std::fs::canonicalize(parent) {
+                Ok(real) if real == resolved => return Err(occupied(&original)),
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+}
+
+fn write_external(
+    c: &Catalog,
+    path: &Path,
+    hash: &str,
+    bytes: &[u8],
+    names: Option<&HashSet<String>>,
+) -> Result<()> {
     let dir = store_dir(path)?;
     let name = format!("{hash}.jpg");
     let destination = dir.join(&name);
-    // The catalogue may have moved beside a previously imported previews
-    // folder. Never replace a catalogued original, even when repairing a cache.
-    let resolved = std::fs::canonicalize(&dir)?.join(&name);
-    for candidate in [&destination, &resolved] {
-        if let Some(original) = candidate.to_str() {
-            if c.asset_by_path(original)?.is_some() {
-                return Err(EngineError::Unsupported(format!(
-                    "preview destination is a catalogued original: {original}. Move the catalogue or use embedded previews."
-                )));
+    let existing = match std::fs::symlink_metadata(&destination) {
+        Ok(metadata) if metadata.is_file() => Some(metadata),
+        Ok(_) => {
+            return Err(EngineError::Unsupported(
+                "preview cache entry must be a regular file".into(),
+            ))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    check_originals(c, &dir, &name, names)?;
+    if let Some(metadata) = &existing {
+        if metadata.len() == bytes.len() as u64 {
+            let mut contents = Vec::new();
+            std::fs::File::open(&destination)?
+                .take(MAX_PREVIEW_BYTES as u64 + 1)
+                .read_to_end(&mut contents)?;
+            if contents == bytes {
+                return Ok(());
             }
         }
-    }
-    let mut slot = None;
-    for n in 0..100u32 {
-        let p = dir.join(format!(".{hash}-{}-{n}.tmp", std::process::id()));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&p)
-        {
-            Ok(f) => {
-                slot = Some((p, f));
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e.into()),
+        if c.preview_mode()? != "external" || !c.preview_is_referenced(hash)? {
+            return Err(EngineError::Unsupported(format!(
+                "another file occupies preview destination {}",
+                destination.display()
+            )));
         }
     }
-    let (temp, mut file) = slot
-        .ok_or_else(|| EngineError::Internal("cannot reserve a preview temporary file".into()))?;
-    let result = (|| -> Result<()> {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temp, destination)?;
-        #[cfg(unix)]
-        std::fs::File::open(&dir)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(temp);
+    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()?;
+    if existing.is_some() {
+        temp.persist(&destination).map_err(|e| e.error)?;
+    } else {
+        temp.persist_noclobber(&destination).map_err(|e| e.error)?;
     }
-    result
+    #[cfg(unix)]
+    std::fs::File::open(&dir)?.sync_all()?;
+    Ok(())
 }
 /// Cache only a referenced, hash-verified preview; never reads original media.
 pub fn cache(c: &Catalog, path: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
@@ -161,18 +218,35 @@ pub fn cache(c: &Catalog, path: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
             "preview is not referenced by this catalogue".into(),
         ));
     }
-    store(c, path, hash, bytes, &c.preview_mode()?)
+    Storage::new(c, &c.preview_mode()?)?.store(c, path, hash, bytes)
 }
-pub(crate) fn store(c: &Catalog, path: &Path, hash: &str, bytes: &[u8], mode: &str) -> Result<()> {
-    checked_hash(hash)?;
-    if bytes.len() > MAX_PREVIEW_BYTES || self::hash(bytes) != hash {
-        return Err(EngineError::BadParam("invalid preview bytes".into()));
+
+/// Reuse the name prefilter only within one command's catalogue snapshot.
+pub(crate) enum Storage {
+    Embedded,
+    External(Option<HashSet<String>>),
+}
+
+impl Storage {
+    pub(crate) fn new(c: &Catalog, mode: &str) -> Result<Self> {
+        match mode {
+            "external" => Ok(Self::External(c.preview_original_names()?)),
+            "embedded" => Ok(Self::Embedded),
+            _ => Err(EngineError::BadParam("invalid preview storage mode".into())),
+        }
     }
-    if mode == "external" {
-        write_external(c, path, hash, bytes)?;
-        c.store_preview_blob(hash, None)?;
-    } else {
-        c.store_preview_blob(hash, Some(bytes))?;
+
+    pub(crate) fn store(&self, c: &Catalog, path: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
+        checked_hash(hash)?;
+        if bytes.len() > MAX_PREVIEW_BYTES || self::hash(bytes) != hash {
+            return Err(EngineError::BadParam("invalid preview bytes".into()));
+        }
+        if let Self::External(names) = self {
+            write_external(c, path, hash, bytes, names.as_ref())?;
+            c.store_preview_blob(hash, None)?;
+        } else {
+            c.store_preview_blob(hash, Some(bytes))?;
+        }
+        Ok(())
     }
-    Ok(())
 }

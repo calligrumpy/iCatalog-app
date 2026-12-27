@@ -504,3 +504,26 @@ fn relink_normalizes_a_trailing_separator_so_import_reuses_the_source() {
     assert_eq!(fixture.ctx.catalog().all_sources().unwrap().len(), 1);
     assert_eq!(fixture.ctx.catalog().stats().unwrap().assets, 2);
 }
+
+#[test]
+fn confirmations_recheck_asset_identity_even_when_the_generation_matches() {
+    let mut fixture = Fixture::new();
+    let mut forget = Params::new();
+    forget
+        .set("action", "forget")
+        .set("id", fixture.id.to_string())
+        .set("assets", "remove");
+    for mut params in [fixture.relink(), forget] {
+        let preview = dispatch(&mut fixture.ctx, "source", &params).unwrap();
+        params.set("confirm", field(&preview, "confirm").unwrap());
+        let cat = fixture.ctx.catalog();
+        let generation = cat.generation().unwrap().unwrap();
+        cat.connection()
+            .execute("UPDATE asset SET uid=uid || '-other' WHERE id=1", [])
+            .unwrap();
+        cat.set_generation(generation).unwrap();
+        let error = dispatch(&mut fixture.ctx, "source", &params).unwrap_err();
+        assert!(error.to_string().contains("confirmation is stale"));
+        fixture.assert_original_paths();
+    }
+}

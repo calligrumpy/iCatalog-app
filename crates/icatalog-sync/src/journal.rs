@@ -150,16 +150,38 @@ pub(crate) struct StoredConflict {
     pub choices: Vec<(String, String)>,
 }
 
-/// Only the companion journal can contain a deleted asset. Its UID is
-/// carried by the conflict key and the annotation draft.
+impl StoredConflict {
+    pub(crate) fn different_collection_types(&self) -> bool {
+        matches!(
+            (&self.local.value, &self.server),
+            (delta::Value::Collection(local), RecoveryValue::Change(delta::Change {
+                value: delta::Value::Collection(server), ..
+            })) if local.rules.is_some() != server.rules.is_some()
+        )
+    }
+}
+
+// Older clients asked separately about the type label and the member list.
+// Neither choice authorises replacing the complete definition.
+pub(crate) const COLLECTION_DEFINITION: &str = "collection-definition-v1";
+
+/// Absences exist only in the companion. The conflict key and local draft
+/// identify the missing entity. A Collection draft already includes its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RecoveryValue {
     Change(delta::Change),
     DeletedAsset { name: String },
+    AbsentCollection,
 }
 
 impl RecoveryValue {
     const DELETED_ASSET_TAG: &[u8] = b"deleted-asset-v1\0";
+
+    const ABSENT_COLLECTION_TAG: &[u8] = b"absent-collection-v1\0";
+
+    pub(crate) fn is_absent(&self) -> bool {
+        matches!(self, Self::DeletedAsset { .. } | Self::AbsentCollection)
+    }
 
     pub(crate) fn deleted_asset(name: &str) -> Self {
         Self::DeletedAsset {
@@ -171,12 +193,14 @@ impl RecoveryValue {
         match self {
             Self::Change(change) => change.key() == key,
             Self::DeletedAsset { .. } => key.starts_with("asset:"),
+            Self::AbsentCollection => key.starts_with("collection:"),
         }
     }
 
     fn pack(&self, id: &str) -> Result<Vec<u8>> {
         match self {
             Self::Change(change) => pack(id, change),
+            Self::AbsentCollection => Ok(Self::ABSENT_COLLECTION_TAG.to_vec()),
             Self::DeletedAsset { name } => {
                 let mut bytes = Self::DELETED_ASSET_TAG.to_vec();
                 bytes.extend_from_slice(name.as_bytes());
@@ -186,6 +210,9 @@ impl RecoveryValue {
     }
 
     fn unpack(bytes: &[u8]) -> Result<Self> {
+        if bytes == Self::ABSENT_COLLECTION_TAG {
+            return Ok(Self::AbsentCollection);
+        }
         if let Some(name) = bytes.strip_prefix(Self::DELETED_ASSET_TAG) {
             let name = std::str::from_utf8(name)
                 .ok()
@@ -231,6 +258,7 @@ pub(crate) struct SnapshotRecovery<'a> {
     pub backup_path: Option<&'a Path>,
     pub local_generation: i64,
     pub server_generation: i64,
+    pub baseline_digest: &'a str,
     pub expected_digest: &'a str,
 }
 
@@ -296,10 +324,62 @@ pub(crate) fn replace_conflicts(ctx: &Context, snapshot: SnapshotRecovery<'_>) -
     } else {
         tx.execute(
             "INSERT INTO sync_session(singleton,session_id) VALUES(1,?1) ON CONFLICT(singleton) DO UPDATE SET session_id=excluded.session_id",
-            [new_session_id()],
+            [format!("{}.{}", new_session_id(), snapshot.baseline_digest)],
         )?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// Check the server state the user reviewed, under the catalogue writer
+/// reservation. Local generation can legitimately advance during recovery.
+pub(crate) fn verify_resolution_base(ctx: &Context, conflicts: &[StoredConflict]) -> Result<()> {
+    let mismatch = || {
+        SyncError::Integrity(
+            "replica baseline changed since the conflict was reviewed. \
+             Reopen the original replica with its sync companion."
+                .into(),
+        )
+    };
+    let (generation, data) = ctx.catalog().replica_base()?.ok_or_else(mismatch)?;
+    let conn = open_read(ctx)?;
+    let tx = conn.unchecked_transaction()?;
+    let expected: i64 = tx.query_row(
+        "SELECT server_generation FROM sync_recovery WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )?;
+    if generation != expected {
+        return Err(mismatch());
+    }
+    let id = catalogue_id(ctx)?;
+    let session = stored_session_id(&tx, &id, conflicts)?.ok_or_else(mismatch)?;
+    if let Some((_, digest)) = session.split_once('.') {
+        if digest != format!("{:x}", Sha256::digest(&data)) {
+            return Err(mismatch());
+        }
+        return Ok(());
+    }
+    // Older journals only recorded the generation and the individual
+    // server states. Compare each value and its revision, including absences.
+    let (base_id, records) = delta::decode(&data)?;
+    let base: std::collections::BTreeMap<_, _> = records
+        .into_iter()
+        .map(|record| (record.key(), record))
+        .collect();
+    if base_id != id
+        || !conflicts
+            .iter()
+            .all(|item| match (&item.server, base.get(&item.key)) {
+                (server, None) => server.is_absent(),
+                (RecoveryValue::Change(server), Some(record)) => {
+                    server.revision() == record.revision() && server.same_value(record)
+                }
+                _ => false,
+            })
+    {
+        return Err(mismatch());
+    }
     Ok(())
 }
 
@@ -545,7 +625,11 @@ fn conflicts_from(conn: &Connection) -> Result<Vec<StoredConflict>> {
         }
         let local = unpack(&local)?;
         let server = RecoveryValue::unpack(&server)?;
-        if local.key() != key || !server.matches_key(&key) {
+        if local.key() != key
+            || !server.matches_key(&key)
+            || (server.is_absent()
+                && matches!(local.value, delta::Value::CollectionDeletion { .. }))
+        {
             return Err(SyncError::Integrity(
                 "stored conflict key does not match its drafts".into(),
             ));
@@ -566,7 +650,7 @@ pub(crate) fn choose(
     key: &str,
     field: &str,
     choice: &str,
-) -> Result<()> {
+) -> Result<String> {
     if key.is_empty()
         || key.len() > MAX_CONFLICT_KEY_BYTES
         || field.is_empty()
@@ -601,16 +685,34 @@ pub(crate) fn choose(
             "conflict key is not in the recovery journal".into(),
         ));
     };
-    if matches!(conflict.server, RecoveryValue::DeletedAsset { .. })
-        && (field != "existence" || choice != "server")
-    {
+    if conflict.server.is_absent() && (field != "existence" || choice != "server") {
         return Err(SyncError::Protocol(
-            "choose Accept server deletion for this asset".into(),
+            "an absent server record requires the server choice for existence".into(),
         ));
     }
-    tx.execute("INSERT INTO sync_choice(key,field,choice) VALUES(?1,?2,?3) ON CONFLICT(key,field) DO UPDATE SET choice=excluded.choice", params![key,field,choice])?;
+    let removed_legacy = field == COLLECTION_DEFINITION
+        && tx.execute(
+            "DELETE FROM sync_choice WHERE key=?1 AND field IN ('type','members')",
+            [key],
+        )? > 0;
+    if conflict
+        .choices
+        .iter()
+        .any(|(name, value)| name == field && value == choice)
+    {
+        if !removed_legacy {
+            return Ok(session.to_owned());
+        }
+    } else {
+        tx.execute("INSERT INTO sync_choice(key,field,choice) VALUES(?1,?2,?3) ON CONFLICT(key,field) DO UPDATE SET choice=excluded.choice", params![key,field,choice])?;
+    }
+    // Return only the review we just saved, even if another process commits
+    // a different choice as soon as this writer releases its lock.
+    drop(current);
+    let saved = session_id_from(&tx, &id, &conflicts_from(&tx)?)?
+        .ok_or_else(|| SyncError::Integrity("missing conflict session after choice".into()))?;
     tx.commit()?;
-    Ok(())
+    Ok(saved)
 }
 
 pub(crate) fn clear_conflicts(ctx: &Context) -> Result<()> {
@@ -631,14 +733,19 @@ fn clear_records(conn: &Connection) -> Result<()> {
 }
 
 pub(crate) fn session_id(ctx: &Context) -> Result<Option<String>> {
+    Ok(review(ctx)?.0)
+}
+
+/// The ID and all displayed decisions must come from one journal snapshot.
+pub(crate) fn review(ctx: &Context) -> Result<(Option<String>, Vec<StoredConflict>)> {
     if !companion_exists(ctx)? {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     }
     let id = catalogue_id(ctx)?;
     let conn = open_read(ctx)?;
     let tx = conn.unchecked_transaction()?;
     let conflicts = conflicts_from(&tx)?;
-    session_id_from(&tx, &id, &conflicts)
+    Ok((session_id_from(&tx, &id, &conflicts)?, conflicts))
 }
 
 fn catalogue_id(ctx: &Context) -> Result<String> {
@@ -650,6 +757,45 @@ fn catalogue_id(ctx: &Context) -> Result<String> {
 }
 
 fn session_id_from(
+    conn: &Connection,
+    catalogue_id: &str,
+    conflicts: &[StoredConflict],
+) -> Result<Option<String>> {
+    let session = stored_session_id(conn, catalogue_id, conflicts)?;
+    let Some(id) = session.as_deref() else {
+        return Ok(None);
+    };
+    // Require a fresh review even if an old client had no choices yet.
+    let has_conversion = conflicts
+        .iter()
+        .any(StoredConflict::different_collection_types);
+    if !has_conversion && conflicts.iter().all(|conflict| conflict.choices.is_empty()) {
+        return Ok(session);
+    }
+    // Bind the durable session to the choices on every page, including
+    // choices saved by older clients. conflicts_from orders by key and field.
+    let mut digest = Sha256::new();
+    digest.update(b"icatalog-conflict-review-v1");
+    if has_conversion {
+        digest.update(COLLECTION_DEFINITION.as_bytes());
+    }
+    let mut add = |text: &str| {
+        digest.update((text.len() as u64).to_le_bytes());
+        digest.update(text.as_bytes());
+    };
+    add(catalogue_id);
+    add(id);
+    for conflict in conflicts {
+        for (field, choice) in &conflict.choices {
+            add(&conflict.key);
+            add(field);
+            add(choice);
+        }
+    }
+    Ok(Some(format!("review-{:x}", digest.finalize())))
+}
+
+fn stored_session_id(
     conn: &Connection,
     catalogue_id: &str,
     conflicts: &[StoredConflict],
@@ -746,50 +892,49 @@ pub(crate) fn has_unresolved(ctx: &Context) -> Result<bool> {
     Ok(!conflicts(ctx)?.is_empty())
 }
 
-pub(crate) fn verify_deleted_asset_drafts(
+pub(crate) fn verify_absent_drafts(
     catalogue: &icatalog_catalog::Catalog,
     conflicts: &[StoredConflict],
 ) -> Result<()> {
-    let mut drafts = conflicts
+    let mut drafts: std::collections::BTreeMap<_, _> = conflicts
         .iter()
-        .filter_map(|item| match (&item.server, &item.local.value) {
-            (RecoveryValue::DeletedAsset { .. }, delta::Value::Annotation(state)) => Some(state),
-            _ => None,
-        })
-        .peekable();
-    if drafts.peek().is_none() {
+        .filter(|item| item.server.is_absent())
+        .map(|item| (item.key.as_str(), &item.local))
+        .collect();
+    if drafts.is_empty() {
         return Ok(());
     }
-    let annotations: std::collections::BTreeMap<_, _> = catalogue
-        .annotation_states()?
-        .into_iter()
-        .map(|state| (state.uid.clone(), state))
-        .collect();
-    for draft in drafts {
-        if annotations.get(&draft.uid) != Some(draft) {
-            return Err(SyncError::Integrity(format!(
-                "catalogue does not contain the saved annotation draft for {}; restore the recovery backup before continuing",
-                draft.uid
-            )));
+    // Compare the complete draft, including members outside the display
+    // preview. Equivalent Smart rules may use different on-disk encodings.
+    for current in delta::current(catalogue)? {
+        let key = current.key();
+        if drafts.get(key.as_str()).is_some_and(|draft| {
+            draft.revision() == current.revision() && draft.same_value(&current)
+        }) {
+            drafts.remove(key.as_str());
         }
+    }
+    if let Some((key, _)) = drafts.first_key_value() {
+        return Err(SyncError::Integrity(format!(
+            "catalogue does not contain the saved draft for {key}. Restore the recovery backup before continuing"
+        )));
     }
     Ok(())
 }
 
-pub(crate) fn verify_deleted_asset_backup(
+pub(crate) fn verify_absent_backup(
     ctx: &Context,
     conflicts: &[StoredConflict],
 ) -> Result<Option<PathBuf>> {
-    if !conflicts
-        .iter()
-        .any(|item| matches!(item.server, RecoveryValue::DeletedAsset { .. }))
-    {
+    if !conflicts.iter().any(|item| item.server.is_absent()) {
         return Ok(None);
     }
     let (backup, catalogue) = open_recovery_backup(ctx)?.ok_or_else(|| {
-        SyncError::Integrity("deleted asset recovery requires the original catalogue backup".into())
+        SyncError::Integrity(
+            "recovering an absent server record requires the original catalogue backup".into(),
+        )
     })?;
-    verify_deleted_asset_drafts(&catalogue, conflicts)?;
+    verify_absent_drafts(&catalogue, conflicts)?;
     Ok(Some(backup))
 }
 
@@ -1118,6 +1263,7 @@ mod tests {
                     backup_path: None,
                     local_generation: 2,
                     server_generation: 3,
+                    baseline_digest: &digest,
                     expected_digest: &digest,
                 },
             )
@@ -1171,6 +1317,7 @@ mod tests {
                 backup_path: None,
                 local_generation: 2,
                 server_generation: 3,
+                baseline_digest: &"0".repeat(64),
                 expected_digest: &"0".repeat(64),
             },
         )
@@ -1208,10 +1355,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ctx = resolution_context(dir.path());
         let session = publish_conflict(&ctx, 2);
-        choose(&ctx, &session, "asset:one", "rating", "local").unwrap();
+        let reviewed_session = choose(&ctx, &session, "asset:one", "rating", "local").unwrap();
+        assert_ne!(reviewed_session, session);
+        assert_eq!(
+            choose(&ctx, &reviewed_session, "asset:one", "rating", "local").unwrap(),
+            reviewed_session
+        );
         let reviewed = conflicts(&ctx).unwrap();
         let other = Context::open_existing(ctx.path()).unwrap();
-        choose(&other, &session, "asset:one", "rating", "server").unwrap();
+        let session = choose(&other, &reviewed_session, "asset:one", "rating", "server").unwrap();
+        assert_ne!(session, reviewed_session);
         let error = prepare_resolution(
             &ctx,
             &session,

@@ -25,7 +25,9 @@ const GUI: &[&str] = &[
     "craft-menu",
     "craft-window",
 ];
-const CRAFT_MEDIA: &[&str] = &[
+const MEDIA: &[&str] = &[
+    "resvg",
+    "heifer",
     "craft-raw",
     "craft-develop",
     "craft-develop-model",
@@ -110,7 +112,7 @@ fn layer_rules_hold() {
             if GUI.contains(&dep.as_str()) && *name != "icatalog-ui" {
                 violations.push(format!("{name} must not depend on {dep}"));
             }
-            if CRAFT_MEDIA.contains(&dep.as_str()) && *name != "icatalog-media" {
+            if MEDIA.contains(&dep.as_str()) && *name != "icatalog-media" {
                 violations.push(format!("{name} must not depend on media library {dep}"));
             }
         }

@@ -9,8 +9,30 @@ pub struct SyncStateDb {
     conn: Connection,
 }
 
+#[derive(PartialEq, Eq)]
+enum Access {
+    ReadOnly,
+    Recover,
+    Create,
+}
+
 impl SyncStateDb {
     pub fn open(catalogue_path: &Path, catalogue_id: &str, create: bool) -> Result<Self> {
+        let access = if create {
+            Access::Create
+        } else {
+            Access::ReadOnly
+        };
+        Self::open_inner(catalogue_path, catalogue_id, access)
+    }
+
+    /// A writable catalogue open must allow SQLite to recover the companion's
+    /// rollback journal before reading its phase, without creating any tables.
+    pub fn inspect_for_recovery(catalogue_path: &Path, catalogue_id: &str) -> Result<bool> {
+        Self::open_inner(catalogue_path, catalogue_id, Access::Recover)?.snapshot_recovery_pending()
+    }
+
+    fn open_inner(catalogue_path: &Path, catalogue_id: &str, access: Access) -> Result<Self> {
         let state_path = companion_path(catalogue_path)?;
         match std::fs::symlink_metadata(&state_path) {
             Ok(metadata) if !metadata.file_type().is_file() => {
@@ -29,7 +51,7 @@ impl SyncStateDb {
                     }
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !create => {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && access != Access::Create => {
                 return Err(CatalogError::InvalidQuery("sync state does not exist"));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -50,13 +72,13 @@ impl SyncStateDb {
             }
             Err(_) => return Err(CatalogError::InvalidQuery("cannot inspect sync state file")),
         }
-        let flags = if create {
+        let flags = if access != Access::ReadOnly {
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX
         } else {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX
         };
         let conn = Connection::open_with_flags(&state_path, flags)?;
-        if create {
+        if access == Access::Create {
             conn.execute_batch("PRAGMA synchronous=FULL")?;
             let has_tables: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')",
@@ -143,13 +165,18 @@ impl SyncStateDb {
     /// checks the durable digest and finalizes the journal. Catalogue openers
     /// use this read-only probe before applying schema migrations.
     pub fn snapshot_recovery_pending(&self) -> Result<bool> {
+        Ok(self.recovery_phase()?.as_deref() == Some("snapshot_ready"))
+    }
+
+    /// Check the current phase before editing an entity on a local replica.
+    pub fn recovery_phase(&self) -> Result<Option<String>> {
         let exists: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_recovery')",
             [],
             |row| row.get(0),
         )?;
         if !exists {
-            return Ok(false);
+            return Ok(None);
         }
         let phase: Option<Option<String>> = self.conn.query_row(
             "SELECT CASE WHEN typeof(phase)='text' AND length(CAST(phase AS BLOB))<=32 THEN phase END FROM sync_recovery WHERE singleton=1",
@@ -157,20 +184,27 @@ impl SyncStateDb {
             |row| row.get(0),
         ).optional()?;
         match phase {
-            None => Ok(false),
-            Some(Some(phase)) if phase == "snapshot_ready" => Ok(true),
+            None => Ok(None),
             Some(Some(phase))
                 if matches!(
                     phase.as_str(),
-                    "conflicts" | "retry" | "applying" | "applied"
+                    "snapshot_ready" | "conflicts" | "retry" | "applying" | "applied"
                 ) =>
             {
-                Ok(false)
+                Ok(Some(phase))
             }
             _ => Err(CatalogError::InvalidQuery(
                 "invalid sync recovery phase; inspect sync recovery before editing",
             )),
         }
+    }
+
+    /// Look up one stable entity key without loading the stored drafts.
+    pub fn has_conflict(&self, key: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM sync_conflict WHERE key=?1)")?
+            .query_row([key], |row| row.get(0))?)
     }
 
     pub fn set_required(&self, required: bool) -> Result<()> {

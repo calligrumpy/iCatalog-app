@@ -12,6 +12,7 @@ mod dialog;
 mod dock_ui;
 mod fieldset;
 mod folder_ui;
+mod footer;
 mod formatting;
 mod home;
 mod icon_button;
@@ -51,6 +52,31 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+fn native_options() -> eframe::NativeOptions {
+    let mut options = eframe::NativeOptions::default();
+    // eframe replaces the Dock icon at launch. Use the bundle's 256 px image.
+    #[cfg(target_os = "macos")]
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/icatalog-dock.png"
+    ))) {
+        options.viewport = options.viewport.with_icon(icon);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if let Some(icon) = icatalog_media::app_icon(256) {
+        options.viewport = options.viewport.with_icon(egui::IconData {
+            rgba: icon.rgba,
+            width: icon.width,
+            height: icon.height,
+        });
+    }
+    if cfg!(target_os = "linux") {
+        // Match the desktop entry so Wayland can find the launcher icon.
+        options.viewport = options.viewport.with_app_id("icatalog");
+    }
+    options
+}
+
 fn main() -> ExitCode {
     match std::panic::catch_unwind(run) {
         Ok(Ok(())) => ExitCode::SUCCESS,
@@ -85,7 +111,7 @@ fn run() -> eframe::Result<()> {
     let protect_env = icatalog_engine::media_protection_from_env()
         .map_err(|error| eframe::Error::AppCreation(Box::new(error)))?;
     let protect_launch = protect_flag || protect_env;
-    let options = eframe::NativeOptions::default();
+    let options = native_options();
     #[cfg(target_os = "macos")]
     {
         // Finder delivers documents as Apple events, often during launch and
@@ -267,31 +293,7 @@ fn create_new_catalogue(path: &Path) -> icatalog_engine::Result<Context> {
             "choose a catalogue filename".into(),
         ));
     }
-    let ensure_absent = || -> icatalog_engine::Result<()> {
-        for suffix in [
-            "",
-            "-journal",
-            "-wal",
-            "-shm",
-            ".sync-state.sqlite",
-            ".sync.toml",
-            ".sync-url",
-        ] {
-            let mut name = path.as_os_str().to_os_string();
-            name.push(suffix);
-            match std::fs::symlink_metadata(Path::new(&name)) {
-                Ok(_) => {
-                    return Err(icatalog_engine::EngineError::BadParam(
-                        "catalogue or associated file already exists; choose another name".into(),
-                    ))
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(())
-    };
-    ensure_absent()?;
+    Context::require_new_destination(path)?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -307,7 +309,7 @@ fn create_new_catalogue(path: &Path) -> icatalog_engine::Result<Context> {
         .write(true)
         .open(&staged)?
         .sync_all()?;
-    ensure_absent()?;
+    Context::require_new_destination(path)?;
     std::fs::hard_link(&staged, path)?;
     drop(dir);
     Context::open_existing(path)
@@ -367,9 +369,15 @@ struct NativeMenu {
 #[cfg(not(target_os = "macos"))]
 type NativeMenu = ();
 
+struct OriginalAsset {
+    id: i64,
+    uid: String,
+    expected_file: Option<icatalog_engine::CatalogueFileIdentity>,
+}
+
 enum OriginalResult {
     Status(String),
-    ChooseApplication(i64, String, PathBuf),
+    ChooseApplication(OriginalAsset, PathBuf),
 }
 
 #[derive(Clone)]
@@ -399,6 +407,8 @@ struct App {
     protect_launch: bool,
     collections: Vec<Collection>,
     collection_counts: HashMap<i64, i64>,
+    collection_generation: Option<i64>,
+    keyboard_collection_menu: Option<egui::Id>,
     create_collection: Option<CreateCollectionDialog>,
     delete_collection: Option<DeleteCollectionDialog>,
     asset_collections: HashSet<i64>,
@@ -416,13 +426,14 @@ struct App {
     description_model: descriptions::Model,
     applications: applications::Controller,
     recent: recent::Controller,
-    original_picker_asset: Option<(i64, String)>,
+    original_picker_asset: Option<OriginalAsset>,
     settings_dialog: Option<settings::Dialog>,
     asset_labels: HashMap<i64, i64>,
     list_metadata: HashMap<i64, Option<list_row::Metadata>>,
     selection: selection::AssetSelection,
     asset_menu: Option<AssetMenuTarget>,
     pending_asset_selection: Option<selection::SelectedUids>,
+    pending_collection_selection: Option<Vec<String>>,
     marquee: Option<selection::Marquee>,
     textures: HashMap<i64, egui::TextureHandle>,
     thumbnail_signatures: HashMap<i64, Option<(String, Option<i64>)>>,
@@ -432,12 +443,12 @@ struct App {
     preview: preview::Viewer,
     preview_removal: Option<preview_removal::Confirmation>,
     original_open: Option<std::sync::mpsc::Receiver<OriginalResult>>,
-    pending_original_app: Option<(i64, String, PathBuf)>,
+    pending_original_app: Option<(OriginalAsset, PathBuf)>,
     annotation: Option<Annotation>,
     keywords: Vec<String>,
     keyword_input: String,
     pending_keyword: Option<String>,
-    preserve_keyword_on_reload: bool,
+    keyword_for: HashSet<String>,
     meta: Option<AssetMeta>,
     description: Option<icatalog_catalog::Description>,
     detail_for: Option<i64>,
@@ -451,8 +462,10 @@ struct App {
     scan_command: Option<&'static str>,
     window_focused: bool,
     dirty: bool,
+    stale_assets: bool,
     replica: bool,
     search: String,
+    submitted_search: Option<String>,
     /// Native (macOS) menu bar; kept alive for the app's lifetime. `None` when
     /// it could not be installed, in which case the in-app menu bar is shown.
     menu: Option<NativeMenu>,
@@ -531,7 +544,8 @@ struct CreateCollectionDialog {
     smart: bool,
     editing_id: Option<i64>,
     rename_id: Option<i64>,
-    expected_uid: Option<String>,
+    reviewed: Option<Collection>,
+    conversion: Option<CollectionConversion>,
     rules: smart_collection::RuleInputs,
     preview: smart_collection::RulePreview,
     error: Option<String>,
@@ -539,8 +553,111 @@ struct CreateCollectionDialog {
     focus_name: bool,
 }
 
+struct CollectionConversion {
+    params: Params,
+    count: i64,
+    focus_cancel: bool,
+}
+
+impl CreateCollectionDialog {
+    fn for_conversion(collection: &Collection, revision: i64, generation: i64, count: i64) -> Self {
+        let smart = collection.rules.is_none();
+        let mut params = Params::new();
+        params
+            .set(
+                "action",
+                if smart {
+                    "convert-smart"
+                } else {
+                    "convert-manual"
+                },
+            )
+            .set("id", collection.id.to_string())
+            .set("expected-uid", &collection.uid)
+            .set("expected-revision", revision.to_string());
+        if !smart {
+            params.set("expected-generation", generation.to_string());
+        }
+        Self {
+            name: collection.name.clone(),
+            smart,
+            conversion: Some(CollectionConversion {
+                params,
+                count,
+                focus_cancel: true,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn show_name_or_confirmation(&mut self, ui: &mut egui::Ui) -> bool {
+        if let Some(conversion) = &self.conversion {
+            ui.add(egui::Label::new(egui::RichText::new(&self.name).strong()).truncate())
+                .on_hover_text(&self.name);
+            if self.smart {
+                ui.label("These rules will replace the manual membership. All assets stay in the catalogue.");
+            } else {
+                let count = conversion.count;
+                let noun = if count == 1 { "match" } else { "matches" };
+                ui.label(format!("Replace the rules with {count} current {noun} from the whole catalogue, regardless of search or filters?"));
+                ui.label("Membership will no longer update automatically.");
+            }
+            return false;
+        }
+        let name = if self.rename_id.is_some() || self.editing_id.is_some() {
+            egui::Grid::new("collection_name")
+                .num_columns(2)
+                .min_col_width(0.0)
+                .spacing(egui::vec2(16.0, 6.0))
+                .show(ui, |ui| {
+                    let label = ui.label("Name");
+                    let name = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.name)
+                                .desired_width(240.0)
+                                .char_limit(1024),
+                        )
+                        .labelled_by(label.id);
+                    ui.end_row();
+                    name
+                })
+                .inner
+        } else {
+            let label = ui.label("Name");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.name)
+                    .desired_width(f32::INFINITY)
+                    .char_limit(1024),
+            )
+            .labelled_by(label.id)
+        };
+        if self.focus_name {
+            name.request_focus();
+            if self.rename_id.is_some() {
+                if let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), name.id) {
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::two(
+                            egui::text::CCursor::new(0),
+                            egui::text::CCursor::new(self.name.chars().count()),
+                        )));
+                    state.store(ui.ctx(), name.id);
+                }
+            }
+            self.focus_name = false;
+        }
+        let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if self.editing_id.is_none() && self.rename_id.is_none() {
+            ui.checkbox(&mut self.smart, "Smart Collection");
+        }
+
+        enter
+    }
+}
+
 struct DeleteCollectionDialog {
     id: i64,
+    revision: i64,
     uid: String,
     name: String,
     pending: bool,
@@ -903,6 +1020,8 @@ impl App {
             sources: Vec::new(),
             collections: Vec::new(),
             collection_counts: HashMap::new(),
+            collection_generation: None,
+            keyboard_collection_menu: None,
             create_collection: None,
             delete_collection: None,
             asset_collections: HashSet::new(),
@@ -931,6 +1050,7 @@ impl App {
             selection: selection::AssetSelection::default(),
             asset_menu: None,
             pending_asset_selection: None,
+            pending_collection_selection: None,
             marquee: None,
             textures: HashMap::new(),
             thumbnail_signatures: HashMap::new(),
@@ -945,7 +1065,7 @@ impl App {
             keywords: Vec::new(),
             keyword_input: String::new(),
             pending_keyword: None,
-            preserve_keyword_on_reload: false,
+            keyword_for: HashSet::new(),
             meta: None,
             description: None,
             detail_for: None,
@@ -959,8 +1079,10 @@ impl App {
             scan_command: None,
             window_focused: true,
             dirty: true,
+            stale_assets: false,
             replica: false,
             search: String::new(),
+            submitted_search: None,
             menu,
             menu_events,
             update_check: update_check::Controller::default(),
@@ -1085,12 +1207,78 @@ impl App {
         }
     }
 
-    fn try_refresh(&mut self) -> icatalog_engine::Result<()> {
-        let search = self.search.trim();
-        self.refresh_with_query((!search.is_empty()).then(|| search.to_owned()))
+    // Capture the displayed rows. A second local client may already have
+    // reused a selected numeric ID since the sidebar was populated.
+    fn selected_collection_uids(&self) -> Option<Vec<String>> {
+        let FolderSelection::Collections(ids) = &self.folder_sel else {
+            return None;
+        };
+        let displayed: HashMap<_, _> = self.collections.iter().map(|c| (c.id, &c.uid)).collect();
+        Some(
+            ids.iter()
+                .filter_map(|id| displayed.get(id).copied().cloned())
+                .collect(),
+        )
     }
 
-    fn refresh_with_query(&mut self, text_like: Option<String>) -> icatalog_engine::Result<()> {
+    fn same_folder(&self, id: i64, folders: &[Folder], sources: &[Source]) -> bool {
+        let (Some(old), Some(new)) = (
+            self.folders.iter().find(|folder| folder.id == id),
+            folders.iter().find(|folder| folder.id == id),
+        ) else {
+            return false;
+        };
+        let Some(source_id) = old.source_id else {
+            // Legacy folders only have a name and parent.
+            return old == new;
+        };
+        // A source label can change without changing the root it represents.
+        let previous = self.sources.iter().find(|source| source.id == source_id);
+        let current = sources.iter().find(|source| source.id == source_id);
+        old.source_id == new.source_id
+            && old.path == new.path
+            && old.parent_id == new.parent_id
+            && matches!((previous, current), (Some(a), Some(b)) if a.identity == b.identity)
+    }
+
+    fn refreshed_scope(
+        &self,
+        collections: &[Collection],
+        folders: &[Folder],
+        sources: &[Source],
+    ) -> FolderSelection {
+        let Some(uids) = self
+            .pending_collection_selection
+            .clone()
+            .or_else(|| self.selected_collection_uids())
+        else {
+            if let FolderSelection::Folder(id) = self.folder_sel {
+                if !self.same_folder(id, folders, sources) {
+                    return FolderSelection::All;
+                }
+            }
+            return self.folder_sel.clone();
+        };
+        // Keep selection order when a rename changes the sidebar sort order.
+        let current: HashMap<_, _> = collections.iter().map(|c| (&c.uid, c.id)).collect();
+        let ids: Vec<_> = uids
+            .iter()
+            .filter_map(|uid| current.get(uid).copied())
+            .collect();
+        if ids.is_empty() {
+            FolderSelection::All
+        } else {
+            FolderSelection::Collections(ids)
+        }
+    }
+
+    fn submit_search(&mut self) {
+        let search = self.search.trim();
+        self.submitted_search = (!search.is_empty()).then(|| search.to_owned());
+        self.dirty = true;
+    }
+
+    fn try_refresh(&mut self) -> icatalog_engine::Result<()> {
         self.apply_media_protection();
         let replica = self.ctx.catalog().is_replica()?;
         match self.ctx.media_operation_pending() {
@@ -1107,8 +1295,19 @@ impl App {
         if !cache_matches_edit {
             self.validate_thumbnail_cache()?;
         }
+        // Resolve displayed folders and Collection UIDs and read their members in one
+        // snapshot. Another client can delete and reuse an ID between reads.
+        let snapshot = self
+            .ctx
+            .catalog()
+            .connection()
+            .unchecked_transaction()
+            .map_err(icatalog_catalog::CatalogError::from)?;
         let folders = self.ctx.catalog().all_folders()?;
         let sources = self.ctx.catalog().all_sources()?;
+        // The manual conversion confirmation must describe the exact set
+        // of matches we counted, even if another client edits an asset.
+        let collection_generation = self.ctx.catalog().generation()?;
         let collections = self.ctx.catalog().all_collections()?;
         let collection_counts = self
             .ctx
@@ -1116,7 +1315,8 @@ impl App {
             .collection_asset_counts()?
             .into_iter()
             .collect();
-        let source_ids = match &self.folder_sel {
+        let scope = self.refreshed_scope(&collections, &folders, &sources);
+        let source_ids = match &scope {
             FolderSelection::Device(device) => Some(
                 sources
                     .iter()
@@ -1127,21 +1327,21 @@ impl App {
             _ => None,
         };
         let q = AssetQuery {
-            collection_ids: match &self.folder_sel {
+            collection_ids: match &scope {
                 FolderSelection::Collections(ids) => Some(ids.clone()),
                 _ => None,
             },
-            folder_id: match &self.folder_sel {
+            folder_id: match &scope {
                 FolderSelection::Folder(fid) => Some(*fid),
                 _ => None,
             },
             folder_recursive: true,
-            folder_id_null: match &self.folder_sel {
+            folder_id_null: match &scope {
                 FolderSelection::Unassigned => Some(true),
                 _ => None,
             },
             source_ids,
-            text_like,
+            text_like: self.submitted_search.clone(),
             ..Default::default()
         };
         const PAGE_SIZE: i64 = 512;
@@ -1160,6 +1360,27 @@ impl App {
                 PAGE_SIZE,
             )?;
         }
+        snapshot
+            .commit()
+            .map_err(icatalog_catalog::CatalogError::from)?;
+        self.pending_collection_selection = None;
+        if scope != self.folder_sel {
+            self.pending_collection_toggle = None;
+        }
+        self.folder_sel = scope;
+        // Ctrl-click can leave the range anchor outside the selected set.
+        self.collection_anchor = self.collection_anchor.filter(|id| {
+            matches!(self.folder_sel, FolderSelection::Collections(_))
+                && self
+                    .collections
+                    .iter()
+                    .find(|c| c.id == *id)
+                    .is_some_and(|old| {
+                        collections
+                            .iter()
+                            .any(|new| new.id == old.id && new.uid == old.uid)
+                    })
+        });
         let selected = self
             .pending_asset_selection
             .take()
@@ -1189,20 +1410,19 @@ impl App {
             self.thumbnail_signatures
                 .retain(|id, _| unchanged.contains(id));
         }
-        if let Some(id) = self.detail_for {
-            if !unchanged.contains(&id) {
-                self.detail_for = None;
-            } else if folder_generation != self.folder_generation {
-                // A CLI batch can add descriptions while a keyword draft is open.
-                self.description = self.ctx.catalog().description(id)?;
-            }
+        if self.folder_generation != folder_generation
+            || self.detail_for.is_some_and(|id| !unchanged.contains(&id))
+        {
+            self.detail_for = None;
         }
         self.folder_generation = folder_generation;
         self.folders = folders;
         self.sources = sources;
         self.collections = collections;
         self.collection_counts = collection_counts;
+        self.collection_generation = collection_generation;
         self.assets = result.assets;
+        self.stale_assets = false;
         self.asset_labels = result.labels;
         self.asset_total = result.total;
         if scope_changed || page != self.loaded_asset_page {
@@ -1240,7 +1460,7 @@ impl App {
         let checked = ids
             .iter()
             .map(|id| {
-                let request = self.thumbnail_request_checked(*id)?;
+                let request = Self::thumbnail_request_checked(self.ctx.catalog(), *id)?;
                 Ok((
                     *id,
                     request.map(|(bytes, orientation)| {
@@ -1476,20 +1696,87 @@ impl App {
             && !self.preview.is_loading()
     }
 
-    fn open_preview(&mut self, id: i64) {
-        if self.can_open_preview() {
-            let Some(uid) = self
+    fn preview_shortcut(&mut self, ctx: &egui::Context) {
+        let pressed = ctx.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, egui::Event::Key {
+                    key: egui::Key::Space,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if modifiers.is_none())
+            })
+        });
+        if !pressed
+            || !self.can_open_preview()
+            || ctx.text_edit_focused()
+            || egui::Popup::is_any_open(ctx)
+        {
+            return;
+        }
+        // A focused control owns Space. Pointer selection can leave focus empty.
+        let target = match ctx.memory(|memory| memory.focused()) {
+            Some(widget) => self
                 .assets
                 .iter()
-                .find(|asset| asset.id == id)
-                .map(|asset| asset.uid.clone())
-            else {
+                .find(|asset| asset_widget_id(&asset.uid) == widget)
+                .map(|asset| asset.id),
+            None => self.selection.primary,
+        };
+        let Some(id) = target else { return };
+        if self.selection.ids.len() > 1 {
+            // Keep the browser selection intact, including its primary and range anchor.
+            let start = if self.selection.ids.contains(&id) {
+                id
+            } else if let Some(primary) = self.selection.primary {
+                primary
+            } else {
                 return;
             };
-            self.pending_collection_toggle = None;
-            let source = self.preview_fetch_source(id);
-            self.preview.start(&self.path, id, &uid, source);
+            let targets = self
+                .assets
+                .iter()
+                .filter(|asset| self.selection.ids.contains(&asset.id))
+                .map(preview::Target::from)
+                .collect();
+            ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space));
+            self.open_preview_targets(start, targets);
+            return;
         }
+        match self.ctx.catalog().preview(id) {
+            Ok(Some(_)) => {
+                ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space));
+                self.selection.focus(id);
+                self.open_preview(id);
+            }
+            Ok(None) => {}
+            Err(error) => self.status = format!("Cannot inspect preview storage: {error}"),
+        }
+    }
+
+    fn open_preview(&mut self, id: i64) {
+        if let Some(asset) = self.assets.iter().find(|asset| asset.id == id) {
+            self.open_preview_targets(id, vec![preview::Target::from(asset)]);
+        }
+    }
+
+    fn open_preview_targets(&mut self, id: i64, targets: Vec<preview::Target>) {
+        if !self.can_open_preview() {
+            return;
+        }
+        let Some((index, target)) = targets.iter().enumerate().find(|(_, t)| t.id == id) else {
+            return;
+        };
+        self.pending_collection_toggle = None;
+        let source = self.preview_fetch_source(id, &target.uid);
+        self.preview.start(
+            &self.path,
+            self.ctx.opened_catalogue_identity(),
+            targets,
+            index,
+            source,
+        );
     }
 
     fn open_original(
@@ -1499,7 +1786,25 @@ impl App {
         target: OriginalTarget,
         egui_ctx: egui::Context,
     ) {
+        let asset = OriginalAsset {
+            id,
+            uid,
+            expected_file: self.ctx.opened_catalogue_identity(),
+        };
+        self.launch_original(asset, target, egui_ctx);
+    }
+
+    fn launch_original(
+        &mut self,
+        asset: OriginalAsset,
+        target: OriginalTarget,
+        egui_ctx: egui::Context,
+    ) {
         if !self.can_open_preview() || self.original_open.is_some() {
+            return;
+        }
+        if let Err(error) = worker::check_opened_file(&self.ctx, asset.expected_file) {
+            self.status = error.to_string();
             return;
         }
         let catalogue = self.path.clone();
@@ -1515,8 +1820,12 @@ impl App {
             .spawn(move || {
                 let result = (|| -> Result<OriginalResult, String> {
                     let mut ctx = Context::open_read_only(&catalogue).map_err(|e| e.to_string())?;
+                    worker::check_opened_file(&ctx, asset.expected_file)
+                        .map_err(|e| e.to_string())?;
                     let mut params = Params::new();
-                    params.set("id", id.to_string()).set("uid", &uid);
+                    params
+                        .set("id", asset.id.to_string())
+                        .set("uid", &asset.uid);
                     let outcome = dispatch_guarded(&mut ctx, "original", &params)
                         .map_err(|e| e.to_string())?;
                     let icatalog_engine::Outcome::Text(path) = outcome else {
@@ -1535,8 +1844,7 @@ impl App {
                         OriginalTarget::Other => {
                             if !applications::system_chooser(path) {
                                 return Ok(OriginalResult::ChooseApplication(
-                                    id,
-                                    uid,
+                                    asset,
                                     catalogue.clone(),
                                 ));
                             }
@@ -1556,26 +1864,25 @@ impl App {
         }
     }
 
-    fn preview_fetch_source(&mut self, id: i64) -> Option<preview::FetchSource> {
-        if !self.replica {
+    fn preview_fetch_source(&mut self, id: i64, uid: &str) -> Option<preview::FetchSource> {
+        if !self.replica
+            || !self
+                .assets
+                .iter()
+                .any(|asset| asset.id == id && asset.uid == uid)
+        {
             return None;
         }
-        let selected = self.assets.iter().find(|asset| asset.id == id)?;
-        let reference = match (
-            self.ctx.catalog().preview_mode(),
-            self.ctx.catalog().preview(id),
-        ) {
-            (Ok(mode), Ok(Some(reference))) if mode == "external" => reference,
-            (Err(error), _) | (_, Err(error)) => {
+        let reference = match self.read_displayed(&[id], |catalog| {
+            Ok((catalog.preview_mode()?, catalog.preview(id)?))
+        }) {
+            Ok((mode, Some(reference))) if mode == "external" => reference,
+            Err(error) => {
                 self.status = format!("Cannot inspect preview storage: {error}");
                 return None;
             }
             _ => return None,
         };
-        let current = self.ctx.catalog().asset(id).ok().flatten()?;
-        if current.uid != selected.uid {
-            return None;
-        }
         let url = self.sync_url.trim().to_owned();
         let disabled_reason = if !self.can_edit_catalogue() {
             Some("Preview fetching is unavailable while this catalogue is read-only or awaiting sync recovery. Cached previews remain viewable.".into())
@@ -1688,6 +1995,10 @@ impl App {
             return;
         }
         let reload_page = self.recovery_phase.as_deref() != Some("applying");
+        if reload_page {
+            // Reopening starts a fresh review, including choices saved elsewhere.
+            self.recovery_session_id = None;
+        }
         let page = self.recovery_page;
         self.conflict_dialog = Some(sync_ui::ConflictDialog {
             conflicts: if reload_page {
@@ -1743,7 +2054,7 @@ impl App {
                 self.selection = Default::default();
                 self.collection_anchor = None;
                 self.search.clear();
-                self.dirty = true;
+                self.submit_search();
                 self.status = "Opened recovery backup in read-only mode.".into();
                 self.set_menu_enabled(true);
             }
@@ -1882,7 +2193,7 @@ impl App {
             || self.source_dialog.is_some()
             || self.folder_dialog.is_some()
             || self.sync_dialog.is_some()
-            || self.conflict_dialog.is_some()
+            || (self.conflict_dialog.is_some() && self.catalogue_error.is_none())
             || self.original_open.is_some()
             || self.preview.is_open()
             || self.preview.is_loading()
@@ -1992,8 +2303,6 @@ impl App {
         if let Some(draft) = self.pending_keyword.take() {
             if result.is_ok() && self.keyword_input == draft {
                 self.keyword_input.clear();
-            } else {
-                self.preserve_keyword_on_reload = true;
             }
         }
         self.scan_progress = None;
@@ -2060,9 +2369,11 @@ impl App {
                                 value.choice = Some(choice);
                             }
                         }
+                        dialog.session_id = resolved.session_id.clone();
                         dialog.all_choices_made = resolved.all_choices_made;
                         dialog.error = None;
                     }
+                    self.recovery_session_id = resolved.session_id;
                     self.recovery_all_choices_made = resolved.all_choices_made;
                 }
                 Ok(outcome) => {
@@ -2122,13 +2433,9 @@ impl App {
         self.set_menu_enabled(self.create_collection.is_none() && self.delete_collection.is_none());
         let finished_scan = self.scan_command.take();
         if finished_scan == Some("previews") || removing_previews {
-            // Refresh the catalogue generation and selected identities without
-            // submitting a search draft or cancelling a queued navigation.
-            if !self.dirty {
-                let applied = self.asset_filter.as_ref().and_then(|q| q.text_like.clone());
-                if self.refresh_with_query(applied).is_err() {
-                    self.dirty = true;
-                }
+            // Preserve queued navigation and retry failed refreshes.
+            if !self.dirty && self.try_refresh().is_err() {
+                self.dirty = true;
             }
             if removing_previews {
                 self.status = match result {
@@ -2334,6 +2641,95 @@ impl App {
         }
     }
 
+    /// A Details reload may refresh the same selection or replace it entirely.
+    /// Keep the draft only for the exact set of assets it was written for.
+    fn bind_keyword_input(&mut self) {
+        if !self.keyword_input.is_empty() {
+            return;
+        }
+        self.keyword_for = self
+            .assets
+            .iter()
+            .filter(|asset| self.selection.ids.contains(&asset.id))
+            .map(|asset| asset.uid.clone())
+            .collect::<HashSet<_>>();
+    }
+
+    fn detached_keyword(&self) -> bool {
+        !self.keyword_input.is_empty()
+            && (self.selection.ids.is_empty()
+                || self.selection.ids.len() != self.keyword_for.len()
+                || self.assets.iter().any(|asset| {
+                    self.selection.ids.contains(&asset.id) && !self.keyword_for.contains(&asset.uid)
+                }))
+    }
+
+    fn keyword_editor(&mut self, ui: &mut egui::Ui, hint: &'static str) -> Option<String> {
+        if self.detached_keyword() {
+            ui.label("A keyword draft belongs to your previous selection.");
+            return None;
+        }
+        keyword_entry(ui, &mut self.keyword_input, hint)
+    }
+
+    fn show_detached_keyword(&mut self, ui: &mut egui::Ui) {
+        if !self.detached_keyword() {
+            return;
+        }
+        self.keyword_recovery(ui, "Unsent keyword for previous selection");
+    }
+
+    fn keyword_recovery(&mut self, ui: &mut egui::Ui, label: &str) {
+        // Available even when Details is hidden or the catalogue is read-only.
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label(label);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.keyword_input.as_str()).desired_width(150.0),
+            )
+            .labelled_by(label.id);
+            if ui.button("Copy keyword").clicked() {
+                ui.ctx().copy_text(self.keyword_input.clone());
+            }
+            if ui
+                .add_enabled(self.worker.is_none(), egui::Button::new("Discard draft"))
+                .clicked()
+            {
+                self.keyword_input.clear();
+                self.bind_keyword_input();
+            }
+        });
+    }
+
+    /// Lazy reads must still refer to the assets shown on this page. Check
+    /// every UID in the same SQLite snapshot as the data it identifies.
+    fn read_displayed<T>(
+        &mut self,
+        ids: &[i64],
+        read: impl FnOnce(&icatalog_catalog::Catalog) -> icatalog_catalog::Result<T>,
+    ) -> icatalog_engine::Result<T> {
+        let catalog = self.ctx.catalog();
+        let snapshot = catalog
+            .connection()
+            .unchecked_transaction()
+            .map_err(icatalog_catalog::CatalogError::from)?;
+        for &id in ids {
+            let displayed = self.assets.iter().find(|asset| asset.id == id);
+            let current = catalog.asset(id)?;
+            if !matches!((displayed, current), (Some(a), Some(b)) if a.uid == b.uid && a.content_hash == b.content_hash)
+            {
+                self.stale_assets = true;
+                return Err(icatalog_engine::EngineError::BadParam(
+                    "the displayed asset changed. Refreshing the browser.".into(),
+                ));
+            }
+        }
+        let data = read(catalog)?;
+        snapshot
+            .commit()
+            .map_err(icatalog_catalog::CatalogError::from)?;
+        Ok(data)
+    }
+
     /// Load the selected asset's annotation, keywords and metadata once per selection.
     fn ensure_detail(&mut self) {
         if self.selection.ids.len() > 1 {
@@ -2341,13 +2737,11 @@ impl App {
             if self.multi_detail_for.as_ref() != Some(&self.selection.ids) && self.worker.is_none()
             {
                 let ids = self.selection.ordered(&self.assets);
-                match self.ctx.catalog().annotation_selection(&ids) {
+                match self.read_displayed(&ids, |catalog| catalog.annotation_selection(&ids)) {
                     Ok(summary) => {
                         self.multi_annotation = Some(summary);
                         self.multi_detail_for = Some(self.selection.ids.clone());
-                        if !std::mem::take(&mut self.preserve_keyword_on_reload) {
-                            self.keyword_input.clear();
-                        }
+                        self.bind_keyword_input();
                     }
                     Err(error) => {
                         self.multi_annotation = None;
@@ -2358,6 +2752,7 @@ impl App {
             }
             return;
         }
+        self.multi_detail_for = None;
         let Some(id) = self.selection.primary else {
             self.detail_for = None;
             self.description = None;
@@ -2373,15 +2768,15 @@ impl App {
         if self.worker.is_some() {
             return;
         }
-        let result = (|| -> icatalog_catalog::Result<_> {
+        let result = self.read_displayed(&[id], |catalog| {
             Ok((
-                self.ctx.catalog().annotation(id)?,
-                self.ctx.catalog().asset_keywords(id)?,
-                self.ctx.catalog().asset_meta(id)?,
-                self.ctx.catalog().asset_collection_ids(id)?,
-                self.ctx.catalog().description(id)?,
+                catalog.annotation(id)?,
+                catalog.asset_keywords(id)?,
+                catalog.asset_meta(id)?,
+                catalog.asset_collection_ids(id)?,
+                catalog.description(id)?,
             ))
-        })();
+        });
         self.detail_for = Some(id);
         match result {
             Ok((annotation, keywords, meta, collections, description)) => {
@@ -2400,9 +2795,7 @@ impl App {
                 self.status = format!("Cannot load asset details: {error}");
             }
         }
-        if !std::mem::take(&mut self.preserve_keyword_on_reload) {
-            self.keyword_input.clear();
-        }
+        self.bind_keyword_input();
     }
 
     fn ensure_selection_collection_membership(&mut self, retry_failed: bool) {
@@ -2420,7 +2813,7 @@ impl App {
         self.selection_membership_loaded = false;
         self.selection_collection_members.clear();
         let ids = self.selection.ordered(&self.assets);
-        match self.ctx.catalog().collection_memberships(&ids) {
+        match self.read_displayed(&ids, |catalog| catalog.collection_memberships(&ids)) {
             Ok(memberships) => {
                 for (asset_id, collection_id) in memberships {
                     self.selection_collection_members
@@ -2502,6 +2895,8 @@ impl App {
         let mut clicked = None;
         let mut double_clicked = None;
         let mut edit_rules = None;
+        let mut convert = None;
+        let mut keyboard_menu = self.keyboard_collection_menu;
         let mut rename = None;
         let mut delete = None;
         let selected_ids: HashSet<i64> = match &self.folder_sel {
@@ -2526,15 +2921,11 @@ impl App {
                 for collection in &self.collections {
                     ui.push_id(&collection.uid, |ui| {
                         let selected = selected_ids.contains(&collection.id);
-                        let count = self
-                            .collection_counts
-                            .get(&collection.id)
-                            .copied()
-                            .unwrap_or(0);
+                        let count = self.collection_counts.get(&collection.id).copied();
                         let row = collection_row(
                             ui,
                             &collection.name,
-                            count,
+                            count.unwrap_or(0),
                             selected,
                             collection.rules.is_some(),
                         )
@@ -2553,32 +2944,36 @@ impl App {
                             double_clicked = Some(collection.id);
                             if let Some(rules) = &collection.rules {
                                 edit_rules = Some((
-                                    collection.id,
-                                    collection.uid.clone(),
-                                    collection.name.clone(),
-                                    rules.clone(),
+                                    collection.clone(),
+                                    smart_collection::RuleInputs::from_rules(rules),
                                 ));
                             } else {
-                                rename = Some((
-                                    collection.id,
-                                    collection.uid.clone(),
-                                    collection.name.clone(),
-                                ));
+                                rename = Some(collection.clone());
                             }
                         } else if row.clicked() {
                             clicked = Some((collection.id, ui.input(|input| input.modifiers)));
                         }
-                        row.context_menu(|ui| {
+                        let keyboard_open = context_menu_requested(ui, &row);
+                        if row.secondary_clicked() {
+                            keyboard_menu = None;
+                        }
+                        if keyboard_open {
+                            keyboard_menu = Some(row.id);
+                            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&row));
+                        }
+                        let mut popup = egui::Popup::context_menu(&row);
+                        if keyboard_menu == Some(row.id) {
+                            popup = popup.anchor(&row);
+                        }
+                        popup.show(|ui| {
                             let enabled = self.can_edit();
-                            if ui
-                                .add_enabled(enabled, egui::Button::new("Rename…"))
-                                .clicked()
-                            {
-                                rename = Some((
-                                    collection.id,
-                                    collection.uid.clone(),
-                                    collection.name.clone(),
-                                ));
+                            let rename_button =
+                                ui.add_enabled(enabled, egui::Button::new("Rename…"));
+                            if keyboard_open {
+                                rename_button.request_focus();
+                            }
+                            if rename_button.clicked() {
+                                rename = Some(collection.clone());
                                 ui.close();
                             }
                             if let Some(rules) = &collection.rules {
@@ -2587,10 +2982,8 @@ impl App {
                                     .clicked()
                                 {
                                     edit_rules = Some((
-                                        collection.id,
-                                        collection.uid.clone(),
-                                        collection.name.clone(),
-                                        rules.clone(),
+                                        collection.clone(),
+                                        smart_collection::RuleInputs::from_rules(rules),
                                     ));
                                     ui.close();
                                 }
@@ -2611,12 +3004,37 @@ impl App {
                                 describe = Some(params);
                                 ui.close();
                             }
+                            let to_smart = collection.rules.is_none();
+                            let button = if to_smart {
+                                "Convert to Smart Collection…"
+                            } else {
+                                "Convert to Manual Collection…"
+                            };
+                            let review = collection
+                                .revision
+                                .zip(self.collection_generation)
+                                .zip(count);
                             if ui
-                                .add_enabled(enabled, egui::Button::new("Delete…"))
+                                .add_enabled(enabled && review.is_some(), egui::Button::new(button))
+                                .clicked()
+                            {
+                                if let Some(((revision, generation), count)) = review {
+                                    convert = Some(CreateCollectionDialog::for_conversion(
+                                        collection, revision, generation, count,
+                                    ));
+                                }
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(
+                                    enabled && collection.revision.is_some(),
+                                    egui::Button::new("Delete…"),
+                                )
                                 .clicked()
                             {
                                 delete = Some((
                                     collection.id,
+                                    collection.revision,
                                     collection.uid.clone(),
                                     collection.name.clone(),
                                 ));
@@ -2648,6 +3066,7 @@ impl App {
         if let Some(params) = describe {
             self.describe(params);
         }
+        self.keyboard_collection_menu = keyboard_menu;
         if let Some(id) = double_clicked {
             self.pending_collection_toggle = None;
             self.folder_sel = FolderSelection::Collections(vec![id]);
@@ -2677,31 +3096,37 @@ impl App {
                 self.select_collection(id, modifiers);
             }
         }
-        if let Some((id, uid, name, rules)) = edit_rules {
+        if let Some(dialog) = convert {
+            self.pending_collection_toggle = None;
+            self.create_collection = Some(dialog);
+            self.set_menu_enabled(false);
+        }
+        if let Some((collection, rules)) = edit_rules {
             self.create_collection = Some(CreateCollectionDialog {
-                name,
+                name: collection.name.clone(),
                 smart: true,
-                editing_id: Some(id),
-                expected_uid: Some(uid),
-                rules: smart_collection::RuleInputs::from_rules(&rules),
+                editing_id: Some(collection.id),
+                rules,
+                reviewed: Some(collection),
                 ..Default::default()
             });
             self.set_menu_enabled(false);
         }
-        if let Some((id, uid, name)) = rename {
+        if let Some(collection) = rename {
             self.create_collection = Some(CreateCollectionDialog {
-                name,
-                rename_id: Some(id),
-                expected_uid: Some(uid),
+                name: collection.name.clone(),
+                rename_id: Some(collection.id),
+                reviewed: Some(collection),
                 focus_name: true,
                 ..Default::default()
             });
             self.set_menu_enabled(false);
         }
-        if let Some((id, uid, name)) = delete {
+        if let Some((id, Some(revision), uid, name)) = delete {
             self.pending_collection_toggle = None;
             self.delete_collection = Some(DeleteCollectionDialog {
                 id,
+                revision,
                 uid,
                 name,
                 pending: false,
@@ -2743,14 +3168,22 @@ impl App {
             .frame(egui::Frame::popup(&ctx.global_style()).inner_margin(12))
             .show(ctx, |ui| {
                 spacing::dialog(ui);
-                ui.set_width(if dialog.editing_id.is_some() || dialog.smart {
+                ui.set_width(if dialog.smart {
                     580.0
+                } else if dialog.conversion.is_some() {
+                    400.0
                 } else {
                     300.0
                 });
                 cancel = dialog::header(
                     ui,
-                    if dialog.rename_id.is_some() {
+                    if dialog.conversion.is_some() {
+                        if dialog.smart {
+                            "Convert to Smart Collection"
+                        } else {
+                            "Convert to Manual Collection"
+                        }
+                    } else if dialog.rename_id.is_some() {
                         "Rename Collection"
                     } else if dialog.editing_id.is_some() {
                         "Edit Smart Collection"
@@ -2760,56 +3193,9 @@ impl App {
                     !dialog.pending,
                 );
                 ui.add_enabled_ui(!dialog.pending, |ui| {
-                    let name = if dialog.rename_id.is_some() || dialog.editing_id.is_some() {
-                        egui::Grid::new("collection_name")
-                            .num_columns(2)
-                            .min_col_width(0.0)
-                            .spacing(egui::vec2(16.0, 6.0))
-                            .show(ui, |ui| {
-                                let label = ui.label("Name");
-                                let name = ui
-                                    .add(
-                                        egui::TextEdit::singleline(&mut dialog.name)
-                                            .desired_width(240.0)
-                                            .char_limit(1024),
-                                    )
-                                    .labelled_by(label.id);
-                                ui.end_row();
-                                name
-                            })
-                            .inner
-                    } else {
-                        let label = ui.label("Name");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut dialog.name)
-                                .desired_width(f32::INFINITY)
-                                .char_limit(1024),
-                        )
-                        .labelled_by(label.id)
-                    };
-                    if dialog.focus_name {
-                        name.request_focus();
-                        if dialog.rename_id.is_some() {
-                            if let Some(mut state) =
-                                egui::text_edit::TextEditState::load(ui.ctx(), name.id)
-                            {
-                                state
-                                    .cursor
-                                    .set_char_range(Some(egui::text::CCursorRange::two(
-                                        egui::text::CCursor::new(0),
-                                        egui::text::CCursor::new(dialog.name.chars().count()),
-                                    )));
-                                state.store(ui.ctx(), name.id);
-                            }
-                        }
-                        dialog.focus_name = false;
-                    }
-                    let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if dialog.editing_id.is_none() && dialog.rename_id.is_none() {
-                        ui.checkbox(&mut dialog.smart, "Smart Collection");
-                    }
+                    let enter = dialog.show_name_or_confirmation(ui);
                     if dialog.smart {
-                        if dialog.editing_id.is_some() {
+                        if dialog.editing_id.is_some() || dialog.conversion.is_some() {
                             fieldset::show(ui, "Rules", |ui| dialog.rules.show(ui));
                         } else {
                             dialog.rules.show(ui);
@@ -2821,12 +3207,21 @@ impl App {
                     }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        cancel |= ui.button("Cancel").clicked();
-                        let valid = !dialog.name.trim().is_empty();
+                        let cancel_button = ui.button("Cancel");
+                        if let Some(conversion) = &mut dialog.conversion {
+                            if conversion.focus_cancel {
+                                cancel_button.request_focus();
+                                conversion.focus_cancel = false;
+                            }
+                        }
+                        cancel |= cancel_button.clicked();
+                        let valid = dialog.conversion.is_some() || !dialog.name.trim().is_empty();
                         submit = ui
                             .add_enabled(
                                 valid,
-                                egui::Button::new(if dialog.rename_id.is_some() {
+                                egui::Button::new(if dialog.conversion.is_some() {
+                                    "Convert"
+                                } else if dialog.rename_id.is_some() {
                                     "Rename"
                                 } else if dialog.editing_id.is_some() {
                                     "Save"
@@ -2841,7 +3236,9 @@ impl App {
                 if dialog.pending {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(if dialog.rename_id.is_some() {
+                        ui.label(if dialog.conversion.is_some() {
+                            "Converting Collection…"
+                        } else if dialog.rename_id.is_some() {
                             "Renaming collection…"
                         } else if dialog.editing_id.is_some() {
                             "Saving collection…"
@@ -2856,7 +3253,9 @@ impl App {
             self.set_menu_enabled(self.worker.is_none());
         } else if submit && !dialog.pending {
             let mut params = Params::new();
-            if let Some(id) = dialog.rename_id {
+            if let Some(conversion) = &dialog.conversion {
+                params = conversion.params.clone();
+            } else if let Some(id) = dialog.rename_id {
                 params
                     .set("action", "rename")
                     .set("id", id.to_string())
@@ -2881,8 +3280,22 @@ impl App {
             if dialog.smart {
                 dialog.rules.apply(&mut params);
             }
-            if let Some(uid) = &dialog.expected_uid {
-                params.set("expected-uid", uid);
+            if let Some(reviewed) = &dialog.reviewed {
+                params
+                    .set("expected-uid", &reviewed.uid)
+                    .set("expected-name", &reviewed.name);
+                if let (Some(_), Some(rules)) = (dialog.editing_id, &reviewed.rules) {
+                    match rules.to_json() {
+                        Ok(json) => {
+                            params.set("expected-rules-json", json);
+                        }
+                        Err(error) => {
+                            dialog.error =
+                                Some(format!("Cannot verify the original rules: {error}"));
+                            return;
+                        }
+                    }
+                }
             }
             self.run_command("collection", &params);
             if let Some(dialog) = &mut self.create_collection {
@@ -2930,7 +3343,8 @@ impl App {
             params
                 .set("action", "delete")
                 .set("id", id.to_string())
-                .set("expected-uid", &dialog.uid);
+                .set("expected-uid", &dialog.uid)
+                .set("expected-revision", dialog.revision.to_string());
             self.run_command("collection", &params);
             if let Some(dialog) = &mut self.delete_collection {
                 dialog.pending = self.worker.is_some();
@@ -2953,7 +3367,7 @@ impl App {
             self.open_preview(id);
         }
         let ctx = &response.ctx;
-        let keyboard_open = asset_menu_requested(ui, response);
+        let keyboard_open = context_menu_requested(ui, response);
         let open_menu = keyboard_open || response.secondary_clicked();
         // egui may pick the nearest widget when a press lands in a narrow gap.
         // An asset drag must start inside its cell; gaps belong to rectangle selection.
@@ -3226,7 +3640,8 @@ impl App {
                     let (id, name) = (asset.id, asset.name.clone());
                     self.ensure_texture(ui.ctx(), id);
                     if self.worker.is_none() && !self.list_metadata.contains_key(&id) {
-                        let metadata = list_row::Metadata::load(self.ctx.catalog(), id);
+                        let metadata = self
+                            .read_displayed(&[id], |catalog| list_row::Metadata::load(catalog, id));
                         let metadata = match metadata {
                             Ok(metadata) => Some(metadata),
                             Err(error) => {
@@ -3286,7 +3701,10 @@ impl App {
             }
             return;
         }
-        let (bytes, orientation) = match self.thumbnail_request_checked(id) {
+        let request = self.read_displayed(&[id], |catalog| {
+            Self::thumbnail_request_checked(catalog, id)
+        });
+        let (bytes, orientation) = match request {
             Ok(Some(request)) => request,
             Ok(None) => {
                 self.attempted_thumbnails.insert(id);
@@ -3314,14 +3732,16 @@ impl App {
 
     #[cfg(test)]
     fn thumbnail_request(&self, id: i64) -> Option<(Vec<u8>, Option<i64>)> {
-        self.thumbnail_request_checked(id).ok().flatten()
+        Self::thumbnail_request_checked(self.ctx.catalog(), id)
+            .ok()
+            .flatten()
     }
 
     fn thumbnail_request_checked(
-        &self,
+        catalog: &icatalog_catalog::Catalog,
         id: i64,
-    ) -> icatalog_engine::Result<Option<(Vec<u8>, Option<i64>)>> {
-        let t = self.ctx.catalog().thumbnail_bounded(
+    ) -> icatalog_catalog::Result<Option<(Vec<u8>, Option<i64>)>> {
+        let t = catalog.thumbnail_bounded(
             id,
             i64::from(icatalog_media::GRID_LONG_EDGE),
             thumbnail_loader::MAX_ENCODED_BYTES,
@@ -3330,10 +3750,7 @@ impl App {
         let orientation = if t.orientation_applied {
             None
         } else {
-            self.ctx
-                .catalog()
-                .asset_meta(id)?
-                .and_then(|m| m.orientation)
+            catalog.asset_meta(id)?.and_then(|m| m.orientation)
         };
         Ok(Some((t.bytes, orientation)))
     }
@@ -3530,6 +3947,28 @@ impl App {
         }
     }
 
+    fn rating_shortcut(&mut self, ctx: &egui::Context) -> Option<Params> {
+        let stars = ctx.input(rating::selection_shortcut)?;
+        if self.selection.ids.is_empty()
+            || self.workspace_blocked()
+            || !self.can_edit_catalogue()
+            || ctx.text_edit_focused()
+            || egui::Popup::is_any_open(ctx)
+        {
+            return None;
+        }
+        // A shortcut may change membership of the active Smart Collection.
+        if !self.keyword_input.is_empty() {
+            self.status = "Add or clear the unfinished keyword in Details before rating.".into();
+            return None;
+        }
+        Some(selection_edit_params(
+            &self.selection.ordered(&self.assets),
+            "rating",
+            &stars.to_string(),
+        ))
+    }
+
     fn details_panel(&mut self, ui: &mut egui::Ui) -> Option<Params> {
         if self.selection.ids.len() > 1 {
             ui.heading(format!("{} assets selected", self.selection.ids.len()));
@@ -3572,9 +4011,7 @@ impl App {
             }
             fieldset::show(ui, "Keywords", |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if let Some(name) =
-                        keyword_entry(ui, &mut self.keyword_input, "add to selection")
-                    {
+                    if let Some(name) = self.keyword_editor(ui, "add to selection") {
                         edit = Some(selection_edit_params(
                             &self.selection.ordered(&self.assets),
                             "keyword-exact",
@@ -3713,17 +4150,23 @@ impl App {
         }
         fieldset::show(ui, "Keywords", |ui| {
             ui.horizontal_wrapped(|ui| {
-                if let Some(name) = keyword_entry(ui, &mut self.keyword_input, "add") {
+                if let Some(name) = self.keyword_editor(ui, "add") {
                     edit = Some(edit_params(id, "keyword-exact", &name));
                 }
                 if !self.keywords.is_empty() && ui.button("Clear all").clicked() {
-                    edit = Some(edit_params(id, "clear-keywords", "true"));
+                    if let Some(generation) = self.folder_generation {
+                        let mut params = edit_params(id, "clear-keywords", "true");
+                        params.set("expected-generation", generation.to_string());
+                        edit = Some(params);
+                    } else {
+                        self.status = "Refresh the catalogue before clearing keywords.".into();
+                    }
                 }
             });
             for keyword in &self.keywords {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(keyword);
-                    if ui.small_button("remove").clicked() {
+                    if icon_button::bin(ui, &format!("Remove keyword {keyword}")).clicked() {
                         edit = Some(edit_params(id, "remove-keyword-exact", keyword));
                     }
                 });
@@ -3737,12 +4180,18 @@ fn keyword_entry(ui: &mut egui::Ui, input: &mut String, hint: &'static str) -> O
     let response = ui.add(
         egui::TextEdit::singleline(input)
             .hint_text(hint)
+            .align(egui::Align2::LEFT_CENTER)
+            .return_key(None)
             .desired_width(150.0),
     );
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label("Add keyword"));
+    // Handle Enter while this field owns focus, without treating a blur as a submission.
+    let enter = response.enabled()
+        && response.has_focus()
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     let name = input.trim();
-    (ui.button("Add").clicked() && !name.is_empty()).then(|| name.to_owned())
+    ((ui.button("Add").clicked() || enter) && !name.is_empty()).then(|| name.to_owned())
 }
 
 /// A monochrome sparkle from the already-bundled symbol fonts.
@@ -3890,8 +4339,8 @@ fn draw_tile(
     img_rect
 }
 
-/// Advertise the asset menu and handle non-pointer requests at the asset itself.
-fn asset_menu_requested(ui: &egui::Ui, response: &egui::Response) -> bool {
+/// Advertise context menus and handle non-pointer requests at the focused row or tile.
+fn context_menu_requested(ui: &egui::Ui, response: &egui::Response) -> bool {
     let ctx = &response.ctx;
     ctx.accesskit_node_builder(response.id, |node| {
         node.set_has_popup(egui::accesskit::HasPopup::Menu);
@@ -4011,10 +4460,13 @@ impl eframe::App for App {
                     self.original_open = None;
                     match result {
                         OriginalResult::Status(message) => self.status = message,
-                        OriginalResult::ChooseApplication(id, uid, catalogue) => {
-                            if self.path == catalogue && self.can_open_preview() {
+                        OriginalResult::ChooseApplication(asset, catalogue) => {
+                            if self.path == catalogue
+                                && self.ctx.opened_catalogue_identity() == asset.expected_file
+                                && self.can_open_preview()
+                            {
                                 self.status.clear();
-                                self.original_picker_asset = Some((id, uid));
+                                self.original_picker_asset = Some(asset);
                                 self.pickers
                                     .ask(ui.ctx(), pickers::Intent::OtherApplication);
                             } else {
@@ -4030,10 +4482,9 @@ impl eframe::App for App {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
         }
-        if let Some((id, uid, application)) = self.pending_original_app.take() {
-            self.open_original(
-                id,
-                uid,
+        if let Some((asset, application)) = self.pending_original_app.take() {
+            self.launch_original(
+                asset,
                 OriginalTarget::Application(application),
                 ui.ctx().clone(),
             );
@@ -4072,6 +4523,9 @@ impl eframe::App for App {
                 ui.heading(APP_NAME);
                 if let Some(error) = self.catalogue_error.clone() {
                     ui.label(error);
+                    if !self.keyword_input.is_empty() {
+                        self.keyword_recovery(ui, "Unsent keyword");
+                    }
                     if ui.button("Reopen catalogue").clicked() {
                         self.reopen_after_sync();
                     }
@@ -4096,7 +4550,10 @@ impl eframe::App for App {
             self.sync_check_consent(ui.ctx());
             return;
         }
-        if self.dirty && self.worker.is_none() {
+        // Keep a menu or preview bound to its original targets until closed.
+        let reload_stale =
+            self.stale_assets && !egui::Popup::is_any_open(ui.ctx()) && !self.preview.is_open();
+        if (self.dirty || reload_stale) && self.worker.is_none() {
             self.dirty = false;
             self.refresh_browser(ui.ctx());
         }
@@ -4176,6 +4633,7 @@ impl eframe::App for App {
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::W)) {
             self.request_close_catalogue();
         }
+        self.preview_shortcut(&ctx);
         // Fallback toolbar menu when no native menu bar could be installed
         // (non-macOS today).
         if self.menu.is_none() {
@@ -4315,7 +4773,8 @@ impl eframe::App for App {
             return;
         }
 
-        egui::Panel::bottom("status").show(ui, |ui| {
+        footer::show(ui, "status", |ui| {
+            self.show_detached_keyword(ui);
             if let Some(warning) = self.workspace.warning() {
                 ui.label(warning);
             }
@@ -4536,7 +4995,7 @@ impl eframe::App for App {
             .retain(|id, _| self.visible_thumbnails.contains(id));
         self.list_metadata
             .retain(|id, _| self.visible_thumbnails.contains(id));
-        if let Some(params) = edit {
+        if let Some(params) = edit.or_else(|| self.rating_shortcut(&ctx)) {
             self.run_command("edit", &params);
         }
         if let Some(params) = collection_command {
@@ -4627,6 +5086,7 @@ mod tests {
     #[test]
     fn refresh_error_preserves_previous_results_and_reports_failure() {
         let mut app = app();
+        app.search = "10000.png".into();
         app.ctx
             .catalog()
             .connection()
@@ -4636,6 +5096,15 @@ mod tests {
         assert_eq!(app.assets.len(), 512);
         assert_eq!(app.asset_total, 10_000);
         assert!(app.status.contains("Cannot refresh catalogue"));
+        assert_eq!(app.search, "10000.png");
+        app.ctx
+            .catalog()
+            .connection()
+            .execute_batch("ALTER TABLE unavailable_source RENAME TO source")
+            .unwrap();
+        app.try_refresh().unwrap();
+        assert_eq!(app.search, "10000.png");
+        assert_eq!(app.asset_total, 10_000);
     }
 
     #[test]
@@ -4655,6 +5124,7 @@ mod tests {
         output.textures_delta.clear();
         assert!(!app.reset_asset_scroll);
         app.search = "10000.png".into();
+        app.submit_search();
         app.refresh();
         assert_eq!(app.asset_page, 0);
         assert_eq!(app.asset_total, 1);

@@ -3,19 +3,24 @@ use super::is_initialised;
 use super::media_root::{MediaRoot, MediaRootIdentity};
 use super::require_catalogue;
 use super::scan::{
-    ingest, note_skip, parse_recursive, preview_cache_directories, skip_rows, walk, Ingested,
-    SkipReason,
+    ingest, note_skip, parse_recursive, preview_cache_directories, skip_rows, walk, CaseAliases,
+    Ingested, SkipReason,
 };
 use crate::{
     Command, Context, EngineError, Outcome, ParamSpec, Params, Result, ScanPhase, ScanProgress,
 };
 use icatalog_catalog::{Asset, AssetQuery, Source};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 pub(crate) struct Update;
+
+struct Additions {
+    directory: MediaRootIdentity,
+    files: Vec<PathBuf>,
+}
 
 impl Command for Update {
     fn id(&self) -> &'static str {
@@ -46,8 +51,12 @@ impl Command for Update {
     fn run(&self, ctx: &mut Context, params: &Params) -> Result<Outcome> {
         require_catalogue(ctx)?;
         let recursive = parse_recursive(params.get("recursive"))?;
-        let all = ctx.catalog().query_assets(&AssetQuery::default())?;
+        let mut all = ctx.catalog().query_assets(&AssetQuery::default())?;
+        // A legacy display spelling cannot choose a scan root, resolve a
+        // source alias or establish that an original is missing.
+        all.retain(|asset| super::media_root::original_path(asset).is_ok());
         let known_paths: HashSet<&Path> = all.iter().map(|asset| Path::new(&asset.path)).collect();
+        let mut aliases = None;
         let sources = ctx.catalog().all_sources()?;
         let folders = ctx.catalog().all_folders()?;
         let folder_source: HashMap<i64, i64> = folders
@@ -114,45 +123,98 @@ impl Command for Update {
         let mut blocked = HashSet::new();
         let mut explicit_blocked = false;
         let mut validated_sources = HashSet::new();
-        for (root, rec) in &scopes {
-            if let Some(source) = source_for(&sources, root) {
-                if let Some(scope) = &explicit {
-                    scope.validate_source(source, &mut validated_sources)?;
+        // Refresh every known asset before comparing new files with the
+        // catalogue's content hashes. A copy in one directory may match the
+        // old or new bytes of an edited original in a later directory.
+        let mut work: VecDeque<_> = scopes
+            .iter()
+            .map(|(root, recursive)| (root.as_path(), *recursive, None::<Additions>))
+            .collect();
+        while let Some((root, recursive, additions)) = work.pop_front() {
+            ctx.check_cancelled()?;
+            let walk_root = explicit.as_ref().map_or(root, |scope| &scope.real);
+            let (media, files, discovering) = if let Some(pending) = additions {
+                // Reopen only the current directory. Holding one descriptor
+                // per directory until the last refresh can exhaust handles.
+                let media = MediaRoot::open(std::fs::canonicalize(walk_root)?)?;
+                if media.identity()? != pending.directory {
+                    return Err(EngineError::Unsupported(
+                        "scan directory changed during update".into(),
+                    ));
                 }
-                // A previously catalogued parent is a scan root in default
-                // mode. The walk's entry checks alone cannot vet that root.
-                let checked = source_roots
-                    .access(
-                        source,
-                        root,
-                        explicit.as_ref().and_then(|s| s.source_identity(source)),
-                    )
-                    .and_then(|(mounted, relative)| mounted.check_directory(relative));
-                if let Err(error) = checked {
-                    errors += 1;
-                    if error.kind() != ErrorKind::NotFound {
-                        explicit_blocked = explicit.is_some();
-                        blocked.insert(root.as_path());
+                (media, pending.files, false)
+            } else {
+                if let Some(source) = source_for(&sources, root) {
+                    if let Some(scope) = &explicit {
+                        scope.validate_source(source, &mut validated_sources)?;
                     }
-                    continue;
+                    // A previously catalogued parent is a scan root in default
+                    // mode. The walk's entry checks alone cannot vet that root.
+                    let checked = source_roots
+                        .access(
+                            source,
+                            root,
+                            explicit.as_ref().and_then(|s| s.source_identity(source)),
+                        )
+                        .and_then(|(mounted, relative)| mounted.check_directory(relative));
+                    if let Err(error) = checked {
+                        errors += 1;
+                        if error.kind() != ErrorKind::NotFound {
+                            explicit_blocked = explicit.is_some();
+                            blocked.insert(root);
+                        }
+                        continue;
+                    }
                 }
-            }
-            let walk_root = explicit
-                .as_ref()
-                .map_or(root.as_path(), |scope| &scope.real);
-            if explicit.is_some() && std::fs::canonicalize(root)? != walk_root {
-                return Err(EngineError::Unsupported(
-                    "selected directory changed during update".into(),
-                ));
-            }
-            let w = walk(walk_root, *rec, ctx, &preview_directories)?;
-            errors += w.errors;
-            for path in &w.files {
+                if explicit.is_some() && std::fs::canonicalize(root)? != walk_root {
+                    return Err(EngineError::Unsupported(
+                        "selected directory changed during update".into(),
+                    ));
+                }
+                let Ok(media) = std::fs::canonicalize(walk_root).and_then(MediaRoot::open) else {
+                    errors += 1;
+                    continue;
+                };
+                let w = walk(walk_root, &media, recursive, ctx, &preview_directories)?;
+                errors += w.errors;
+                (media, w.files, true)
+            };
+            let mut new_files = Vec::new();
+            for path in files {
                 ctx.check_cancelled()?;
-                let logical = match &explicit {
-                    Some(scope) => scope.catalogue_path(path, &known_paths),
+                let mut logical = match &explicit {
+                    Some(scope) => scope.catalogue_path(&path, &known_paths),
                     None => Cow::Borrowed(path.as_path()),
                 };
+                let mut alias = None;
+                if discovering
+                    && !known_paths.contains(logical.as_ref())
+                    && super::scan::has_image_ext(&logical)
+                {
+                    let index = match &aliases {
+                        Some(index) => index,
+                        None => {
+                            let mut index = CaseAliases::default();
+                            for asset in &all {
+                                ctx.check_cancelled()?;
+                                index.record(&asset.path);
+                            }
+                            aliases.insert(index)
+                        }
+                    };
+                    alias = index.lookup(&logical)?;
+                    if let (None, Some(scope)) = (alias, &explicit) {
+                        if let Some((candidate, old)) = scope.recorded_alias(&path, index)? {
+                            logical = Cow::Owned(candidate);
+                            alias = Some(old);
+                        }
+                    }
+                    let Some(old) = alias else {
+                        new_files.push(path);
+                        continue;
+                    };
+                    seen.insert(old.to_owned());
+                }
                 let f = logical.as_ref();
                 if f.to_str().is_none() {
                     // Older imports could store this lossy spelling. Keep it
@@ -171,16 +233,15 @@ impl Command for Update {
                 seen.insert(f.to_string_lossy().into_owned());
                 scanned += 1;
                 let mut folder_id = None;
-                let mut confined = None;
-                if let Some(src) = source_for(&sources, f) {
+                let confined = if let Some(src) = source_for(&sources, f) {
                     if let Some(scope) = &explicit {
                         scope.validate_source(src, &mut validated_sources)?;
                     }
-                    confined = Some(source_roots.access(
+                    let access = source_roots.access(
                         src,
                         f,
                         explicit.as_ref().and_then(|s| s.source_identity(src)),
-                    ));
+                    );
                     if let std::collections::hash_map::Entry::Vacant(e) = folderizers.entry(src.id)
                     {
                         if let Some(fz) = Folderizer::for_source(ctx, src)? {
@@ -190,9 +251,16 @@ impl Command for Update {
                     if let Some(fz) = folderizers.get_mut(&src.id) {
                         folder_id = fz.folder_for(ctx, f)?;
                     }
-                }
-                let result = match confined.transpose() {
-                    Ok(confined) => ingest(ctx, f, true, folder_id, confined),
+                    access
+                } else {
+                    // Even an unassigned file must be opened beneath the
+                    // directory we walked, using its discovered spelling.
+                    path.strip_prefix(walk_root)
+                        .map(|relative| (&media, relative))
+                        .map_err(std::io::Error::other)
+                };
+                let result = match confined {
+                    Ok(confined) => ingest(ctx, f, alias, true, folder_id, confined),
                     Err(_) => Ok(Ingested::Failed),
                 };
                 match result {
@@ -219,6 +287,21 @@ impl Command for Update {
                     completed: scanned,
                     total: None,
                 });
+            }
+            if !media.still_at(walk_root)? {
+                return Err(EngineError::Unsupported(
+                    "scan directory changed during update".into(),
+                ));
+            }
+            if !new_files.is_empty() {
+                work.push_back((
+                    root,
+                    false,
+                    Some(Additions {
+                        directory: media.identity()?,
+                        files: new_files,
+                    }),
+                ));
             }
         }
         // Missing: catalogued files in scope that were not walked and are gone
@@ -384,6 +467,29 @@ impl<'a> ExplicitScope<'a> {
                 (real.as_os_str().len(), self.requested.starts_with(mount))
             })
             .map(|(mount, _, relative)| mount.join(relative))
+    }
+
+    // As for an exact match, prefer an existing row on the most specific
+    // recorded mount over a new path under a different source spelling.
+    fn recorded_alias<'b>(
+        &self,
+        path: &Path,
+        aliases: &'b CaseAliases,
+    ) -> Result<Option<(PathBuf, &'b str)>> {
+        let mut found = None;
+        let mut specificity = 0;
+        for (mount, real, _) in &self.mounts {
+            if real.as_os_str().len() > specificity {
+                if let Ok(relative) = path.strip_prefix(real) {
+                    let candidate = mount.join(relative);
+                    if let Some(old) = aliases.lookup(&candidate)? {
+                        found = Some((candidate, old));
+                        specificity = real.as_os_str().len();
+                    }
+                }
+            }
+        }
+        Ok(found)
     }
 
     fn catalogue_path<'b>(&self, path: &'b Path, known: &HashSet<&Path>) -> Cow<'b, Path> {

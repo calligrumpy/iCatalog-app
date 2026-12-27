@@ -852,3 +852,39 @@ fn folder_selection_generation_rejects_replacement() {
     assert!(f.root.join("a/first.png").is_file());
     assert!(!f.root.join("renamed").exists());
 }
+
+#[test]
+fn move_and_folder_rename_refuse_ambiguous_paths() {
+    let mut f = Fixture::new("second.png");
+    let id = f.asset_id("a/first.png");
+    f.ctx
+        .catalog()
+        .connection()
+        .execute("UPDATE asset SET path_raw=X'FF' WHERE id=?1", [id])
+        .unwrap();
+    let before = f.ctx.catalog().asset(id).unwrap();
+    let params = f.params(&id.to_string());
+    let result = dispatch_guarded(&mut f.ctx, "folder", &params);
+    assert!(
+        f.root.join("a/first.png").is_file(),
+        "move returned {result:?}"
+    );
+    assert!(!f.root.join("target/first.png").exists());
+    assert!(result.is_err());
+    assert!(!f.ctx.media_operation_pending().unwrap());
+    let folder = before.as_ref().unwrap().folder_id.unwrap();
+    let err = dispatch_guarded(
+        &mut f.ctx,
+        "folder",
+        Params::new()
+            .set("action", "rename")
+            .set("id", folder.to_string())
+            .set("name", "renamed"),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("unambiguous"), "{err}");
+    assert!(!f.ctx.media_operation_pending().unwrap());
+    assert!(f.root.join("a/first.png").is_file());
+    assert!(!f.root.join("renamed").exists());
+    assert_eq!(f.ctx.catalog().asset(id).unwrap(), before);
+}

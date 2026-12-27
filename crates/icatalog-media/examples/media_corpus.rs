@@ -75,6 +75,14 @@ fn check(root: &Path, case: &Case) -> Result<(), Box<dyn Error>> {
                 (preview.preview_width, preview.preview_height),
             )
         }
+        "moko" => {
+            let preview = icatalog_media::moko::extract_preview(&source)?;
+            (
+                preview.png,
+                (preview.canvas_width, preview.canvas_height),
+                (preview.preview_width, preview.preview_height),
+            )
+        }
         "reb" => {
             let preview = icatalog_media::reb::extract_preview(&source)?;
             (

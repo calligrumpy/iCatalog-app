@@ -12,6 +12,11 @@ Media or Phase One source code or assets are included.
 | Candle and Tokenizers | [Candle](https://github.com/huggingface/candle), [Tokenizers](https://github.com/huggingface/tokenizers) | Candle MIT OR Apache-2.0, Tokenizers Apache-2.0 | Native CPU inference and English decoding under the optional `descriptions` feature. |
 | Description benchmark | [scikit-image sample credits](https://scikit-image.org/docs/stable/api/skimage.data.html), [v0.24.0 data](https://github.com/scikit-image/scikit-image/tree/v0.24.0/skimage/data) | Public domain or CC0 | Astronaut and Hubble Deep Field (NASA), camera (Lav Varshney), Chelsea and clock (Stefan van der Walt), coffee (Rachel Michetti), horse (Andreas Preuss), rocket (SpaceX). Downloaded for the opt-in benchmark. |
 | Landscape benchmark | [Tetons reflected in String Lake](https://commons.wikimedia.org/wiki/File:Tetons_reflected_in_String_Lake_(48877043197).jpg) | Public domain, National Park Service | NPS/Adams, Grand Teton National Park. Downloaded for the opt-in benchmark. |
+| `base64` 0.22.1 | [crates.io](https://crates.io/crates/base64/0.22.1) | MIT OR Apache-2.0 | Decode InDesign JPEG data read with the existing `craft-xml` pin and encode synthetic test data (D237). |
+| `resvg` and `usvg` 0.48.1 | [resvg](https://github.com/linebender/resvg) | MIT OR Apache-2.0 | Render the bundled iCatalog SVG at desktop display sizes (D234). |
+| `embed-resource` 3.0.12 | [embed-resource](https://crates.io/crates/embed-resource/3.0.12) | MIT | Build helper for the Windows executable icon (D234). |
+| `heifer`, `heifer-isobmff` and `heifer-hevc-dec` 1.11.0, `heifer-av1-dec` 1.10.0 and `heifer-core` 1.1.0 | [Heifer](https://github.com/HarpeLm/Heifer), [crates.io](https://crates.io/crates/heifer/1.11.0) | MIT OR Apache-2.0. iCatalog uses the [shared MIT licence](licenses/heifer/LICENSE-MIT) and retains the [HEVC decoder notice](licenses/heifer/NOTICE). | HEIC and AVIF thumbnail and preview decoding. |
+| `rcgen` 0.13.2, `getrandom` 0.3.4 and `time` 0.3.55 | [rcgen](https://crates.io/crates/rcgen), [getrandom](https://crates.io/crates/getrandom), [time](https://crates.io/crates/time) | MIT OR Apache-2.0 | Optional private HTTPS certificate issuance, random sync token generation and validity dates (D226). |
 | `tiny_http` 0.12.0 | [tiny-http/tiny-http](https://github.com/tiny-http/tiny-http), crates.io release 0.12.0 | MIT OR Apache-2.0; both licence texts retained in `vendor/tiny_http/` | Vendored HTTP server dependency, patched for bounded rejected-request handling and fallible Rustls TLS configuration. See [patch notes](vendor/tiny_http/ICATALOG-PATCH.md). |
 | `renamore` 0.3.2 | [indianakernick/renamore](https://github.com/indianakernick/renamore), crates.io release 0.3.2 | MIT OR Apache-2.0 | Windows-only exclusive rename API for original media and folders (D146). |
 | Craft media and GUI crates | [storytold/craft-libs](https://github.com/storytold/craft-libs/tree/249a41bd9306a1b34330ac94e596a1a8b881378a), exact revision `249a41bd9306a1b34330ac94e596a1a8b881378a` | MIT OR Apache-2.0; texts and upstream notices retained in `licenses/craft-libs/` | RAW preview/sensor decode and basic development, metadata/TIFF, PSD/KRA/ORA/Affinity/EPS/PDF/Craft document renditions; native docking/workspace components, widget palettes, toolbar fitting/overflow, icon buttons, section layout and queued pickers. See [coverage](docs/media-support.md). |
@@ -23,14 +28,24 @@ Media or Phase One source code or assets are included.
 | `craft-zip` and `craft-xml` | Same exact craft-libs revision above | MIT OR Apache-2.0; covered by the retained Craft licence texts | Bounded ZIP/XML reads for saved `.reb` canvas PNG extraction (D108); no layer rendering or external file access. |
 | `craft-plist` | Same exact craft-libs revision above | MIT OR Apache-2.0; covered by the retained Craft licence texts and upstream attribution | Bounded binary property-list reading for Procreate/ProCraft document geometry; existing craft-zip reads the saved QuickLook PNG (D111). No application code copied. |
 
+D232 test fixtures in `crates/icatalog-engine/tests/heif/` and
+`crates/icatalog-media/tests/heif/` use original public-domain patterns of
+red and blue halves and alternating transparent and opaque columns (white
+or red and blue). The small files were encoded once with heif-enc
+1.23.4. Builds and tests need no external encoder.
+
+D174 uses the same `craft-zip` pin and generated Rust fixtures. The supplied
+Moko document and export stay in the optional sample corpus. See
+[Moko evidence](docs/moko-format.md).
+
 D111 normal tests generate original binary plist/ZIP/PNG fixtures. Only the
 owner-authorized ProCraft examples belong in the optional corpus; the private
 third-party Procreate document, reference image and extracted artwork are excluded.
 
-D108 fixtures in `crates/icatalog-media/tests/craft/reb.rs` and `crates/icatalog-engine/tests/craft_import/reb.rs` generate original synthetic pixels/XML/ZIP bytes under this repository’s MIT licence. The supplied REB/export pair stays in the optional sample corpus with unresolved provenance/licensing; see [REB evidence](docs/reb-format.md).
+D108 fixtures in `crates/icatalog-media/tests/documents/reb.rs` and `crates/icatalog-engine/tests/document_import/reb.rs` generate original synthetic pixels/XML/ZIP bytes under this repository’s MIT licence. The supplied REB/export pair stays in the optional sample corpus with unresolved provenance/licensing; see [REB evidence](docs/reb-format.md).
 
-D106 test images and database fixtures in `crates/icatalog-media/tests/craft/clip.rs` and
-`crates/icatalog-engine/tests/craft_import/clip.rs` are generated in Rust from original
+D106 test images and database fixtures in `crates/icatalog-media/tests/documents/clip.rs` and
+`crates/icatalog-engine/tests/document_import/clip.rs` are generated in Rust from original
 synthetic pixels/schema data, under this repository's MIT licence. The owner's
 local `.clip`/PNG pair lives in the optional separate sample repository (D107).
 It is not published or embedded in normal tests; its manifest records unresolved

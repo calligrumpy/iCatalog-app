@@ -975,7 +975,7 @@ fn clone_initialises_a_client_through_the_cli_without_init_or_a_manual_copy() {
 }
 
 #[test]
-fn cli_reviews_and_accepts_server_asset_deletion() {
+fn cli_reviews_and_accepts_server_asset_and_collection_deletion() {
     let dir = tempfile::tempdir().unwrap();
     let server_path = dir.path().join("server.icatalog");
     let mut server = icatalog_engine::Context::open(&server_path).unwrap();
@@ -984,7 +984,8 @@ fn cli_reviews_and_accepts_server_asset_deletion() {
         .catalog()
         .connection()
         .execute_batch(
-            "INSERT INTO asset(uid,name,path) VALUES('deleted','Photo.jpg','/synthetic/Photo.jpg')",
+            "INSERT INTO asset(uid,name,path) VALUES('deleted','Photo.jpg','/synthetic/Photo.jpg');
+             INSERT INTO collection(uid,name) VALUES('album','Holiday')",
         )
         .unwrap();
     let listener = icatalog_sync::server::bind("127.0.0.1:0").unwrap();
@@ -1013,7 +1014,9 @@ fn cli_reviews_and_accepts_server_asset_deletion() {
         "--keyword-exact",
         "offline draft",
     ]);
+    run(&["collection", name, "add", "--id", "1", "--asset", "1"]);
     let canonical = icatalog_engine::Context::open_existing(&server_path).unwrap();
+    canonical.catalog().delete_collection(1).unwrap();
     canonical.catalog().delete_asset(1).unwrap();
     run(&["sync", name, "--url", &url]);
     let list = run(&["sync-resolve", name, "--action", "list"]);
@@ -1047,7 +1050,7 @@ fn cli_reviews_and_accepts_server_asset_deletion() {
         .lines()
         .find_map(|line| line.strip_prefix("Recovery backup: "))
         .unwrap();
-    run(&[
+    let chosen = run(&[
         "sync-resolve",
         name,
         "--action",
@@ -1061,13 +1064,78 @@ fn cli_reviews_and_accepts_server_asset_deletion() {
         "--choice",
         "server",
     ]);
+    let updated = chosen
+        .lines()
+        .find_map(|line| line.strip_prefix("Session: ")?.split_whitespace().next())
+        .unwrap();
+    assert_ne!(session, updated);
+    let collection = run(&[
+        "sync-resolve",
+        name,
+        "--action",
+        "show",
+        "--session-id",
+        updated,
+        "--key",
+        "collection:album",
+    ]);
+    for field in [
+        "Holiday",
+        "type=\"manual\"",
+        "member_count=1",
+        "members={deleted}",
+        "Accept server absence with --field existence --choice server",
+    ] {
+        assert!(collection.contains(field), "{collection}");
+    }
+    let accepted = run(&[
+        "sync-resolve",
+        name,
+        "--action",
+        "choose",
+        "--session-id",
+        updated,
+        "--key",
+        "collection:album",
+        "--field",
+        "existence",
+        "--choice",
+        "server",
+    ]);
+    let updated = accepted
+        .lines()
+        .find_map(|line| line.strip_prefix("Session: ")?.split_whitespace().next())
+        .unwrap();
+    // Leave the journal in place but substitute an untracked catalogue
+    // with the same identity. The reviewed replica must remain recoverable.
+    let saved = dir.path().join("saved.icatalog");
+    std::fs::rename(&path, &saved).unwrap();
+    std::fs::copy(&server_path, &path).unwrap();
+    let refused = icatalog(&[
+        "sync-resolve",
+        name,
+        "--action",
+        "apply",
+        "--session-id",
+        updated,
+        "--url",
+        &url,
+    ]);
+    assert!(!refused.status.success());
+    assert!(
+        s(&refused.stderr).contains("baseline changed"),
+        "{}",
+        s(&refused.stderr)
+    );
+    std::fs::rename(&path, dir.path().join("untracked.icatalog")).unwrap();
+    std::fs::rename(&saved, &path).unwrap();
     let applied = run(&[
         "sync-resolve",
         name,
         "--action",
         "apply",
         "--session-id",
-        session,
+        updated,
         "--url",
         &url,
     ]);
@@ -1077,5 +1145,7 @@ fn cli_reviews_and_accepts_server_asset_deletion() {
     );
     let backup = icatalog_engine::Context::open_read_only(backup_path).unwrap();
     assert_eq!(backup.catalog().annotation(1).unwrap().unwrap().rating, 5);
+    assert_eq!(backup.catalog().collection_assets(1).unwrap(), vec![1]);
+    assert!(canonical.catalog().all_collections().unwrap().is_empty());
     assert!(!run(&["list", name]).contains("Photo.jpg"));
 }

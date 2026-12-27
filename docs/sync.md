@@ -2,7 +2,7 @@
 
 For setup and everyday use, start with [Using iCatalog sync](sync-user-guide.md). This document describes the protocol and recovery guarantees.
 
-D20 is implemented in HTTP protocol v2, including Collection edits requested in D44. Schema v7 introduced sync state; schema v8 adds Maximum Rating rules (D57), schema v9 adds grouped All/Any rules (D117), schema v10 adds Collection deletion tombstones (D125), and schema v11 adds ten color categories (D152). The server owns media-derived catalogue data; replicas upload ratings, labels, keywords and Collections, including revision-checked deletions. Catalogues and previews travel server to client. D18/D19 snapshot uploads and fingerprint sidecars are retired. Desktop check-on-open and durable conflict recovery are described below (D99); D162 adds incremental catalogue pulls for established replicas. D101 provides a native stored-preview viewer.
+D20 is implemented in HTTP protocol v2, including Collection edits requested in D44. Schema v7 introduced sync state; schema v8 adds Maximum Rating rules (D57), schema v9 adds grouped All/Any rules (D117), schema v10 adds Collection deletion tombstones (D125), and schema v11 adds ten color categories (D152). Schema v12 repairs oversized legacy Collection UIDs (D198) within the existing protocol limits. Update both peers before upgrading a catalogue. The server owns media-derived catalogue data; replicas upload ratings, labels, keywords and Collections, including revision-checked deletions. Catalogues and previews travel server to client. D18/D19 snapshot uploads and fingerprint sidecars are retired. Desktop check-on-open and durable conflict recovery are described below (D99); D162 adds incremental catalogue pulls for established replicas. D101 provides a native stored-preview viewer.
 
 An interrupted local file operation (D146) must be recovered before a sync
 can replace that catalogue. On the machine that can access the originals, inspect
@@ -16,6 +16,10 @@ Multiple-format Smart Collection rules (D109) keep their existing text represent
 
 Each computer opens a local SQLite copy. `icatalog serve` owns the canonical catalogue on the NAS; `icatalog sync` pushes supported local edits before pulling the latest catalogue. SQLite is never shared directly over SMB/NFS. An unreachable server defers catalogue sync without replacing the local copy.
 
+The service checks the open file's identity before serving catalogue data
+or accepting edits, including requests for cached snapshots (D218). If the
+path now points to another copy, check the path and restart the service.
+
 Catalogue IDs must match. New IDs contain 1–1024 printable ASCII bytes without leading or trailing spaces; internal spaces are valid. The ID stays exact in protocol lines and HTTP headers. A server with an older invalid ID refuses to start rather than serving an unusable snapshot. Assets use their existing stable `uid`. Collections now also have immutable UIDs: migration v7 derives existing IDs deterministically from catalogue ID and numeric collection ID, so independently migrated copies agree; new Collections receive random 128-bit IDs. Numeric Collection IDs remain local database keys and CLI handles; wire membership uses asset UIDs. Concurrently created Collections cannot collide merely because their numeric IDs match.
 
 The generation advances transactionally on writes to catalogue data tables, including direct catalogue CRUD and server-side ingest/updates. It can advance several times in one command; it is an increasing change counter, not a command count. Internal replica-baseline bookkeeping does not advance it. Revision and generation overflow abort the triggering write. Media/metadata and preview settings on an established replica are server-managed; Import/Update are disabled in the desktop and engine. Ratings, labels, keywords and Collection editing remain available offline.
@@ -24,7 +28,7 @@ Import and Update assign a fresh asset UID when they insert a new row (D147). If
 
 ## Establishing a replica and tracking edits
 
-`icatalog clone <new-local-file> --url http://nas:8080` (D45) creates a ready-to-edit replica directly from a live server. It discovers the catalogue identity, shares sync's verified download/baseline preparation and installs the completed file without overwriting any destination entry. The CLI prepares an in-memory destination session, so errors cannot create/migrate a file through normal session opening. Parent directories must exist; existing destinations, SQLite sidecars, sync recovery companions and their SQLite sidecars, folder-operation journals, and the bare `:memory:` path are refused before transfer (D69). Downloads are staged beside the target, flushed, and published with an atomic no-overwrite hard link (the local filesystem must support hard links). No upload, schema change or new endpoint is involved; the CLI does not remember URLs. Failed downloads/verification remove their staging file and leave the destination absent; a competing destination is preserved. Publication/flush/reopen errors can leave a verified completed file, which is retained rather than deleted.
+`icatalog clone <new-local-file> --url http://nas:8080` (D45) creates a ready-to-edit replica directly from a live server. It discovers the catalogue identity, shares sync's verified download/baseline preparation and installs the completed file without overwriting any destination entry. The CLI prepares an in-memory destination session, so errors cannot create/migrate a file through normal session opening. Parent directories must exist; existing destinations, SQLite sidecars, sync recovery companions and their SQLite sidecars, folder-operation journals, desktop connection settings (`.sync.toml` or `.sync-url`), and the bare `:memory:` path are refused before transfer (D69). Downloads are staged beside the target, flushed, and published with an atomic no-overwrite hard link (the local filesystem must support hard links). No upload, schema change or new endpoint is involved; the CLI does not remember URLs. Failed downloads/verification remove their staging file and leave the destination absent; a competing destination is preserved. Publication/flush/reopen errors can leave a verified completed file, which is retained rather than deleted.
 
 A clone records the baseline immediately, so an idle sync is a no-op and the first subsequent user edits can be uploaded. The following first-sync backup behavior remains for manually copied or older local files.
 
@@ -44,7 +48,15 @@ name behind as a stale, separate copy.
 
 Annotation changes carry the stable asset UID, the baseline revision and the complete desired rating/label/keyword-name set. A revision covers that entire set, so two different fields on the same asset can conflict. A new keyword is named directly and created by the server when needed. Existing captions, headlines, creators and copyright fields remain intact when a replica edits a rating or label; those text fields and all media/thumbnail/metadata data are excluded from uploads.
 
-Collection changes carry UID, baseline revision, name, optional typed Smart Collection rules and sorted manual member asset UIDs. New Collections have no baseline revision. Each Collection is one conflict unit: concurrent name/rule/membership edits or deletion of the same Collection can conflict. Edits to separate Collections or assets proceed independently. Smart membership remains computed; it is never uploaded as a member list. D125 adds a deletion record keyed by UID and baseline revision. A matching server revision permits deletion; an intervening edit conflicts and keeps the local draft. Server tombstones recognize an already accepted upload after a lost response and prevent UID reuse from turning a retry into deletion of a different Collection. Changing a Collection between manual and Smart remains unsupported.
+Collection changes carry UID, baseline revision, name, optional typed Smart Collection rules and sorted manual member asset UIDs. New Collections have no baseline revision. Each Collection is one conflict unit: concurrent name/rule/membership edits or deletion of the same Collection can conflict. Edits to separate Collections or assets proceed independently. Smart membership remains computed; it is never uploaded as a member list. D125 adds a deletion record keyed by UID and baseline revision. A matching server revision permits deletion; an intervening edit conflicts and keeps the local draft. Server tombstones recognize an already accepted upload after a lost response and prevent UID reuse from turning a retry into deletion of a different Collection.
+
+**Collection conversion (D231).** Both directions use the existing full
+Collection record, stable UID and baseline revision. Converting to manual
+sends the member UIDs frozen on the originating client. The server checks
+that every member still exists. Later annotation changes on the server do
+not recompute this list. Converting to Smart sends the new rules and no
+manual members. An older server can reject a change of kind, so update the
+server and clients before converting on a replica.
 
 The server validates the whole batch, then checks revisions under a SQLite `BEGIN IMMEDIATE` transaction. Matching entities are applied; stale or missing entities and missing Collection members are reported as conflicts. If a storage operation fails, all writes from that batch roll back. A retry whose desired value is already present is accepted as a no-op, including retries after the server committed but its reply was lost. No silent last-writer-wins occurs.
 
@@ -77,11 +89,14 @@ marker and conflict state. A failed swap retains the keys for retry. Older
 clients cannot use these records. Finish interrupted syncs with the updated
 client and keep the companion with its replica.
 
-A conflicting Collection can be absent from the downloaded snapshot. This
-happens if the server deleted a Collection edited on the replica or rejected
-a new offline Collection with a missing member. The client stops before
-backup, recovery session creation or replacement. The draft remains in the
-active replica. See [how to preserve it](sync-user-guide.md#if-a-conflicting-collection-is-absent-from-the-server).
+**Absent Collections (D230).** A verified snapshot may lack a Collection
+edited offline, including one deleted after upload but before download.
+A new manual Collection rejected because a member disappeared is also
+absent. The client backs up the local catalogue, saves the full draft and
+an absence marker in the companion, then installs the server snapshot.
+If both sides deleted the same UID, the verified states agree even when
+the server rejected a deletion against a different revision. Another
+Collection using the old numeric ID is independent.
 
 ## Desktop check and conflict recovery (D99)
 
@@ -96,6 +111,18 @@ versioned TOML file is written atomically. Legacy
 `<catalogue>.sync-url` files migrate to it with check-on-open and security-file
 remembering disabled. The CLI remains explicit and requires its normal `--url`
 argument.
+
+Settings and Sync re-read saved preferences under a per-catalogue lock.
+Independent changes are combined and unchanged preferences skip the write.
+If Apply picks up new file paths from another window, it displays them for
+review before sending the choices. An enabled opening check requires any
+selected connection file paths to be remembered.
+If another window changed the address or made incompatible file selections,
+reopen the catalogue to review the latest settings (D221).
+
+Changing the server in **Apply choices and sync** clears the previous
+opening check before attempting the sync. Enable it again in Settings
+for the new address if desired (D222).
 
 Opening first checks for an interrupted local recovery journal; it does not
 retry or install a staged snapshot automatically. The read-only
@@ -139,6 +166,16 @@ keyword sets and manual Collection membership also support a combined choice.
 Apply rejects members absent from the downloaded catalogue. If Local and
 Combined both retain an absent asset, choose server membership and restore
 surviving additions from the backup after resolution.
+If the local and server kinds differ, the `type` field selects either the
+complete Smart rules or the complete manual list. The resolver previews the
+member count and up to five UIDs. Name stays independent. Combined is
+unavailable for this choice. A missing member blocks applying the manual
+definition. Review the backup and choose the server definition to continue.
+The companion records the choice as `collection-definition-v1`. A review
+with differing kinds uses a distinct session ID. Legacy `type` or `members`
+choices require a fresh definition choice even if a newer choice was saved
+earlier. Choosing again clears the legacy decisions in the same transaction.
+
 For a replica deletion that conflicts with a server edit, the `existence` field
 shows local `deleted` and server `present`. Choosing local retries deletion
 against the downloaded server revision; choosing server keeps that Collection.
@@ -152,7 +189,11 @@ before choosing between apparently identical previews.
 Choices and the underlying local/server drafts are kept in a bounded companion
 `<catalogue>.sync-state.sqlite` journal, outside the catalogue schema and
 protocol. Apply requires a choice for every differing field across all pages.
-It commits the choices in one transaction and retries sync. An interrupted catalogue
+During `retry`, `conflicts` and `applying`, engine edits check the affected stable
+keys against the companion inside the command transaction (D194). This
+protects the reviewed values, including Collections pending deletion.
+A batch containing a blocked asset rolls back in full. Apply commits the
+choices in one transaction and retries sync. An interrupted catalogue
 replacement records its staged file, expected digest, generations and backup
 path. New recovery records store an absolute backup path. For older records with a relative path, recovery locates the backup by filename beside the catalogue. Opening the catalogue and listing recovery only report this pending
 state; they never retry the transfer automatically. For a `snapshot_ready`
@@ -175,9 +216,16 @@ deletion. Choose `existence` with `--choice server` in the CLI, or select
 the backup and the UID's absence in the replica. The choice sends no asset edits
 to the server, and the backup remains available after sync. Reimported assets
 have their own UIDs. The HTTP protocol and catalogue schema are unchanged.
-Use an updated client to finish an active deleted-asset conflict. Recovery for
-conflicting Collections absent from the server remains open. Details of CLI
-action names and desktop controls are in the [development guide](development.md)
+
+For an [absent Collection](sync-user-guide.md#if-a-conflicting-collection-is-absent-from-the-server),
+review the saved name, type and membership preview or Smart rules. The only
+choice is **Accept server absence** (`existence`, `server`). Apply rechecks
+the baseline and missing UID under the writer reservation and verifies the
+backup's UID, local revision and full draft. The choice never uploads the
+Collection. The companion uses a client-only marker that older clients
+cannot read. Finish either kind of recovery with an updated client.
+
+See the CLI actions and desktop controls in the [development guide](development.md)
 and [sync user guide](sync-user-guide.md). `show`, `choose` and `apply` require
 the current `--session-id`. Choose checks it in the transaction that saves the
 choice. Apply checks the active catalogue values under the SQLite writer
@@ -188,12 +236,21 @@ ID when requesting later pages. A CLI recovery sequence is:
 icatalog sync-resolve local.icatalog --action list --page 0 --page-size 50
 icatalog sync-resolve local.icatalog --action show --session-id SESSION --key 'asset:UID'
 icatalog sync-resolve local.icatalog --action choose --session-id SESSION --key 'asset:UID' --field rating --choice local
-icatalog sync-resolve local.icatalog --action apply --session-id SESSION --url https://nas:8443
+icatalog sync-resolve local.icatalog --action apply --session-id UPDATED_SESSION --url https://nas:8443
 ```
 
 Supply the required `--token-file` and optional `--ca-file` to `apply` when
-the server uses authentication or a private CA. Use the session ID printed by
-`list`; `--page` can be incremented to inspect later pages.
+the server uses authentication or a private CA. Start with the ID from
+`list`. Use the ID printed by each `choose` for the next action, including
+later pages. A changed choice anywhere in the journal changes the ID (D184).
+If the ID is stale, reload and review the saved choices. Use an updated
+client for Apply. Older clients cannot detect a stale review.
+
+Before Apply changes local data, the catalogue writer checks that the
+replica still has the reviewed server generation and baseline (D190).
+New session IDs include the baseline digest. For older journals, compare
+each conflicted server value and revision with the baseline, including
+absent assets. Keep the replica and its companion together through retry.
 
 For an interrupted staged replacement, inspect status and explicitly resume
 the verified local recovery:
@@ -208,8 +265,9 @@ run `icatalog sync local.icatalog --url <server>` (and any required security
 file options) to start a new sync. If the phase is `applying`, repeat
 `sync-resolve --action apply --session-id <session> --url <server>` with the
 session from `list`; the prepared choices are durable. For `applied`, use
-ordinary `sync` to finish the explicit retry. Neither catalogue opening nor a
-read-only status check retries the transfer.
+ordinary `sync` to finish the explicit retry. Repeating Apply at this stage
+also retries only the transfer and preserves subsequent local edits (D193).
+Opening a catalogue or checking status leaves the transfer pending.
 
 ## HTTP endpoints
 
@@ -231,6 +289,10 @@ batches stay on the catalogue thread. A request that exceeds either worker
 limit receives retryable HTTP 503.
 
 `GET /info` is capped at 8 KiB, snapshots at 4 GiB, edit messages/baselines at 64 MiB and previews at 16 MiB. User-state reads are bounded to 100,000 assets/Collections and 100,000 keywords or members per entity, subject also to the total byte bound. Oversized catalogues return an actionable error rather than allocating from untrusted counts. Redirects are disabled; connection and total request timeouts are bounded.
+
+After applying changes and before commit, the server checks that the resulting
+user state fits the row limits and the encoded baseline size (D183). A batch
+that exceeds either limit rolls back in full.
 
 ### Incremental catalogue transfer (D162)
 
@@ -262,6 +324,18 @@ releases the cache before creating its snapshot to bound temporary disk use.
   report includes manifest and block bytes received.
 
 ### Authentication and TLS (D98)
+
+`serve --auto-tls-host <DNS-name-or-IP> --security-dir <directory>` (D226)
+requires both options and excludes the manual token, certificate and key
+options. The directory must be dedicated, existing and initially empty.
+Exclusive creation of `identity` reserves setup. The server flushes the
+private key, leaf certificate and client files before writing a final `ready`
+marker. It checks the key pair, CA, hostname and validity before listening on
+each start. Partial sets and mismatches stop startup. The CA signing key is
+never saved. The only token file is `identity/client/sync.token`, alongside
+the public `ca.pem`. The [NAS guide](nas-docker.md#automatic-https-for-a-private-nas)
+covers backup, rotation and redistribution. The same authenticated HTTPS
+protocol and client flags apply to both setup methods.
 
 `serve --tls-cert <chain.pem> --tls-key <key.pem>` enables HTTPS. Both files
 are required together; certificate/key parsing fails normally on invalid input.
@@ -344,6 +418,12 @@ Explicit staged recovery reserves a fresh connection to the current pathname, va
 
 ## Preview storage and commands
 
+If an external preview filename is reserved by a catalogued original,
+including through an alias of its directory, the write stops (D189).
+Keep the original in place and use embedded previews or move the catalogue
+and its cache. Conversion reuses identical JPEGs and refuses to replace
+different bytes at a new destination.
+
 Grid thumbnails stay embedded. A `preview` row links an asset to a SHA-256 JPEG hash, oriented dimensions and source content hash. Previews use a 1920-pixel maximum long edge, JPEG quality 80, no upscaling and the existing EXIF orientation/media decoder; RAW prefers an embedded JPEG with a basic conversion fallback (D105). Generation is explicit and runs on the machine holding the original media:
 
 ```sh
@@ -375,7 +455,7 @@ This performs GET only, verifies SHA-256 before caching and makes no request whe
 
 ## Remaining work
 
-Automatic background sync; manual/Smart Collection conversion; recovery for conflicting Collections absent from the server snapshot; external preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/atwright147/iCatalog/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/atwright147/iCatalog/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/atwright147/iCatalog/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
+Automatic background sync; external preview garbage collection and automatic GUI preview fetching; the wasm transport/storage implementation; container registry publication. D100 supplies a [systemd unit and explicit service setup](nas-service.md). D58 supplies static x86-64/ARM64 Linux musl CLI build/archive tasks and CI jobs; D60 adds a scratch image, Compose setup and disposable runtime checks (see the [NAS Docker guide](nas-docker.md)). Native x86-64/ARM64 hosted archive and HTTPS/authentication checks passed at `f59b12b` on 2026-11-13 ([NAS run 43439617184](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617184)); Docker/Compose lifecycle checks passed with the same build ([container run 43439617255](https://github.com/calligrumpy/iCatalog-app/actions/runs/43439617255)). Both NAS archives were published in [v0.2.0](https://github.com/calligrumpy/iCatalog-app/releases/tag/v0.2.0). The HTTP service and v2 protocol can be tested locally independently of that packaging.
 
 Local descriptions (D163) are generated on the authoritative catalogue and
 travel with regular catalogue pulls, including incremental pulls. Replicas

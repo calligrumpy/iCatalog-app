@@ -40,6 +40,11 @@ Desktop asset context menus can open an accessible original in the system defaul
 
 ## 3. Implemented milestones and remaining gaps
 
+- **InDesign previews (D237)** — [Saved JPEG extraction](media-support.md#indesign-documents-and-templates)
+  for `.indd` and `.indt`. Real InDesign 20.3 and 21.0 documents supplied
+  grid thumbnails and offline previews. An older file without a supported XMP
+  preview was skipped.
+
 - **M2 engine + CLI** — *landed:* the `icatalog-engine` command registry + `dispatch_guarded` panic guard; the `icatalog` commands `init`, `open`, `import` (D13, now source-rooted folders with `--kind`, D21), `list`, `find`, `status`, `update` (D14, offline sources are not marked missing, D21), `edit` (D16), `previews` generation, removal and storage actions (D20/D44/D167/D168) and `collection` actions including delete (D25/D125 and later Collection decisions; `list`/`find --collection`); the layer test; `icatalog-media` raster ingest (`image`), EXIF (`kamadak-exif`) and grid thumbnails; per-reason skip reporting in `import`/`update`; the adversarial-params fuzz test (`crates/icatalog-engine/tests/adversarial.rs`); non-UTF-8 OS arguments are handled without a CLI panic (D61). *Open:* legacy `.ivc`/`.mpcatalog` import (deprioritised) and the PICT pixel decoder (`ivc` work, tracked in `ivc-file-research/AGENTS.md`).
 - **M4 egui (desktop)** — *landed:* `icatalog-ui`, a thin native egui shell (D15) that browses assets, shows a stored thumbnail + metadata, edits rating/category/keywords, and dispatches `init`/`import`/`update`/`edit`/`collection` as engine commands. The left panel has a source-rooted folder tree grouped under collapsible device headers (D21; selecting a device shows all its sources' assets), the centre a grid/list view with search, and the right a details panel. Selecting a folder includes all descendants, including collapsed branches, and search narrows the subtree (D43). Manual Collections can be created through the sidebar's New Collection modal (D26), show catalogue-wide asset counts (D30), and are selected in the sidebar, with grid/list drag-and-drop (D27), multiple asset selection and tri-state collection membership checkboxes in the context submenu (D29). Shift-click ranges and Ctrl/⌘-click toggles combine selected collections without duplicate assets (D28). *Open:* the wasm build (trunk + wasm-bindgen; compatibility remains unverified).
 - **D139 multi-asset annotations** — *landed:* Desktop Details supports rating, category and keyword addition for multiple selected assets through one atomic edit command. Shared values are shown directly and differing values are marked Mixed. Category and Keywords have separate fieldsets for single and multiple selections. The CLI accepts `edit --assets` for the same operation.
@@ -244,7 +249,9 @@ CLI import and offline preview verification.
 Remaining work:
 
 - Additional Moko versions, codecs and files without a usable saved preview.
-- InDesign preview research. D111 implements `.procreate`/`.procraft` saved
+- InDesign templates, multi-page saves and additional versions need more real
+  samples. Documents without saved previews still lack a rendering path.
+- D111 implements `.procreate`/`.procraft` saved
   QuickLook PNG extraction for observed document versions 1/2 and orientations
   1/4; broader versions, orientations and missing-preview files remain open.
   D110 implements saved full-canvas

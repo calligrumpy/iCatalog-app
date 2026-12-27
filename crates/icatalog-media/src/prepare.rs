@@ -78,6 +78,8 @@ pub fn supported_extension(ext: &str) -> bool {
                 | "af"
                 | "eps"
                 | "pdf"
+                | "indd"
+                | "indt"
                 | "ai"
                 | "pcraft"
                 | "vectorcraft"
@@ -152,6 +154,9 @@ fn prepare(
         color = result.color;
         source = result.source;
         (result.pixels, result.format, Some(result.dimensions))
+    } else if matches!(hint.as_str(), "indd" | "indt") && crate::indesign::candidate(bytes) {
+        source = "indesign_xmp";
+        (crate::indesign::preview(bytes)?, hint, None)
     } else if hint == "clip" {
         let preview = crate::clip::extract_preview(bytes)?;
         source = "clip_canvas_preview";

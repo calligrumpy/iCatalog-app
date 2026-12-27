@@ -5,6 +5,7 @@ Media or Phase One source code or assets are included.
 
 | Component | Origin | Licence | Local use |
 |---|---|---|---|
+| `base64` 0.22.1 | [crates.io](https://crates.io/crates/base64/0.22.1) | MIT OR Apache-2.0 | Decode InDesign JPEG data read with the existing `craft-xml` pin and encode synthetic test data (D237). |
 | `resvg` and `usvg` 0.48.1 | [resvg](https://github.com/linebender/resvg) | MIT OR Apache-2.0 | Render the bundled iCatalog SVG at desktop display sizes (D234). |
 | `embed-resource` 3.0.12 | [embed-resource](https://crates.io/crates/embed-resource/3.0.12) | MIT | Build helper for the Windows executable icon (D234). |
 | `heifer`, `heifer-isobmff` and `heifer-hevc-dec` 1.11.0, `heifer-av1-dec` 1.10.0 and `heifer-core` 1.1.0 | [Heifer](https://github.com/HarpeLm/Heifer), [crates.io](https://crates.io/crates/heifer/1.11.0) | MIT OR Apache-2.0. iCatalog uses the [shared MIT licence](licenses/heifer/LICENSE-MIT) and retains the [HEVC decoder notice](licenses/heifer/NOTICE). | HEIC and AVIF thumbnail and preview decoding. |
@@ -34,10 +35,10 @@ D111 normal tests generate original binary plist/ZIP/PNG fixtures. Only the
 owner-authorized ProCraft examples belong in the optional corpus; the private
 third-party Procreate document, reference image and extracted artwork are excluded.
 
-D108 fixtures in `crates/icatalog-media/tests/craft/reb.rs` and `crates/icatalog-engine/tests/craft_import/reb.rs` generate original synthetic pixels/XML/ZIP bytes under this repository’s MIT licence. The supplied REB/export pair stays in the optional sample corpus with unresolved provenance/licensing; see [REB evidence](docs/reb-format.md).
+D108 fixtures in `crates/icatalog-media/tests/documents/reb.rs` and `crates/icatalog-engine/tests/document_import/reb.rs` generate original synthetic pixels/XML/ZIP bytes under this repository’s MIT licence. The supplied REB/export pair stays in the optional sample corpus with unresolved provenance/licensing; see [REB evidence](docs/reb-format.md).
 
-D106 test images and database fixtures in `crates/icatalog-media/tests/craft/clip.rs` and
-`crates/icatalog-engine/tests/craft_import/clip.rs` are generated in Rust from original
+D106 test images and database fixtures in `crates/icatalog-media/tests/documents/clip.rs` and
+`crates/icatalog-engine/tests/document_import/clip.rs` are generated in Rust from original
 synthetic pixels/schema data, under this repository's MIT licence. The owner's
 local `.clip`/PNG pair lives in the optional separate sample repository (D107).
 It is not published or embedded in normal tests; its manifest records unresolved

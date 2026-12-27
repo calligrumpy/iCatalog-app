@@ -13,6 +13,7 @@ app-icon = ["dep:resvg"]
 icon-build = ["app-icon", "image/ico"]
 
 [dependencies]
+base64 = "0.22.1"
 resvg = { version = "0.48.1", default-features = false, optional = true }
 heifer = { version = "=1.11.0", default-features = false, features = ["heic", "avif"] }
 serde = { version = "1", features = ["derive"] }

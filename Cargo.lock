@@ -2632,6 +2632,7 @@ dependencies = [
 name = "icatalog-engine"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "caseless",
  "icatalog-catalog",
  "icatalog-media",
@@ -2651,6 +2652,7 @@ dependencies = [
 name = "icatalog-media"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "craft-affinity",
  "craft-color-transform",
  "craft-develop",

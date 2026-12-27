@@ -2,6 +2,7 @@
 #![cfg(test)]
 
 mod clip;
+mod indesign;
 mod ptg;
 mod reb;
 mod zip_document;
@@ -31,7 +32,7 @@ fn run(context: &mut Context, command: &str, pairs: &[(&str, &str)]) -> Outcome 
 
 #[test]
 fn creative_document_round_trip_preserves_edits_and_last_good_pixels() {
-    let root = std::env::temp_dir().join(format!("icat-craft-roundtrip-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("icat-document-roundtrip-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let media = root.join("media");
     std::fs::create_dir_all(&media).unwrap();

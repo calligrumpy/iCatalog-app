@@ -5,6 +5,7 @@ pub mod clip;
 mod color;
 mod craft_documents;
 mod heif;
+mod indesign;
 pub mod moko;
 mod prepare;
 pub mod procreate;

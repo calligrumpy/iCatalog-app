@@ -28,13 +28,9 @@ are no RAW editing controls or development recipes.
 | Affinity `.afphoto`, `.afdesign`, `.afpub`, `.af` | Saved PNG preview recognized by craft-affinity | No layer rendering; acceptance of an extension does not establish coverage of every application generation. Source canvas dimensions remain unknown |
 | PDF / PDF-compatible Illustrator | First-page render, including page crop/rotation, onto white | No embedded `/Thumb` extraction yet. Password-protected documents are unsupported. Reported omitted/budget-limited content rejects the result; unreported fidelity loss remains possible |
 | EPS / older Illustrator | Saved TIFF or EPSI preview | No PostScript execution; source canvas dimensions remain unknown |
+| InDesign `.indd` / `.indt` | [Saved XMP JPEG](#indesign-documents-and-templates) (D237) | One image per document. Requires a usable saved preview. No IDML or page rendering. |
 | PhotoCraft / VectorCraft | Saved composite or thumbnail; VectorCraft saved compatible PDF as fallback | Supported upstream envelope versions only; no document/layer renderer |
 | EffectCraft | Envelope recognized, but no usable rendition is currently exposed | Skipped; no animation renderer |
-
-InDesign remains planned (D103).
-There is no suitable preview facade for it in the adopted set. Application
-editor, timeline, docking, GPU and writing APIs are not dependencies merely
-because they exist upstream.
 
 Source dimensions are stored only when the source supplies meaningful pixel
 dimensions. PDF points and small embedded-preview dimensions are not substituted
@@ -47,6 +43,36 @@ when it checks a detached asset for reattachment (D195). An alias of the
 root is supported. A file or nested directory replaced by a link before
 processing causes a per-file error. If the selected or recorded root
 changes during Import, the command rolls back its catalogue changes.
+
+## InDesign documents and templates
+
+Import, Update, Refresh and Generate Previews use the first usable saved
+JPEG in `xmp:Thumbnails`, then try `xmp:PageInfo`. The same image supplies
+the grid and the offline preview. The JPEG determines the aspect ratio.
+Page dimensions remain unknown. This reader uses XMP for pixels only and
+does not seed annotations or retain the packet in the catalogue.
+
+Following [Adobe XMP Part 3, pages 38–42](https://dl.photoprism.app/pdf/specifications/20080101-Adobe_XMP_Specification_Part_3.pdf#page=38),
+the reader selects the current master page and checks up to 4,096 contiguous
+objects. It skips the paged database, which can hold old copies. The packet
+length must match the framed payload in either byte order. XML is limited to
+16 MiB and 32 levels. Each property gets up to four candidates, with at most
+4 MiB of encoded text per [thumbnail](https://developer.adobe.com/xmp/docs/xmp-namespaces/xmp-data-types/thumbnails/).
+The JPEG reader limits each edge to 1,920 pixels and allocation to 64 MiB.
+
+The [CC0 fixtures in the upstream manifest](https://github.com/storytold/indd-utils/blob/main/tests/fixtures/manifest.json)
+were checked locally. The InDesign 20.3 mini-zine supplied a 512 × 396 JPEG
+in PageInfo despite declaring a 512 × 512 box. Its grid image was 256 × 198.
+The InDesign 3.0 flyer had no supported XMP preview and was skipped.
+Template and multi-page coverage is synthetic. The samples stay outside Git.
+
+The owner-supplied InDesign 21.0 document also passed CLI import, preview
+generation, cache reuse and offline viewing. Its first PageInfo JPEG measured
+362 × 512 and produced a 181 × 256 grid image. The 612 × 859 PNG export
+showed the same layout with a different red. A sample inside the band was
+RGB (186, 56, 40) in the embedded JPEG and both catalogue images, and
+(205, 23, 25) in the export. The [pinned corpus](media-corpus.md#verification)
+records this as a manual comparison.
 
 ## HEIC and AVIF stills
 

@@ -2767,3 +2767,24 @@ Write the ten ICNS slots in Rust. Apple's PNG conversion can lose colour
 at translucent edges in the small non-Retina slots. Encode those two slots
 as premultiplied ARGB and verify the decoded samples in that representation.
 Unpack with `iconutil` in a fresh directory and check only the expected files.
+
+## D237. Read saved InDesign page previews
+
+D105 deferred InDesign because the pinned Craft API offered conversion to
+IDML without a standalone preview reader. The [upstream interface checked
+on 2026-12-27](https://github.com/storytold/craft-libs/blob/43988d84095148f23f906af9cfa87cddb55e3675/crates/indd/src/lib.rs)
+still has that boundary. Keep the pin and read the current document XMP
+object directly using Adobe's documented layout, Craft XML and the existing
+JPEG decoder. The workspace already resolves `base64` 0.22.1.
+
+Craft's [`Preview` type](https://github.com/storytold/indd-utils/blob/7f3060e5bce78d21ea70e0d5eacb96edce15dfbe/src/lib.rs#L169-L196)
+holds placed graphics. The underlying library exposes the
+[raw XMP packet](https://github.com/storytold/indd-utils/blob/7f3060e5bce78d21ea70e0d5eacb96edce15dfbe/src/container.rs#L134-L143)
+through `Container::xmp`. The Craft wrapper does not expose that method.
+Reading the packet still leaves page selection and JPEG extraction to the caller.
+
+Use one saved image per document or template through the shared media path.
+Skip files without a usable preview and preserve previous catalogue data
+on failed updates. Avoid copying potentially many page images into raw
+metadata. No document conversion, page renderer or schema change is required.
+See [InDesign coverage and limits](media-support.md#indesign-documents-and-templates).

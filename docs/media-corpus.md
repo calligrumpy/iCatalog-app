@@ -72,6 +72,11 @@ See [CLIP](clip-format.md), [REB](reb-format.md), [PTG](ptg-format.md),
 [Moko](moko-format.md) and
 [Procreate/ProCraft](procreate-format.md) for sample-specific evidence.
 
+The manifest also records [InDesign 21.0](media-support.md#indesign-documents-and-templates)
+under `manual_cases`. Its saved image is a JPEG and the PNG export has different
+dimensions. The automated checker reads only `cases`. To repeat the manual check,
+import the document, generate a stored preview and compare it with the export.
+
 Only `ProCraft v080.png`, `ProCraft_v080.procreate` and
 `ProCraft_v080.procraft` are authorized for committing from the Procreate research
 set. The private third-party `Procreate.procreate` and reference `Procreate.jpg`

@@ -130,8 +130,8 @@ use fast gzip compression and exercise the compiled CLI after extraction.
 
 Creative-document tests share two executables to avoid linking the media stack
 once per format. To run one format, pass its module name as a test filter.
-For example, `cargo test -p icatalog-media --test craft reb::` runs the Rebelle
-decoder tests, and `cargo test -p icatalog-engine --test craft_import reb::`
+For example, `cargo test -p icatalog-media --test documents reb::` runs the Rebelle
+decoder tests, and `cargo test -p icatalog-engine --test document_import reb::`
 runs its import, update and offline-preview workflow.
 
 `task ui:visual` and `task ui:visual:update` select the UI test binary with the
@@ -264,6 +264,15 @@ Grid/List selection menu, passing the identity checks above and
 `--expected-generation`. The result counts removed asset references.
 Removal retains grid thumbnails, shared preview blobs and external files.
 Generate again to restore previews from available originals.
+
+For [InDesign documents and templates](media-support.md#indesign-documents-and-templates),
+use Import on the folder or Update on an existing scanned folder. Use
+`indd` or `indt` in Smart Collection format rules. Generate Previews saves
+the embedded image for offline viewing. If iCatalog reports a missing preview,
+enable preview images in InDesign's File Handling preferences, save the
+document again and reimport its folder. Run
+`cargo test -p icatalog-engine --test document_import indesign` for the synthetic
+container, replacement and offline viewing checks.
 
 For HEIC, HEIF and AVIF stills, run Import on the folder or Update on an
 existing scanned folder. To correct older transparent renditions and recover

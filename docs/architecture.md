@@ -409,6 +409,11 @@ D174 adds [Moko](moko-format.md) with fixed ZIP entry names and a typed
 ZIP preflight, entry budgets and PNG geometry checks in
 `icatalog-media::zip_preview`. Each adapter validates its own metadata.
 
+D237 adds [InDesign saved previews](media-support.md#indesign-documents-and-templates)
+in `icatalog-media::indesign`. The reader locates the active XMP packet,
+uses the pinned Craft XML parser to resolve RDF namespaces and passes decoded
+Base64 to the bounded JPEG reader. It never opens linked artwork.
+
 Update checks the thumbnail generator version for the detected format
 (4 for HEIC and AVIF, 3 otherwise). For
 stored previews, Generate checks the generator marker, recorded source hash,

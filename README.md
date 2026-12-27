@@ -1,4 +1,4 @@
-# iCatalog
+# <img src="packaging/icons/app-icon.svg" alt="" width="40" height="40" align="top">&nbsp;iCatalog
 
 **Browse and organise your photos and artwork even when your drives are offline.**
 

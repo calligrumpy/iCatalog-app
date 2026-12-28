@@ -148,12 +148,14 @@ tasks:
     cmds:
       - cargo run --release -p icatalog-engine --features descriptions --example benchmark_descriptions -- {{.CLI_ARGS}}
 
-  ui:descriptions:
-    desc: Run the native desktop with SigLIP 2 search and local caption generation
-    cmds:
-      - cargo run --release -p icatalog-ui --features descriptions -- {{.CLI_ARGS}}
-
   # Desktop UI
+  ui:descriptions:
+    desc: Rebuild and restart the desktop with SigLIP 2 and captions on source changes (unsaved edits are lost)
+    cmds:
+      - task: ui:watch
+        vars:
+          UI_RUN: cargo run --release -p icatalog-ui --features descriptions --
+
   ui:run:
     desc: Run the icatalog-ui desktop shell (e.g. -- --read-only-media my.icatalog)
     cmds:

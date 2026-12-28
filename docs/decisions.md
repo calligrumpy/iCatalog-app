@@ -2945,3 +2945,10 @@ Keep the source list compact by showing the cosine score and applied
 minimum in a tooltip on the SigLIP 2 bullet. The submitted query keeps
 its full accessible label without repeating the text on hover. Leave the
 CLI score columns and the catalogue footer unchanged.
+
+## D246 — Reuse the desktop watcher for descriptions (2026-12-28)
+
+`task ui:descriptions` now calls `ui:watch` (D208) with its existing
+release command and the `descriptions` feature. Both tasks share file
+filters and forward desktop arguments on each restart. Saving a watched
+file discards unsaved edits.

@@ -113,9 +113,10 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task test:corpus`: verify real application samples from the optional pinned `samples/` submodule. No downloads; absent samples are an error. This is separate from `task ci`; [local setup and updates](media-corpus.md).
 - `task ui:run` opens the iCatalog Home screen. Pass an existing catalogue with `task ui:run -- photos.icatalog` to open it directly. Cargo shows build, lock-wait and launch messages in the terminal. `task ui:visual` and `task ui:smoke` run optional visual and native checks (see below).
 - `task ui:watch` accepts the same arguments as `ui:run` and restarts the app when you save Rust sources in the UI or its application dependencies, Cargo manifests, the lockfile, catalogue SQL, bundled fonts or the [desktop SVG](#updating-the-desktop-icon-d234). The first run builds Watchexec under `target/ui-watch` and needs access to crates.io. Press Ctrl+C in the terminal to stop watching.
+  - `task ui:descriptions` uses the same watcher with SigLIP 2 and local captions enabled in release mode. For example, run `task ui:descriptions -- --read-only-media "Demo set.icatalog"`.
   - To reopen the same test catalogue on every restart, use `task ui:watch -- --read-only-media "Demo set.icatalog"`. The flag protects original media. Catalogue edits are still possible.
   - **A save stops the app before rebuilding.** Unsaved edits and in-memory state are lost. Use disposable data and avoid saving source changes during file operations or sync. If compilation fails, save the corrected source to retry.
-  - To check the watcher, start it at Home, save a comment in `crates/icatalog-ui/src/main.rs` and check that the old window closes and one new window opens. Undo the comment and save to check a second restart. Editing this guide should leave the window alone.
+  - To check either watcher, start it at Home, save a comment in `crates/icatalog-ui/src/main.rs` and check that the old window closes and one new window opens. Undo the comment and save to check a second restart. Editing this guide should leave the window alone. For `ui:descriptions`, confirm each launch uses `--release` and `--features descriptions`.
 - `task release:build -- --target <triple>`, `task release:package -- <triple>`: build the locked release CLI + desktop app and package them under `target/release-assets` (section 8).
 - `task release:test` checks the icon encoders and executable match, runs the release packaging and NAS service tests covered by `task ci`, then uses Bash for the draft publication checks in `packaging/test-publish.sh`. It also checks workflow triggers and simulates draft creation and recovery with local repositories on Unix. The service tests need localhost access.
 - `task docker:build -- <musl-triple> [image]`: package a verified static CLI into a local image; requires Docker/Podman and `readelf`.
@@ -702,8 +703,9 @@ inside a caption stay intact. SmolVLM also shortens the openings listed in
 `SMOLVLM_OPENINGS` and stops at a likely sentence break. The rule can miss
 unusual punctuation or end early at abbreviations.
 Bump the affected `MODEL_ID` pipeline suffix
-when changing the prompt or cleanup rules. Rebuild and restart the desktop
-after editing constants. Use **Regenerate description** to retry one image.
+when changing the prompt or cleanup rules. Run `task ui:descriptions`
+to rebuild and restart the desktop automatically after editing constants.
+Use **Regenerate description** to retry one image.
 
 ```sh
 task model:smolvlm

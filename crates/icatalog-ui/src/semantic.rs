@@ -132,6 +132,7 @@ impl SensitivityEditor {
 pub(super) struct DisplayScores {
     minimum: f32,
     hits: Vec<(i64, f32)>,
+    pub description_matches: std::collections::HashSet<i64>,
 }
 
 impl DisplayScores {
@@ -140,13 +141,21 @@ impl DisplayScores {
             .hits
             .iter()
             .find(|(id, _)| *id == asset.id)
-            .map(|(_, score)| score);
-        let reason = icatalog_engine::search_reason(asset, query, score.is_some());
+            .map(|(_, score)| *score);
+        let hit = icatalog_engine::SearchMatch::combined(
+            asset,
+            query,
+            score,
+            self.description_matches.contains(&asset.id),
+        );
         super::spacing::section(ui);
         ui.strong("Search match");
-        super::middle_ellipsis::label(ui, &format!("{reason} · “{query}”"));
-        if let Some(score) = score {
-            ui.small(format!("Cosine {score:.6} · minimum {:.6}", self.minimum));
+        super::middle_ellipsis::label_without_tooltip(ui, &format!("“{query}”"));
+        for source in hit.sources() {
+            let label = ui.label(format!("• {source}"));
+            if let ("SigLIP 2", Some(score)) = (source, hit.score) {
+                label.on_hover_text(format!("Cosine {score:.6} · minimum {:.6}", self.minimum));
+            }
         }
     }
 }
@@ -194,7 +203,11 @@ impl Search {
             match matches.apply_at(catalog, &mut ranked, minimum) {
                 Ok(hits) => {
                     *query = ranked;
-                    return DisplayScores { minimum, hits };
+                    return DisplayScores {
+                        minimum,
+                        hits,
+                        ..Default::default()
+                    };
                 }
                 Err(error) => {
                     self.matches = None;
@@ -279,4 +292,37 @@ impl App {
             Err(error) => self.semantic.error = Some(error.to_string()),
         }
     }
+}
+
+#[test]
+fn only_the_siglip_bullet_shows_the_score_on_hover() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let catalog = icatalog_catalog::Catalog::open_in_memory().unwrap();
+    catalog
+        .connection()
+        .execute(
+            "INSERT INTO asset(id,uid,path,name) VALUES(1,'one','/birds.jpg','birds.jpg')",
+            [],
+        )
+        .unwrap();
+    let asset = catalog.asset(1).unwrap().unwrap();
+    let scores = DisplayScores {
+        hits: vec![(asset.id, 0.100663)],
+        minimum: STRICT_SIMILARITY,
+        ..Default::default()
+    };
+    let mut h = Harness::builder().build_ui(|ui| scores.explain(ui, &asset, "birds"));
+    h.ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.0);
+    let text = "Cosine 0.100663 · minimum 0.090000";
+    assert!(h.query_by_label_contains("Cosine ").is_none());
+    h.get_by_label("“birds”").hover();
+    h.run_steps(3);
+    assert_eq!(h.get_all_by_label("“birds”").count(), 1);
+    h.get_by_label("• SigLIP 2").hover();
+    h.run_steps(3);
+    assert!(h.query_by_label(text).is_some());
+    h.get_by_label("• Filename").hover();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("Cosine ").is_none());
 }

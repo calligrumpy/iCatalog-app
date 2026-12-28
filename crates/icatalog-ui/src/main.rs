@@ -1453,6 +1453,7 @@ impl App {
         self.asset_page = page;
         self.loaded_asset_page = page;
         self.semantic.displayed = display_scores;
+        self.semantic.displayed.description_matches = result.description_matches;
         self.asset_filter = Some(q);
         self.replica = replica;
         self.set_menu_enabled(

@@ -257,27 +257,66 @@ fn minimum_is_inclusive_and_literal_hits_survive_threshold_changes() {
             },
         )
         .unwrap();
-    for (needle, reason) in [
-        ("STRASSE", "Generated description"),
-        ("MEDIA/", "Path"),
-        (".PNG", "Filename"),
+    let options = super::super::SearchOptions {
+        minimum: crate::DEFAULT_SIMILARITY,
+        show_scores: true,
+    };
+    for (needle, first, second) in [
+        ("STRASSE", "SigLIP 2", "Generated description"),
+        ("MEDIA/", "SigLIP 2 + Path", "Path"),
+        (".PNG", "SigLIP 2 + Filename", "Filename"),
     ] {
         q.text_like = Some(needle.into());
         let hits = matches
             .apply_at(catalog, &mut q, crate::DEFAULT_SIMILARITY)
             .unwrap();
-        let assets = catalog.query_assets(&q).unwrap();
-        assert_eq!(assets.len(), 2);
-        let options = super::super::SearchOptions {
-            minimum: crate::DEFAULT_SIMILARITY,
-            show_scores: true,
-        };
-        let Outcome::Table { rows, .. } = options.table(assets, needle, &hits, false) else {
+        let Outcome::Table { rows, .. } = options.table(catalog, &q, &hits).unwrap() else {
             panic!()
         };
-        assert_eq!(&rows[0][4..], ["Visual similarity", "0.075000", "0.075"]);
-        assert_eq!(&rows[1][4..], [reason, "-", "-"]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(&rows[0][4..], [first, "0.075000", "0.075"]);
+        assert_eq!(&rows[1][4..], [second, "-", "-"]);
     }
+
+    catalog
+        .connection()
+        .execute(
+            "UPDATE asset SET path='/Straße/Straße.png', name='Straße.png' WHERE id=2",
+            [],
+        )
+        .unwrap();
+    q.text_like = Some("STRASSE".into());
+    let broad = super::super::SearchOptions {
+        minimum: crate::BROAD_SIMILARITY,
+        show_scores: true,
+    };
+    let hits = matches.apply_at(catalog, &mut q, broad.minimum).unwrap();
+    let Outcome::Table { rows, .. } = broad.table(catalog, &q, &hits).unwrap() else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        &rows[1][4..],
+        [
+            "SigLIP 2 + Filename + Path + Generated description",
+            "0.050000",
+            "0.05"
+        ]
+    );
+    let hits = matches.apply_at(catalog, &mut q, options.minimum).unwrap();
+    let Outcome::Table { rows, .. } = options.table(catalog, &q, &hits).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        &rows[1][4..],
+        ["Filename + Path + Generated description", "-", "-"]
+    );
+    q.text_like = None;
+    let hits = matches.apply_at(catalog, &mut q, broad.minimum).unwrap();
+    let Outcome::Table { rows, .. } = broad.table(catalog, &q, &hits).unwrap() else {
+        panic!()
+    };
+    assert_eq!(rows[1][4], "SigLIP 2");
 }
 
 #[test]
@@ -319,6 +358,19 @@ fn rank_in_scope_before_the_twenty_hit_cap_and_before_paging() {
     };
     matches.apply(catalog, &mut q).unwrap();
     assert_eq!(q.ranked, (3..=22).collect::<Vec<_>>());
+    q.text_like = Some("id-25".into());
+    q.limit = None;
+    let options = super::super::SearchOptions {
+        minimum: 1.,
+        show_scores: true,
+    };
+    let hits = matches.apply_at(catalog, &mut q, options.minimum).unwrap();
+    let Outcome::Table { rows, .. } = options.table(catalog, &q, &hits).unwrap() else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 21);
+    assert_eq!(&rows[20][4..], ["Filename", "-", "-"]);
+    q.limit = Some(1);
     q.collection_id = Some(album);
     assert_eq!(
         matches.apply_at(catalog, &mut q, 1.).unwrap(),

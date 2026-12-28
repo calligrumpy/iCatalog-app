@@ -4,10 +4,15 @@ use std::sync::Arc;
 
 /// Fit text to the current width, retaining the full value for hover and accessibility.
 pub fn label(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    label_without_tooltip(ui, text).on_hover_text(text)
+}
+
+/// Keep the full accessible label even when the visible text is shortened.
+pub fn label_without_tooltip(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let galley = layout(ui, text, ui.available_width());
     let response = ui.add(egui::Label::new(galley).show_tooltip_when_elided(false));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), text));
-    response.on_hover_text(text)
+    response
 }
 
 fn layout(ui: &egui::Ui, text: &str, width: f32) -> Arc<egui::Galley> {

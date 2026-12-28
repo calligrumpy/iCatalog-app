@@ -93,7 +93,7 @@ fn real_siglip2_default_find_matches_study() {
         };
         let visual: Vec<_> = rows
             .iter()
-            .filter(|r| r[4] == "Visual similarity")
+            .filter(|r| r[4].starts_with("SigLIP 2"))
             .collect();
         assert!(visual.len() <= 20);
         for row in &visual {
@@ -149,7 +149,7 @@ fn real_siglip2_default_find_matches_study() {
         };
         let hits: Vec<_> = rows
             .iter()
-            .filter(|r| r[4] == "Visual similarity")
+            .filter(|r| r[4].starts_with("SigLIP 2"))
             .map(|r| (labels[&r[1]], &r[5]))
             .collect();
         eprintln!("{query} {hits:?}");

@@ -17,7 +17,7 @@ pub use command::{
     SyncRunResult, SyncSharedField, SyncValue,
 };
 pub use commands::semantic::{
-    search_reason, semantic_available, SemanticMatches, BROAD_SIMILARITY, DEFAULT_SIMILARITY,
+    semantic_available, SearchMatch, SemanticMatches, BROAD_SIMILARITY, DEFAULT_SIMILARITY,
     STRICT_SIMILARITY,
 };
 pub use context::{media_protection_from_env, CatalogueFileIdentity, Context};

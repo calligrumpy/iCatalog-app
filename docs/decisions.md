@@ -2925,3 +2925,23 @@ empty matches and text fallback. This keeps the first row of images in
 place as the message changes in Grid and List. Keep the search field and
 view controls in the toolbar and individual match explanations in Details.
 Give ongoing operations and their controls priority in the footer.
+
+## D244 — Show every source of a search match (2026-12-28)
+
+An image may qualify visually and also contain the search text. Show each
+matching source once in Details and CLI `--show-scores`, in the order
+SigLIP 2, Filename, Path and Generated description. Count Path separately
+when the query matches the folder path or spans a path separator. Use the
+current generated text only. A visual label, cosine score and minimum
+require a place among the qualifying top 20 in scope (D241).
+
+Keep one result per asset in the existing order. Restrict the explanation
+to the sources used by the submitted search. Keep the footer for overall
+status (D243). No extra catalogue state or reindexing is needed.
+
+## D245 — Show similarity scores on hover in Details (2026-12-28)
+
+Keep the source list compact by showing the cosine score and applied
+minimum in a tooltip on the SigLIP 2 bullet. The submitted query keeps
+its full accessible label without repeating the text on hover. Leave the
+CLI score columns and the catalogue footer unchanged.

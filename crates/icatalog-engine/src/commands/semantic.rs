@@ -23,7 +23,7 @@ pub(super) const SHOW_SCORES: ParamSpec = ParamSpec {
     name: "show-scores",
     required: false,
     positional: false,
-    doc: "include the match reason, visual score and minimum in search results",
+    doc: "include all match sources, visual score and minimum in search results",
 };
 
 fn check_minimum(value: f32) -> Result<f32> {
@@ -62,51 +62,102 @@ impl SearchOptions {
 
     pub fn table(
         &self,
-        assets: Vec<Asset>,
-        query: &str,
+        catalog: &Catalog,
+        query: &AssetQuery,
         hits: &[(i64, f32)],
-        descriptions_only: bool,
-    ) -> Outcome {
+    ) -> Result<Outcome> {
+        // An empty visual-only ranking without a text predicate would select every asset.
+        let empty =
+            query.text_like.is_none() && query.description_like.is_none() && hits.is_empty();
+        let (assets, description_matches) = if empty {
+            Default::default()
+        } else if self.show_scores && query.text_like.is_some() {
+            catalog.query_assets_with_description_matches(query)?
+        } else {
+            (catalog.query_assets(query)?, Default::default())
+        };
         if !self.show_scores {
-            return super::asset_table(assets);
+            return Ok(super::asset_table(assets));
         }
-        super::asset_table_with(assets, &["match", "score", "minimum"], |asset| {
-            let score = hits
-                .iter()
-                .find(|(id, _)| *id == asset.id)
-                .map(|(_, score)| *score);
-            let reason = if descriptions_only {
-                "Generated description"
-            } else {
-                search_reason(asset, query, score.is_some())
-            };
-            vec![
-                reason.into(),
-                score.map_or_else(|| "-".into(), |s| format!("{s:.6}")),
-                if score.is_some() {
-                    self.minimum.to_string()
+        Ok(super::asset_table_with(
+            assets,
+            &["match", "score", "minimum"],
+            |asset| {
+                let score = hits
+                    .iter()
+                    .find(|(id, _)| *id == asset.id)
+                    .map(|(_, score)| *score);
+                let hit = if let Some(text) = &query.text_like {
+                    SearchMatch::combined(
+                        asset,
+                        text,
+                        score,
+                        description_matches.contains(&asset.id),
+                    )
                 } else {
-                    "-".into()
-                },
-            ]
-        })
+                    SearchMatch {
+                        score,
+                        description: query.description_like.is_some(),
+                        ..Default::default()
+                    }
+                };
+                vec![
+                    hit.sources().collect::<Vec<_>>().join(" + "),
+                    score.map_or_else(|| "-".into(), |s| format!("{s:.6}")),
+                    if score.is_some() {
+                        self.minimum.to_string()
+                    } else {
+                        "-".into()
+                    },
+                ]
+            },
+        ))
     }
 }
 
-/// Primary reason for an asset already matched by a combined search. Use
-/// the same Unicode folding as the catalogue's icatalog_contains_ci.
-pub fn search_reason(asset: &Asset, query: &str, visual: bool) -> &'static str {
-    use caseless::default_case_fold_str;
-    if visual {
-        return "Visual similarity";
+/// Independent sources for one result in the submitted search.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SearchMatch {
+    /// Present only for a visual hit retained in the current scope and ranking.
+    pub score: Option<f32>,
+    filename: bool,
+    path: bool,
+    description: bool,
+}
+
+impl SearchMatch {
+    /// Use the page's score and description match, and the same Unicode
+    /// folding as the catalogue's icatalog_contains_ci for literal matches.
+    pub fn combined(asset: &Asset, query: &str, score: Option<f32>, description: bool) -> Self {
+        use caseless::default_case_fold_str;
+        let needle = default_case_fold_str(query);
+        let name = default_case_fold_str(&asset.name);
+        let path = default_case_fold_str(&asset.path);
+        let filename = name.contains(&needle);
+        // Avoid counting a filename twice. Keep full-path queries spanning a separator.
+        let path = if filename {
+            path.strip_suffix(&name).unwrap_or(&path).contains(&needle) && !needle.is_empty()
+        } else {
+            path.contains(&needle)
+        };
+        Self {
+            score,
+            filename,
+            path,
+            description,
+        }
     }
-    let needle = default_case_fold_str(query);
-    if default_case_fold_str(&asset.name).contains(&needle) {
-        "Filename"
-    } else if default_case_fold_str(&asset.path).contains(&needle) {
-        "Path"
-    } else {
-        "Generated description"
+
+    /// Stable display order shared by Details and CLI diagnostics.
+    pub fn sources(&self) -> impl Iterator<Item = &'static str> {
+        [
+            self.score.is_some().then_some("SigLIP 2"),
+            self.filename.then_some("Filename"),
+            self.path.then_some("Path"),
+            self.description.then_some("Generated description"),
+        ]
+        .into_iter()
+        .flatten()
     }
 }
 
@@ -235,14 +286,8 @@ impl Command for Semantic {
                     .map_err(icatalog_catalog::CatalogError::from)?;
                 let mut q = AssetQuery::default();
                 let hits = matches.apply_at(ctx.catalog(), &mut q, options.minimum)?;
-                // An empty ranked list without a text predicate would select every asset.
                 // Keep all scores in the outcome for later desktop sensitivity changes.
-                let assets = if hits.is_empty() {
-                    Vec::new()
-                } else {
-                    ctx.catalog().query_assets(&q)?
-                };
-                matches.summary = options.table(assets, query, &hits, false).render();
+                matches.summary = options.table(ctx.catalog(), &q, &hits)?.render();
                 tx.commit().map_err(icatalog_catalog::CatalogError::from)?;
                 Ok(Outcome::Semantic(matches))
             }

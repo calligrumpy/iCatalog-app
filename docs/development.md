@@ -605,8 +605,13 @@ Clearing the search removes its status.
 The score measures similarity. It cannot confirm that a subject is present.
 See the [study and false positives](siglip2-study.md#search-sensitivity).
 Select a result and look under **Search match** in Details to see the
-submitted query and primary match reason. Visual hits also show their
-score and minimum. Non-default sensitivity adds an optional field to
+submitted query and every matching source (D244). Hover over **• SigLIP 2**
+to see the cosine score and minimum for a visual hit. **Filename**, **Path** and
+**Generated description** identify literal matches. Searching for `birds`
+in `Photos/Birds/birds.jpg` gives both Filename and Path. In
+`Photos/birds.jpg` it gives Filename alone unless another source matches.
+
+Non-default sensitivity adds an optional field to
 `settings.json`. Older builds may warn about this setting. Reset to Balanced
 before switching back to an older build to remove the field.
 
@@ -617,9 +622,11 @@ CLI filters apply before ranking and `--limit` applies afterwards. Both
 `find` and `semantic search` default to 0.075 independently of the desktop.
 Use `--min-similarity` to override it for one invocation. A value of `-1`
 restores the previous nearest-20 behaviour. Omit the option for text-only
-and description-only searches. Use `--show-scores` to append the primary
-reason, score and minimum. Dashes mark literal hits without a qualifying
-visual rank. A visual hit that also matches text appears once as visual.
+and description-only searches. Use `--show-scores` to append the matching
+sources, score and minimum. A result appears once, with sources joined
+in the `match` column, for example `SigLIP 2 + Filename + Generated description`.
+Dashes mark scores and minimums for text hits without a qualifying visual
+rank. Only sources used by the requested search mode appear.
 
 Without the feature, model or usable index, ordinary search still finds
 text. Use the explicit

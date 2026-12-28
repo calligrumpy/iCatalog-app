@@ -1,6 +1,6 @@
 //! Filtered asset queries and aggregate statistics.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::types::Value;
 
@@ -70,6 +70,8 @@ pub struct AssetPage {
     pub assets: Vec<Asset>,
     /// Assigned category IDs keyed by asset ID. Uncategorised assets are omitted.
     pub labels: HashMap<i64, i64>,
+    /// Assets on this page whose current generated description matched `text_like`.
+    pub description_matches: HashSet<i64>,
     pub total: i64,
 }
 
@@ -79,7 +81,7 @@ fn asset_filter(catalog: &Catalog, q: &AssetQuery) -> Result<(String, Vec<Value>
     if !q.ranked.is_empty() || q.text_like.is_some() {
         where_sql.push_str(" AND (");
         if !q.ranked.is_empty() {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             if q.ranked.len() > 100 || q.ranked.iter().any(|&id| id <= 0 || !seen.insert(id)) {
                 return Err(crate::CatalogError::InvalidQuery(
                     "ranked search requires at most 100 distinct positive asset IDs",
@@ -294,28 +296,63 @@ impl Catalog {
         let mut page_query = q.clone();
         page_query.offset = Some(offset);
         page_query.limit = Some(limit);
-        let columns = format!(
-            "{ASSET_COLUMNS}, (SELECT label FROM annotation WHERE asset_id=asset.id) AS category"
-        );
-        let (sql, args) = asset_select(self, &page_query, &columns)?;
-        let mut stmt = self.connection().prepare(&sql)?;
-        let rows = stmt.query_map(rusqlite::params_from_iter(args.iter()), |row| {
-            Ok((asset_from_row(row)?, row.get::<_, Option<i64>>("category")?))
-        })?;
-        let mut assets = Vec::new();
         let mut labels = HashMap::new();
-        for row in rows {
-            let (asset, label) = row?;
-            if let Some(label) = label.filter(|&label| label != 0) {
-                labels.insert(asset.id, label);
-            }
-            assets.push(asset);
-        }
+        let (assets, description_matches) = self.search_rows(&page_query, Some(&mut labels))?;
         Ok(AssetPage {
             assets,
             labels,
+            description_matches,
             total,
         })
+    }
+
+    /// List results and the IDs whose current generated description matched
+    /// `text_like`, including rows that also matched a name, path or ranked ID.
+    pub fn query_assets_with_description_matches(
+        &self,
+        q: &AssetQuery,
+    ) -> Result<(Vec<Asset>, HashSet<i64>)> {
+        self.search_rows(q, None)
+    }
+
+    fn search_rows(
+        &self,
+        q: &AssetQuery,
+        mut labels: Option<&mut HashMap<i64, i64>>,
+    ) -> Result<(Vec<Asset>, HashSet<i64>)> {
+        let mut columns = ASSET_COLUMNS.to_owned();
+        if labels.is_some() {
+            columns
+                .push_str(", (SELECT label FROM annotation WHERE asset_id=asset.id) AS category");
+        }
+        if q.text_like.is_some() {
+            columns.push_str(&format!(
+                ", {} AS description_match",
+                self.description_match_sql()?
+            ));
+        }
+        let (sql, mut args) = asset_select(self, q, &columns)?;
+        if let Some(text) = &q.text_like {
+            // The projection's parameter precedes the filter and paging parameters.
+            args.insert(0, Value::Text(text.clone()));
+        }
+        let mut stmt = self.connection().prepare(&sql)?;
+        let mut rows = stmt.query(rusqlite::params_from_iter(args))?;
+        let mut assets = Vec::new();
+        let mut description_matches = HashSet::new();
+        while let Some(row) = rows.next()? {
+            let asset = asset_from_row(row)?;
+            if let Some(labels) = &mut labels {
+                if let Some(label) = row.get::<_, Option<i64>>("category")?.filter(|&id| id != 0) {
+                    labels.insert(asset.id, label);
+                }
+            }
+            if q.text_like.is_some() && row.get::<_, bool>("description_match")? {
+                description_matches.insert(asset.id);
+            }
+            assets.push(asset);
+        }
+        Ok((assets, description_matches))
     }
 
     /// List matching assets, ranked IDs first and remaining matches by ID.

@@ -492,8 +492,14 @@ search is needed for newly indexed previews.
 
 The desktop saves non-default sensitivity in the optional `image_search`
 field of `settings.json` using the same lock and merge as appearance and
-originals protection. Details displays the reason and any qualifying score
-from the last successfully loaded page. CLI overrides last one invocation.
+originals protection. CLI overrides last one invocation.
+
+For combined searches, desktop pages and CLI `--show-scores` project the
+current description predicate alongside each asset in the same SQL query.
+This catches overlapping matches even when a ranked ID or filename alone
+satisfies the filter. The engine's `SearchMatch` combines those IDs with
+the retained scores and Unicode case-folded filename and path matches
+(D244). Details uses the last successfully loaded page and submitted query.
 See [setup and limitations](development.md#semantic-search).
 
 ### Local descriptions (D161/D163/D164/D165)

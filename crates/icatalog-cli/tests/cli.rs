@@ -1186,8 +1186,27 @@ fn search_score_options_validate_before_inference_and_explain_text_fallback() {
     ctx.catalog()
         .connection()
         .execute(
-            "INSERT INTO asset(id,uid,path,name) VALUES(1,'a','/Folder/Straße.jpg','Straße.jpg')",
+            "INSERT INTO asset(id,uid,path,name,content_hash) VALUES(1,'a','/Folder/Straße.jpg','Straße.jpg','source')",
             [],
+        )
+        .unwrap();
+    let hash = "a".repeat(64);
+    ctx.catalog().store_preview_blob(&hash, None).unwrap();
+    ctx.catalog()
+        .connection()
+        .execute(
+            "INSERT INTO preview(asset_id,hash,width,height,source_hash) VALUES(1,?1,1,1,'source')",
+            [&hash],
+        )
+        .unwrap();
+    let description = format!(
+        r#"{{"text":"Eine Straße","model":"test","asset_uid":"a","source_hash":"source","preview_hash":"{hash}"}}"#
+    );
+    ctx.catalog()
+        .connection()
+        .execute(
+            "INSERT INTO metadata_raw VALUES(1,'description','v1',0,?1)",
+            [description.as_bytes()],
         )
         .unwrap();
     drop(ctx);
@@ -1237,8 +1256,17 @@ fn search_score_options_validate_before_inference_and_explain_text_fallback() {
         ]);
         assert!(out.status.success(), "{}", s(&out.stderr));
         let rendered = s(&out.stdout);
-        assert!(rendered.contains("minimum") && rendered.contains("Filename"));
+        assert!(
+            rendered.contains("minimum") && rendered.contains("Filename + Generated description")
+        );
     }
+    let text = icatalog(&["find", p, "STRASSE", "--text-only", "--show-scores"]);
+    assert!(s(&text.stdout).contains("Filename + Generated description"));
+    let description = icatalog(&["find", p, "STRASSE", "--description-only", "--show-scores"]);
+    assert!(s(&description.stdout).contains("Generated description"));
+    assert!(!s(&description.stdout).contains("Filename"));
+    let across = icatalog(&["find", p, "er/str", "--text-only", "--show-scores"]);
+    assert!(s(&across.stdout).contains("Path"));
     assert!(!s(&icatalog(&["find", p, "Folder"]).stdout).contains("minimum"));
     assert!(
         s(&icatalog(&["find", p, "Folder", "--show-scores", "--text-only"]).stdout)

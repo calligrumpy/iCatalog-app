@@ -371,7 +371,8 @@ history. Existing triggers advance generation, block replica
 writes and cascade asset deletion. Descriptions require no additional migration.
 
 General text searches include the description via the metadata primary key
-and a Unicode substring predicate. The description-only filter matches the
+and a Unicode substring predicate. Search diagnostics reuse this predicate
+to report current description matches (D244). The description-only filter matches the
 text alone. Smart Collection text rules continue to match filename/path.
 
 ## 4. Open items

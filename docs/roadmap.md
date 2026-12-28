@@ -44,8 +44,8 @@ desktop searches. Explicit, resumable indexing writes to the standalone
 or server catalogue. Backups and sync pulls include the vectors. Text search
 works without an index. Desktop sensitivity settings and CLI overrides
 filter visual matches and can return zero results. Grid and List show search
-status in the catalogue footer (D243). Details and CLI diagnostics explain
-matches. On the [50-image replay](siglip2-study.md#search-sensitivity),
+status in the catalogue footer (D243). Details and CLI `--show-scores` list
+all matching sources per image (D244). On the [50-image replay](siglip2-study.md#search-sensitivity),
 Balanced retained 108 of 110 intended targets and rejected the ten original
 absent subjects. Two additional probes still gave false positives.
 See [setup](development.md#semantic-search).

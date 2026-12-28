@@ -131,12 +131,7 @@ impl Command for Find {
                 Some(matches) => matches.apply_at(ctx.catalog(), &mut q, options.minimum)?,
                 None => Vec::new(),
             };
-            Ok(options.table(
-                ctx.catalog().query_assets(&q)?,
-                query,
-                &hits,
-                q.description_like.is_some(),
-            ))
+            options.table(ctx.catalog(), &q, &hits)
         })
     }
 }

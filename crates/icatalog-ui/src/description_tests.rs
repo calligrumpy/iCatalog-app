@@ -163,15 +163,53 @@ fn search_and_inspect_generated_text_without_originals_or_model() {
             h.get_by_label("Red.bmp").click();
             settle(&mut h);
             assert!(h.query_by_label("Generated description").is_some());
-            assert!(h
-                .query_by_label("Generated description · “BICYCLE”")
-                .is_some());
+            assert!(h.query_by_label("Search match").is_some());
+            assert!(h.query_by_label("“BICYCLE”").is_some());
+            assert!(h.query_by_label("• Generated description").is_some());
+            assert!(h.query_by_label("• Filename").is_none());
+            assert!(h.query_by_label("• Path").is_none());
+            assert!(h.query_by_label("• SigLIP 2").is_none());
+            assert!(h.query_by_label_contains("Cosine ").is_none());
             assert!(h
                 .ctx
                 .viewport_rect()
                 .contains_rect(h.get_by_label(text).rect()));
         }
     }
+}
+
+#[test]
+fn details_show_each_match_for_the_loaded_search_until_cleared() {
+    let fixture = Fixture::new();
+    let ctx = open_catalogue(&fixture.path()).unwrap();
+    add_description(ctx.catalog(), "A red bicycle", "fixture");
+    let mut h = fixture.harness([1100.0, 720.0]);
+    h.state_mut().semantic_enabled = false;
+    h.state_mut().search = "Red".into();
+    h.state_mut().submit_search();
+    settle(&mut h);
+    h.get_by_label("Red.bmp").click();
+    settle(&mut h);
+    h.state_mut().search = "Photos/".into();
+    settle(&mut h);
+    assert!(h.query_by_label("“Red”").is_some());
+    assert!(h.query_by_label("• Filename").is_some());
+    assert!(h.query_by_label("• Generated description").is_some());
+    assert!(h.query_by_label("• Path").is_none());
+    assert!(h.query_by_label("• SigLIP 2").is_none());
+    assert!(h.query_by_label_contains("Cosine ").is_none());
+
+    h.state_mut().submit_search();
+    settle(&mut h);
+    assert!(h.query_by_label("“Photos/”").is_some());
+    assert!(h.query_by_label("• Path").is_some());
+    assert!(h.query_by_label("• Filename").is_none());
+    assert!(h.query_by_label("• Generated description").is_none());
+    h.get_by_label("Clear search").click();
+    settle(&mut h);
+    assert!(h.query_by_label("A red bicycle").is_some());
+    assert!(h.query_by_label("Search match").is_none());
+    assert!(h.query_by_label("• Path").is_none());
 }
 
 #[test]
@@ -753,10 +791,35 @@ fn real_siglip2_indexes_then_searches_on_the_desktop() {
     search_tests::assert_search_footer(&h, "SigLIP 2 results and text matches");
     h.get_by_label("02.png").click();
     settle(&mut h);
-    assert!(h
-        .query_by_label("Visual similarity · “pet with whiskers”")
-        .is_some());
+    assert!(h.query_by_label("“pet with whiskers”").is_some());
+    assert!(h.query_by_label("• SigLIP 2").is_some());
+    assert!(h.query_by_label("• Generated description").is_none());
+    assert!(h.query_by_label_contains("Cosine ").is_none());
+    h.ctx.all_styles_mut(|s| s.interaction.tooltip_delay = 0.0);
+    h.get_by_label("• SigLIP 2").hover();
+    h.run_steps(3);
     assert!(h.query_by_label_contains("minimum 0.075000").is_some());
+    h.event(egui::Event::PointerGone);
+    settle(&mut h);
+    let asset = &h.state().assets[0];
+    let catalog = h.state().ctx.catalog();
+    let preview = catalog.preview(asset.id).unwrap().unwrap();
+    catalog
+        .store_description(
+            asset.id,
+            &icatalog_catalog::Description {
+                text: format!("A {query}"),
+                model: "fixture".into(),
+                asset_uid: asset.uid.clone(),
+                source_hash: preview.source_hash,
+                preview_hash: preview.hash,
+            },
+        )
+        .unwrap();
+    h.state_mut().dirty = true;
+    settle(&mut h);
+    assert!(h.query_by_label("• SigLIP 2").is_some());
+    assert!(h.query_by_label("• Generated description").is_some());
     h.state_mut().open_settings();
     settle(&mut h);
     h.get_by_label("Descriptions").click();
@@ -771,16 +834,24 @@ fn real_siglip2_indexes_then_searches_on_the_desktop() {
         .custom = "1".into();
     h.get_by_label("Apply").click();
     settle(&mut h);
-    assert!(h.state().assets.is_empty());
+    assert_eq!(h.state().assets.len(), 1);
+    assert!(h.query_by_label("• SigLIP 2").is_none());
+    assert!(h.query_by_label_contains("Cosine ").is_none());
+    assert!(h.query_by_label("• Generated description").is_some());
     search_tests::assert_search_footer(&h, "No visual matches at this sensitivity");
     h.get_by_label("Reset to Balanced").click();
     settle(&mut h);
     assert_eq!(h.state().assets.first().unwrap().name, "02.png");
+    assert!(h.query_by_label("• SigLIP 2").is_some());
+    assert!(h.query_by_label("• Generated description").is_some());
     assert_eq!(h.state().search, "another draft");
     h.get_by_label(semantic::SETTING).click();
     settle(&mut h);
     h.get_by_label("Close").click();
     settle(&mut h);
-    assert!(h.state().assets.is_empty());
+    assert_eq!(h.state().assets.len(), 1);
+    assert!(h.query_by_label("• Generated description").is_some());
+    assert!(h.query_by_label("• SigLIP 2").is_none());
+    assert!(h.query_by_label_contains("Cosine ").is_none());
     assert_eq!(h.state().search, "another draft");
 }

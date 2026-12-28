@@ -62,7 +62,10 @@ fn generated_text_is_searchable_before_paging_and_separate_from_annotations_and_
     let page = c.query_assets_page(&query, 0, 1).unwrap();
     assert_eq!(page.total, 2);
     assert_eq!(page.assets[0].id, 1);
-    assert_eq!(c.query_assets_page(&query, 1, 1).unwrap().assets[0].id, 2);
+    assert_eq!(page.description_matches, [1].into());
+    let next = c.query_assets_page(&query, 1, 1).unwrap();
+    assert_eq!(next.assets[0].id, 2);
+    assert!(next.description_matches.is_empty());
     assert_eq!(c.count_assets(&description_query()).unwrap(), 1);
     for term in ["fixture", "source", "Human", "one"] {
         assert_eq!(
@@ -122,6 +125,7 @@ fn ranked_hits_and_current_description_matches_stay_in_the_smart_scope() {
     assert_eq!(page.total, 2);
     assert_eq!(page.assets[0].id, 2);
     assert_eq!(page.assets[1].id, 1);
+    assert_eq!(page.description_matches, [1].into());
     query.collection_ids = Some(vec![2]);
     assert_eq!(c.count_assets(&query).unwrap(), 1);
     assert_eq!(c.query_assets(&query).unwrap()[0].id, 1);
@@ -163,6 +167,14 @@ fn old_results_cannot_be_found_or_saved_after_identity_or_pixels_change() {
         let generation = c.generation().unwrap();
         assert_eq!(c.description(1).unwrap(), None);
         assert_eq!(c.count_assets(&description_query()).unwrap(), 0);
+        let q = AssetQuery {
+            ranked: vec![1],
+            text_like: Some("CAFÉ".into()),
+            ..Default::default()
+        };
+        let page = c.query_assets_page(&q, 0, 1).unwrap();
+        assert_eq!(page.assets[0].id, 1);
+        assert!(page.description_matches.is_empty());
         assert!(c.store_description(1, &d).is_err());
         assert_eq!(c.generation().unwrap(), generation);
     }

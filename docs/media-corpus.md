@@ -10,6 +10,78 @@ remains in iCatalog (D9).
 For legacy formats, follow [Making iView MediaPro samples](iview-samples.md)
 to prepare originals, reference images and small test catalogues.
 
+## On-demand camera RAW samples
+
+From the iCatalog root, choose a camera or format and fetch just those files.
+Keep the RAWs in the ignored `target/raw-samples/` cache. Neither Git
+repository needs the photos, and normal CI never requests them.
+
+```sh
+task raw:list
+task raw:fetch -- cr2
+task test:raw
+task raw:fetch -- canon
+task test:raw -- canon
+task raw:clean -- crw
+```
+
+Selectors are case-insensitive. Use a brand prefix from the filename
+(`canon`, `sony`, `om`), an extension without a dot, a filename with or
+without its extension, or `all`. Fetch requires one selector. The initial
+12 files total 301,474,278 bytes. `task raw:fetch -- all` selects only those
+pins. A missing format such as X3F reports an error before any download.
+
+- **List** shows presence and expected byte counts. Fetch and test check
+  size and SHA-256 on every use. A cache hit needs no sample server.
+- **Fetch** uses `curl` over HTTPS for individual
+  [RevelRAW v1 assets](https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1).
+  The [source table](https://github.com/tellodaniel/revelraw-sample-raw-files/blob/main/README.md)
+  identifies the raw.pixls.us IDs and CC0 dedication. We omitted the two
+  files flagged for GPS and use the replacement Z6III file. Only verified
+  bytes enter the cache under the pinned filename. If a cached file fails
+  verification, inspect it, move it aside or clean that entry, then refetch.
+- **Test** uses the release build of the media adapter. With no selector it
+  tests all cached pins and fails on an empty cache. An explicit selector
+  requires every match to be present. For example, `task test:raw -- all`
+  requires all 12. It never fetches photos. Cargo still needs its normal
+  build dependencies. Both grid and preview JPEGs are decoded and checked
+  against expected dimensions, camera model, orientation and preview source.
+  A known rejection must match the exact decode error at both sizes.
+  A changed result, including unexpected success, requires review.
+- **Clean** removes selected regular files by manifest name, including bad
+  downloads at those names. With no selector it removes all pinned files.
+  Other files stay put. A full Cargo clean also clears this cache.
+
+### Using rsync
+
+`task raw:fetch -- --rsync canon` selects the original archive explicitly.
+For missing files it requests `filelist.sha256` once from
+`rsync://raw.pixls.us/data/`, looks up each pinned digest and passes the
+matching path to [rsync](https://rsync.samba.org/ftp/rsync/rsync.1.html)
+with `--files-from=-` and `-L`. The mirror uses different filenames.
+If the server refuses connections or the digest is absent, retry without
+`--rsync`. Local selective transfer with symlinks was tested on macOS.
+Live rsync was unavailable during qualification.
+
+To check the rsync workflow with a temporary synthetic archive, run
+`cargo test -p icatalog-media --test raw_corpus -- --include-ignored`.
+
+### Coverage and adding cases
+
+The [manifest](../crates/icatalog-media/examples/raw_corpus/manifest.toml)
+records eleven embedded-preview cases and one known rejection. The Canon
+EOS D60 CRW fails before generating an image. The Canon EOS R CR3 produces
+only 160 × 120 pixels at both sizes. All eleven decoded files report
+orientation 1. These cases do not qualify rotated photos, sensor conversion,
+colour accuracy or every camera sharing an extension.
+
+For a new pin, verify public-domain provenance, review metadata, record the
+archive ID, mirror filename, byte count and SHA-256, then check the observed
+results at 256 and 1,920 pixels before updating expectations. Review any
+change to an existing hash against the source. Never commit the photo.
+
+## Application document checkout
+
 Current local layout:
 
 ```text

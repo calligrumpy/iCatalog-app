@@ -2822,3 +2822,16 @@ merely because the thumbnail at the front survived. Avoid scanning the
 drawing for images that might be placed artwork. Leave the document's
 pixel dimensions unknown and keep the saved JPEG's aspect ratio.
 See [FreeHand MX](media-support.md#freehand-mx) for coverage.
+
+## D249. Fetch camera RAW samples on demand
+
+Keep a small [manifest](../crates/icatalog-media/examples/raw_corpus/manifest.toml)
+in iCatalog. Keep the photos out of both Git repositories. Pin CC0 provenance,
+source identity, size, SHA-256 and expected reader results. An explicit
+developer task fetches individual files to a disposable cache. Tests reuse
+verified files offline. Normal CI uses synthetic inputs.
+
+Use the HTTPS mirror by default because the original rsync service refused
+connections during validation. Allow explicit rsync selection by checksum
+with the same verification and no automatic switch of source. See the
+[corpus guide](media-corpus.md#on-demand-camera-raw-samples).

@@ -78,6 +78,10 @@ and sRGB output. Camera model, file variant and image size affect which path
 works. The catalogue preview can differ from a camera or RAW editor's rendering.
 iCatalog has no interactive RAW development controls.
 
+The [optional camera samples](media-corpus.md#on-demand-camera-raw-samples)
+include one Canon EOS D60 CRW that fails to decode and a Canon EOS R CR3
+that yields only a 160 × 120 preview. The checks cover individual files.
+
 The manufacturer names follow common [RAW file associations](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool.pm).
 Several camera makers use DNG.
 

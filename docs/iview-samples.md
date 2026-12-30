@@ -153,6 +153,10 @@ setting at a time. Record the exact application, version, OS and save options.
 
 ### Photography and graphics
 
+For existing camera files start with the [on-demand RAW cache](media-corpus.md#on-demand-camera-raw-samples).
+Keep those downloads outside both repositories. Use the camera recipe below
+for missing formats, variants and paired JPEGs.
+
 | Target | How to make the case |
 |---|---|
 | JPEG, BMP, TIFF, PNG, GIF and Mac names | Save RGB and indexed variants where offered. Try JPEG with a real `.jpe` alias, a DIB writer for `.dib` and fax-compressed bilevel TIFF. On a classic Mac save a copy without an extension and record its Finder type and creator. Keep aliases in separate runs to avoid content deduplication. |

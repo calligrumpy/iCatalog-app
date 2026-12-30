@@ -180,6 +180,26 @@ tasks:
     cmds:
       - cargo run -q -p icatalog-media --example media_corpus -- samples/manifest.toml
 
+  raw:list:
+    desc: List pinned CC0 camera samples and local cache status
+    cmds:
+      - cargo run -q -p icatalog-media --example raw_corpus -- list {{.CLI_ARGS}}
+
+  raw:fetch:
+    desc: "Fetch missing RAW samples (task raw:fetch -- [--rsync] canon|cr2|all)"
+    cmds:
+      - cargo run -q -p icatalog-media --example raw_corpus -- fetch {{.CLI_ARGS}}
+
+  test:raw:
+    desc: Check cached RAW samples offline, optionally by brand, extension or filename
+    cmds:
+      - cargo run -q --release -p icatalog-media --example raw_corpus -- test {{.CLI_ARGS}}
+
+  raw:clean:
+    desc: Remove pinned RAW files from the local cache, optionally by selector
+    cmds:
+      - cargo run -q -p icatalog-media --example raw_corpus -- clean {{.CLI_ARGS}}
+
   media:moko-preview:
     desc: "Extract the saved Moko PNG to a new file and optionally compare an export (-- input.moko new-output.png [reference.png])"
     cmds:

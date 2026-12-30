@@ -10,6 +10,10 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 ## 2. Done
 
+- **On-demand RAW samples (D249)** — [Selective download and offline tests](media-corpus.md#on-demand-camera-raw-samples)
+  cover 12 CC0 files. HTTPS downloads were verified for all 12 on macOS.
+  Eleven yielded JPEGs and the Canon D60 CRW has a pinned rejection.
+
 - **Desktop app icon (D234–D236)** — Home shows the SVG beside the iCatalog heading
   in the right pane. The same artwork supplies the window icon, macOS app,
   Windows executable and installer, and Linux launcher. Desktop builds and
@@ -215,6 +219,9 @@ these remaining tasks.
   including custom types. Track preservation of offline entries and saved
   thumbnails separately from reading, viewing and playing the originals.
 - Media: sidecar XMP, video and broader D105 coverage/fixtures. Remaining creative-document families are listed below.
+- RAW samples (D249): investigate the Canon D60 CRW rejection and 160 × 120
+  EOS R CR3 output. More cameras, rotated originals, sensor conversion and
+  a live raw.pixls.us rsync check remain open.
 - Validation: representative media-library benchmarks, native Windows/Linux GUI interaction and self-hosted native workflow execution. D121 native build/package qualification is complete.
 - Distribution: container registry publication, macOS Developer ID signing/notarization and Windows publisher signing.
 - Sync: automatic background sync; automatic GUI preview fetching and external preview garbage collection; share-file mode vs a mandatory service. D125 completes replica-originated Collection deletion.

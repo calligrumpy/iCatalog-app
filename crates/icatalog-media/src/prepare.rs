@@ -75,6 +75,13 @@ fn prepare(
         packet = packet.or(result.packet);
         source = result.source;
         (result.pixels, hint, result.dimensions)
+    } else if hint == "svg" {
+        let rendered = crate::svg::render(bytes, long_edge)?;
+        source = "svg_render";
+        (rendered.pixels, hint, rendered.dimensions)
+    } else if hint == "cdr" {
+        source = "cdr_preview";
+        (crate::cdr::preview(bytes)?, hint, None)
     } else if matches!(hint.as_str(), "psd" | "psb") {
         let result = prepare_psd(bytes)?;
         exif = result.exif;
@@ -171,7 +178,9 @@ fn prepare(
         .or(exif.orientation);
     let pixels = if matches!(
         format.as_str(),
-        "psd"
+        "svg"
+            | "cdr"
+            | "psd"
             | "clip"
             | "reb"
             | "ptg"

@@ -42,7 +42,7 @@ if [[ -d licenses/ui-fonts ]]; then
   done
   mkdir -p "$1"
   cp -R licenses/ui-fonts "$1/"
-elif [[ -d crates/icatalog-ui/assets/fonts ]]; then
+elif [[ -d assets/fonts || -d crates/icatalog-ui/assets/fonts ]]; then
   echo 'Missing licenses/ui-fonts notices required by this application source.' >&2
   exit 1
 fi

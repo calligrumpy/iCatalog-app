@@ -193,7 +193,7 @@ lists the actions. The shell routes both menus to the existing handlers.
   `icatalog-media`. Only the build script and package helper enable
   `icon-build`, keeping the ICO codec out of the runtime media feature set.
   Its bounded renderer takes only a pixel size and uses the embedded `app-icon.svg`
-  with resvg's font and raster image features disabled. The native viewport gets
+  without loading fonts or raster images. The native viewport gets
   a 256-pixel rendering. On macOS it uses the same PNG as the bundle's 256-pixel
   icon to preserve the Dock margin. The build script writes this PNG or the
   Windows ICO to `OUT_DIR`. The release helper uses the same renderers.
@@ -202,7 +202,7 @@ lists the actions. The shell routes both menus to the existing handlers.
   the executable checksum alongside a copy of that SVG. Desktop packaging
   checks both before using the icons. Home caches its own texture until the physical size
   changes. The decorative icon leaves the heading's accessible name intact.
-  Catalogue import support is unchanged.
+  Catalogue SVGs use the separate document reader below.
 - **EXISTS (D136):** File → Close releases the current desktop catalogue and returns to Home in the same window. The native macOS menu and in-app menu route to shell navigation, guarded against pending commands and drafts. Home retains the menu receiver, Finder event inbox and local appearance, workspace and recent-list controllers. A catalogue reopen failure also offers Close on its recovery screen; no engine command or catalogue write is involved.
 - **Browsing (D15/D23/D122).** The native egui desktop reads local catalogue data through `query_assets_page`, `thumbnail`, `annotation` and `asset_keywords`. It loads up to 512 assets per page, draws visible rows and caches visible and selected thumbnails. Display decoding uses `icatalog-media::decode_rgba_with_orientation` (D8/D31).
 - **Commands.** The shell dispatches `init`, `import`, `update`, `edit` and `collection` through the shared engine. A background worker serialises scans and edits and reports failures. Import and Update provide per-file progress and cooperative cancellation. Desktop keyword actions use exact names to preserve commas (D64).
@@ -413,6 +413,14 @@ D237 adds [InDesign saved previews](media-support.md#indesign-documents-and-temp
 in `icatalog-media::indesign`. The reader locates the active XMP packet,
 uses the pinned Craft XML parser to resolve RDF namespaces and passes decoded
 Base64 to the bounded JPEG reader. It never opens linked artwork.
+
+D247 adds [vector graphics](media-support.md#vector-graphics). The SVG reader
+validates plain text through Craft SVG preflight, checks references and resource
+limits, then passes the same XML tree to usvg. The catalogue renderer uses
+only the two bundled fonts and blocks linked and embedded images. It checks intermediate
+layer sizes before drawing with resvg. The CorelDRAW adapter checks RIFF
+framing before asking Craft CDR for saved pixels. Both paths feed the existing
+white background, orientation and JPEG pipeline.
 
 Update checks the thumbnail generator version for the detected format
 (4 for HEIC and AVIF, 3 otherwise). For

@@ -110,7 +110,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task media:clip-preview -- input.clip new-output.png [export.png]`: developer corpus check; extract the saved PNG without overwriting an existing file and optionally compare a full-size export. See [CLIP format evidence](clip-format.md). Runtime import uses the existing commands.
 - `task test:corpus`: verify real application samples from the optional pinned `samples/` submodule. No downloads; absent samples are an error. This is separate from `task ci`; [local setup and updates](media-corpus.md).
 - `task ui:run` opens the iCatalog Home screen. Pass an existing catalogue with `task ui:run -- photos.icatalog` to open it directly. Cargo shows build, lock-wait and launch messages in the terminal. `task ui:visual` and `task ui:smoke` run optional visual and native checks (see below).
-- `task ui:watch` accepts the same arguments as `ui:run` and restarts the app when you save Rust sources in the UI or its application dependencies, Cargo manifests, the lockfile, catalogue SQL, bundled fonts or the [desktop SVG](#updating-the-desktop-icon-d234). The first run builds Watchexec under `target/ui-watch` and needs access to crates.io. Press Ctrl+C in the terminal to stop watching.
+- `task ui:watch` accepts the same arguments as `ui:run` and restarts the app when you save Rust sources in the UI or its application dependencies, Cargo manifests, the lockfile, catalogue SQL, shared fonts in `assets/fonts/` or the [desktop SVG](#updating-the-desktop-icon-d234). The first run builds Watchexec under `target/ui-watch` and needs access to crates.io. Press Ctrl+C in the terminal to stop watching.
   - To reopen the same test catalogue on every restart, use `task ui:watch -- --read-only-media "Demo set.icatalog"`. The flag protects original media. Catalogue edits are still possible.
   - **A save stops the app before rebuilding.** Unsaved edits and in-memory state are lost. Use disposable data and avoid saving source changes during file operations or sync. If compilation fails, save the corrected source to retry.
   - To check the watcher, start it at Home, save a comment in `crates/icatalog-ui/src/main.rs` and check that the old window closes and one new window opens. Undo the comment and save to check a second restart. Editing this guide should leave the window alone.
@@ -273,6 +273,14 @@ Grid/List selection menu, passing the identity checks above and
 `--expected-generation`. The result counts removed asset references.
 Removal retains grid thumbnails, shared preview blobs and external files.
 Generate again to restore previews from available originals.
+
+For [SVG and CorelDRAW](media-support.md#vector-graphics), use Import or
+run Update on an existing source. Use `svg` and `cdr` in Smart Collection
+format rules. Generate Previews renders SVG again at the larger size and
+uses the saved drawing thumbnail for CorelDRAW. Neither format embeds the
+original in the catalogue. Run `task test:media` for format checks and
+`cargo test -p icatalog-engine --test document_import vectors` for import,
+refresh, replacement, cache reuse and offline viewing.
 
 For [InDesign documents and templates](media-support.md#indesign-documents-and-templates),
 use Import on the folder or Update on an existing scanned folder. Use

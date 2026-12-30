@@ -16,8 +16,8 @@ fn font_definitions() -> egui::FontDefinitions {
 
     let mut fonts = egui::FontDefinitions::default();
     let fallback_families = fonts.families.clone();
-    let inter = include_bytes!("../assets/fonts/Inter-Variable.ttf");
-    let mono = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
+    let inter = include_bytes!("../../../assets/fonts/Inter-Variable.ttf");
+    let mono = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
     for (name, bytes, coords, family, fallback_family) in [
         (
             "Inter",

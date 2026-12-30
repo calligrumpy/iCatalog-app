@@ -55,7 +55,7 @@ pub(crate) fn prepare_document(bytes: &[u8], hint: &str, long_edge: u32) -> Resu
     ))
 }
 
-fn saved_image(bytes: &[u8]) -> Result<DynamicImage> {
+pub(super) fn saved_image(bytes: &[u8]) -> Result<DynamicImage> {
     let info = crate::probe(bytes)?;
     if info
         .width

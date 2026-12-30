@@ -5,6 +5,7 @@ mod clip;
 mod indesign;
 mod ptg;
 mod reb;
+mod vectors;
 mod zip_document;
 
 use icatalog_engine::{dispatch, Context, Outcome, Params};

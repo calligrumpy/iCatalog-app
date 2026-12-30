@@ -1,7 +1,7 @@
 # Supported Media Formats
 
 Use **Import** to scan a folder or **Update** to rescan it. iCatalog recognises
-57 file extensions, including 24 for camera RAW. It ignores letter case
+59 file extensions, including 24 for camera RAW. It ignores letter case
 and checks the file contents when decoding. A recognised extension alone
 does not guarantee a usable image. The scan results report skipped files.
 
@@ -32,13 +32,15 @@ The general input limit is 512 MiB. Some formats have
 ## Creative documents
 
 iCatalog produces one image per document. It can use a saved thumbnail,
-a composite that the original app made by merging layers, or a rendered PDF
-page. It does not reconstruct layers. If a document needs a saved image and
-none is usable, iCatalog skips it. A failed update preserves the last good
-catalogue entry.
+a composite that the original app made by merging layers, a rendered SVG
+drawing or the first page of a PDF. It does not reconstruct layers. If a
+document needs a saved image and none is usable, iCatalog skips it. A failed
+update preserves the last good catalogue entry.
 
 | Application or format | Extensions | Preview and limits |
 |---|---|---|
+| Scalable Vector Graphics | `.svg` | Static artwork rendered at the requested size with bundled fonts. See [SVG and Inkscape limitations](#svg-and-inkscape). |
+| CorelDRAW | `.cdr` | [Saved drawing thumbnail](#coreldraw) in RIFF or ZIP documents |
 | Adobe Photoshop | `.psd` `.psb` | Saved JPEG thumbnail, then a merged RGB or greyscale composite. Supports 8, 16 and 32 bits with raw, RLE, ZIP or ZIP prediction compression. Other colour modes need a thumbnail. Declared placeholders are rejected. |
 | Adobe Illustrator | `.ai` | Renders the first page of a PDF-compatible file. Older files need a saved TIFF or EPSI preview. |
 | Adobe InDesign | `.indd` `.indt` | [Saved XMP JPEG](#indesign-documents-and-templates) from a document or template. No page rendering. |
@@ -106,7 +108,7 @@ sidecars are ignored.
 |---|---|
 | Video | `.mp4` `.mov` `.avi` `.mkv` |
 | Audio | `.mp3` `.wav` `.flac` |
-| SVG and CorelDRAW | `.svg` `.cdr` |
+| Compressed SVG | `.svgz` |
 | JPEG XL, JPEG 2000, OpenEXR, Radiance HDR and Targa | `.jxl` `.jp2` `.j2k` `.exr` `.hdr` `.tga` |
 | InDesign Markup and QuarkXPress | `.idml` `.qxp` |
 | Word, Excel and PowerPoint | `.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` |
@@ -126,6 +128,63 @@ when it checks a detached asset for reattachment (D195). An alias of the
 root is supported. A file or nested directory replaced by a link before
 processing causes a per-file error. If the selected or recorded root
 changes during Import, the command rolls back its catalogue changes.
+
+## Vector graphics
+
+### SVG and Inkscape
+
+Drawings that use the supported features below can be saved as **Inkscape SVG**
+(the default) or **Plain SVG**. You can keep Inkscape’s
+[layer and editing metadata](https://wiki.inkscape.org/wiki/Inkscape_SVG_vs._plain_SVG).
+Save as an uncompressed UTF-8 `.svg`. iCatalog skips compressed `.svgz` files.
+
+iCatalog renders the original separately for the grid and for
+Generate Previews. A small drawing can therefore produce a sharp 1,920-pixel
+preview. The catalogue stores JPEGs and keeps the original SVG on disk.
+Only explicit whole-pixel width and height values (unitless or `px`) supply
+source dimensions. A `viewBox` alone gives the aspect ratio.
+
+Static paths, shapes, gradients, transforms and text are supported. iCatalog
+skips the **whole drawing** if it contains any of these unsupported features,
+even in unused definitions.
+
+- **Effects** including blur and drop shadows implemented as SVG filters,
+  masks, patterns and markers such as arrowheads.
+- **Images** linked from another file or embedded in the SVG.
+- **Complex clones** such as a clone of a group or another clone. A local
+  `use` reference can point to a single path or basic shape without children.
+- **Complex clipping** including nested, stylesheet or object-relative clips.
+  Use an explicit `clip-path` attribute and user coordinates.
+- **Scripts and animation** such as `script`, `animate` and `animateTransform`.
+
+**Fonts can change the appearance of a successful preview.** iCatalog uses
+only Inter and JetBrains Mono. Other fonts may be substituted and some glyphs
+may be missing. To preserve lettering, convert text to paths in a copy.
+For drawings that rely on unsupported effects, export a PNG from Inkscape
+and import that alongside your original. Empty or fully transparent SVGs
+are skipped.
+
+The SVG reader limits source text to 8 MiB, XML to 24 levels and 50,000
+nodes, and text and stylesheets to 32 KiB each. It also limits repeated
+shapes, gradient stops, inherited styles and CSS matching work. Intermediate
+layers have a combined 192 MiB budget. External files are never loaded.
+
+A synthetic SVG with Inkscape layer metadata, a gradient, a path and text
+passed CLI import and preview generation. Files saved by Inkscape itself
+still need verification.
+
+### CorelDRAW
+
+iCatalog reads the saved drawing thumbnail. RIFF drawings
+can supply an uncompressed `DISP` bitmap. ZIP documents can supply
+`previews/thumbnail.png` or `metadata/thumbnails/thumbnail.bmp`.
+The thumbnail determines the aspect ratio and maximum preview resolution.
+The document's pixel dimensions stay unknown. Drawings without a usable
+thumbnail are skipped. The reader limits RIFF scans to 65,536 chunks, ZIP
+packages to 4,096 members and saved images to 64 MiB and 24 million pixels.
+
+The automated tests use synthetic RIFF and ZIP drawings. Real CorelDRAW
+files still need verification.
 
 ## InDesign documents and templates
 

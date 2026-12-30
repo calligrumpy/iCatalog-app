@@ -303,6 +303,16 @@ fn ui_font_notices_are_required_complete_and_copied_byte_exactly() {
     assert!(!destination.exists());
     std::fs::create_dir_all(scratch.path().join("crates/icatalog-ui/assets/fonts")).unwrap();
     assert!(!run().status.success(), "font assets require their notices");
+    std::fs::create_dir_all(scratch.path().join("assets")).unwrap();
+    std::fs::rename(
+        scratch.path().join("crates/icatalog-ui/assets/fonts"),
+        scratch.path().join("assets/fonts"),
+    )
+    .unwrap();
+    assert!(
+        !run().status.success(),
+        "shared fonts require their notices"
+    );
     let source = scratch.path().join("licenses/ui-fonts");
     std::fs::create_dir_all(&source).unwrap();
     for name in ["README.md", "OFL-Inter.txt", "OFL-JetBrainsMono.txt"] {

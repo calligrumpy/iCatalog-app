@@ -1,6 +1,7 @@
 //! Media decode, metadata extraction and thumbnails (decision D8).
 //! Bytes/seekable reader in, plain data out; depends on no other workspace crate.
 
+mod cdr;
 pub mod clip;
 mod color;
 mod craft_documents;
@@ -12,6 +13,7 @@ mod prepare;
 pub mod procreate;
 pub mod ptg;
 pub mod reb;
+mod svg;
 mod zip_preview;
 pub use extensions::{is_raw_extension, supported_extension};
 pub use prepare::{prepare_media, prepare_media_with_orientation, PreparedMedia};

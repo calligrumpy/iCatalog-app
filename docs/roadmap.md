@@ -40,6 +40,10 @@ Desktop asset context menus can open an accessible original in the system defaul
 
 ## 3. Implemented milestones and remaining gaps
 
+- **Vector graphics (D247)** — [Static SVG rendering and saved CorelDRAW
+  thumbnails](media-support.md#vector-graphics) work in Import, Update, Refresh
+  and Generate Previews. Synthetic tests cover both formats.
+
 - **InDesign previews (D237)** — [Saved JPEG extraction](media-support.md#indesign-documents-and-templates)
   for `.indd` and `.indt`. Real InDesign 20.3 and 21.0 documents supplied
   grid thumbnails and offline previews. An older file without a supported XMP
@@ -248,6 +252,11 @@ CLI import and offline preview verification.
 
 Remaining work:
 
+- FreeHand is deferred until the owner supplies a sample.
+- Verify [Inkscape SVG](media-support.md#svg-and-inkscape) with files saved
+  by Inkscape. The current layer and metadata check uses a synthetic drawing.
+- Verify CorelDRAW with real RIFF and ZIP drawings. Files without a saved
+  thumbnail, compressed SVGZ and embedded images in SVG remain unsupported.
 - Additional Moko versions, codecs and files without a usable saved preview.
 - InDesign templates, multi-page saves and additional versions need more real
   samples. Documents without saved previews still lack a rendering path.

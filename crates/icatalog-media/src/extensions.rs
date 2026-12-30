@@ -4,6 +4,8 @@ const IMAGES: &[&str] = &[
     "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif",
 ];
 const DOCUMENTS: &[&str] = &[
+    "svg",
+    "cdr",
     "psd",
     "psb",
     "kra",

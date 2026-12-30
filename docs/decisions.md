@@ -2797,3 +2797,17 @@ used by Import and Update. A unit test compares those lists with the
 the unsupported examples. Recognition includes files such as EffectCraft
 projects that can be identified but have no usable preview. Format-specific
 tests cover actual decoding.
+
+## D247. Render static SVG and read CorelDRAW thumbnails
+
+Store the same JPEG grid images and offline previews as other creative
+documents. Render plain SVG directly at each requested size using resvg
+0.48.1 after bounded Craft SVG preflight. Keep the trusted app icon entry
+point separate. Share the existing OFL fonts between the desktop and media
+crates so a NAS can render text without a system font database.
+
+Use the existing Craft revision's CDR preview reader for RIFF bitmaps and
+ZIP thumbnails. Preserve their native resolution when smaller than the
+requested size. Skip unsupported drawings and retain the last good entry
+on failed replacement. The original vector document stays on disk.
+See [vector graphics](media-support.md#vector-graphics) for the limits.

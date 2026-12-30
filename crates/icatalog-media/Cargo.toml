@@ -9,18 +9,20 @@ license = "MIT"
 workspace = true
 
 [features]
-app-icon = ["dep:resvg"]
+app-icon = []
 icon-build = ["app-icon", "image/ico"]
 
 [dependencies]
 base64 = "0.22.1"
-resvg = { version = "0.48.1", default-features = false, optional = true }
+resvg = { version = "=0.48.1", default-features = false, features = ["text"] }
 heifer = { version = "=1.11.0", default-features = false, features = ["heic", "avif"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 craft-plist = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }
 craft-zip = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }
 craft-xml = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }
+craft-cdr = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a" }
+craft-svg = { git = "https://github.com/storytold/craft-libs", rev = "249a41bd9306a1b34330ac94e596a1a8b881378a", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
 kamadak-exif = "0.6"
 sha2 = "0.10"

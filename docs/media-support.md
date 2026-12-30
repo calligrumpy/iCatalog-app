@@ -9,6 +9,8 @@ does not guarantee a usable image. The scan results report skipped files.
 - [Creative documents](#creative-documents) often need a preview saved by the authoring app.
 - [Camera RAW](#camera-raw) lists extensions by manufacturer.
 - [Unsupported formats](#unsupported-formats) lists common examples.
+- [iView MediaPro comparison](iview-formats.md) covers legacy formats and
+  the planned import of catalogue entries with unavailable originals.
 
 Grid thumbnails are JPEGs up to 256 pixels on the long edge. **Generate Previews**
 creates JPEGs up to 1,920 pixels for offline viewing. A smaller saved image

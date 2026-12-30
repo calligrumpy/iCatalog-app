@@ -422,6 +422,14 @@ layer sizes before drawing with resvg. The CorelDRAW adapter checks RIFF
 framing before asking Craft CDR for saved pixels. Both paths feed the existing
 white background, orientation and JPEG pipeline.
 
+D248 adds FreeHand MX in `icatalog-media::freehand`. A bounded reader walks
+the length-delimited IPTC datasets in a `FreeHand11` envelope. It accepts
+up to 1,024 metadata records before the JPEG, checks the declared type and
+version, and limits the preview to 256,000 bytes. The single AGD6 drawing
+packet must agree with the closing byte count. The reader skips the drawing
+payload and decodes only the preview through the existing 1,920-pixel,
+64 MiB JPEG reader. No IPTC annotations are imported.
+
 Update checks the thumbnail generator version for the detected format
 (4 for HEIC and AVIF, 3 otherwise). For
 stored previews, Generate checks the generator marker, recorded source hash,

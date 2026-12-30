@@ -1,4 +1,4 @@
-//! Synthetic solid-colour drawings exercise the same catalogue commands for both formats.
+//! Synthetic solid-colour drawings exercise the same catalogue commands for vector formats.
 use super::run;
 use icatalog_engine::{Context, Outcome};
 use std::fs;
@@ -30,15 +30,59 @@ fn cdr(red: u8) -> Vec<u8> {
 
 #[test]
 fn svg_renders_at_each_requested_size() {
-    round_trip("svg", "svg_render", svg, 1920);
+    round_trip("svg", "svg_render", svg, (256, 128), (1920, 960));
 }
 
 #[test]
 fn cdr_preserves_the_saved_image_resolution() {
-    round_trip("cdr", "cdr_preview", cdr, 320);
+    round_trip("cdr", "cdr_preview", cdr, (256, 128), (320, 160));
 }
 
-fn round_trip(format: &str, source: &str, drawing: fn(u8) -> Vec<u8>, edge: u32) {
+fn freehand(red: u8) -> Vec<u8> {
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(112, 112, image::Rgb([red, 60, 20]))
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let mut file = Vec::new();
+    for (record, tag, payload) in [
+        (1, 0, b"\0\x04".as_slice()),
+        (1, 20, b"\0\x14"),
+        (1, 22, b"\0\x09"),
+        (1, 30, b"FreeHand11"),
+        (1, 40, b"12000000"),
+        (1, 70, b"20261230"),
+        (2, 0, b"\0\x04"),
+        (2, 200, b"\0\x0b"),
+        (2, 201, b"\0\x01"),
+        (2, 202, jpeg.get_ref()),
+        (7, 10, b"\0"),
+        (8, 10, b"AGD6\xbe\xb8\xbb\xc9synthetic"),
+        (9, 10, b"\0\0\0\x11"),
+    ] {
+        file.extend([0x1c, record, tag]);
+        if record == 8 || tag == 202 {
+            file.extend([0x80, 4]);
+            file.extend((payload.len() as u32).to_be_bytes());
+        } else {
+            file.extend((payload.len() as u16).to_be_bytes());
+        }
+        file.extend(payload);
+    }
+    file
+}
+
+#[test]
+fn freehand_uses_the_small_saved_jpeg_at_both_sizes() {
+    round_trip("fh11", "freehand_iptc", freehand, (112, 112), (112, 112));
+}
+
+fn round_trip(
+    format: &str,
+    source: &str,
+    drawing: fn(u8) -> Vec<u8>,
+    grid: (i64, i64),
+    size: (u32, u32),
+) {
     let root = tempfile::tempdir().unwrap();
     let media = root.path().join("media");
     fs::create_dir(&media).unwrap();
@@ -53,7 +97,7 @@ fn round_trip(format: &str, source: &str, drawing: fn(u8) -> Vec<u8>, edge: u32)
     assert_eq!((original.width, original.height), (None, None));
     let thumb = ctx.catalog().thumbnail(1, 256).unwrap().unwrap();
     assert_eq!(thumb.source, source);
-    assert_eq!((thumb.width, thumb.height), (256, 128));
+    assert_eq!((thumb.width, thumb.height), grid);
     run(
         &mut ctx,
         "collection",
@@ -70,7 +114,7 @@ fn round_trip(format: &str, source: &str, drawing: fn(u8) -> Vec<u8>, edge: u32)
     let preview = ctx.catalog().preview(1).unwrap().unwrap();
     assert_eq!(
         (preview.width, preview.height),
-        (i64::from(edge), i64::from(edge / 2))
+        (size.0.into(), size.1.into())
     );
 
     fs::write(&path, &drawing(80)[..32]).unwrap();
@@ -119,7 +163,7 @@ fn round_trip(format: &str, source: &str, drawing: fn(u8) -> Vec<u8>, edge: u32)
     let Outcome::Preview(image) = run(&mut reopened, "preview", &[("id", "1")]) else {
         panic!("expected offline image")
     };
-    assert_eq!((image.width, image.height), (edge, edge / 2));
+    assert_eq!((image.width, image.height), size);
     assert!(image
         .rgba
         .as_chunks::<4>()

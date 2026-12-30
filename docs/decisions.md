@@ -2811,3 +2811,14 @@ ZIP thumbnails. Preserve their native resolution when smaller than the
 requested size. Skip unsupported drawings and retain the last good entry
 on failed replacement. The original vector document stays on disk.
 See [vector graphics](media-support.md#vector-graphics) for the limits.
+
+## D248. Read the FreeHand MX document thumbnail
+
+The supplied `.fh11` file identifies its JPEG in
+[IPTC IIM datasets 2:200–202](https://www.iptc.org/std/IIM/4.2/specification/IIMV4.2.pdf#page=45).
+Use this image for grid and offline viewing. Require the complete observed
+object framing so that an interrupted save cannot replace a good entry
+merely because the thumbnail at the front survived. Avoid scanning the
+drawing for images that might be placed artwork. Leave the document's
+pixel dimensions unknown and keep the saved JPEG's aspect ratio.
+See [FreeHand MX](media-support.md#freehand-mx) for coverage.

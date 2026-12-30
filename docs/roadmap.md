@@ -40,9 +40,11 @@ Desktop asset context menus can open an accessible original in the system defaul
 
 ## 3. Implemented milestones and remaining gaps
 
-- **Vector graphics (D247)** — [Static SVG rendering and saved CorelDRAW
-  thumbnails](media-support.md#vector-graphics) work in Import, Update, Refresh
-  and Generate Previews. Synthetic tests cover both formats.
+- **Vector graphics (D247–D248)** — [Static SVG rendering and saved CorelDRAW
+  and FreeHand MX thumbnails](media-support.md#vector-graphics) work in Import,
+  Update, Refresh and Generate Previews. Synthetic tests cover all three.
+  One [FreeHand MX sample](media-corpus.md#freehand-mx) also passed CLI
+  import and offline viewing.
 
 - **InDesign previews (D237)** — [Saved JPEG extraction](media-support.md#indesign-documents-and-templates)
   for `.indd` and `.indt`. Real InDesign 20.3 and 21.0 documents supplied
@@ -252,7 +254,8 @@ CLI import and offline preview verification.
 
 Remaining work:
 
-- FreeHand is deferred until the owner supplies a sample.
+- FreeHand support covers the observed MX wrapper with a saved JPEG. Older
+  versions, other wrappers and drawings without a usable thumbnail remain open.
 - Verify [Inkscape SVG](media-support.md#svg-and-inkscape) with files saved
   by Inkscape. The current layer and metadata check uses a synthetic drawing.
 - Verify CorelDRAW with real RIFF and ZIP drawings. Files without a saved

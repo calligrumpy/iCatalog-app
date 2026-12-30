@@ -1,7 +1,7 @@
 # Supported Media Formats
 
 Use **Import** to scan a folder or **Update** to rescan it. iCatalog recognises
-59 file extensions, including 24 for camera RAW. It ignores letter case
+60 file extensions, including 24 for camera RAW. It ignores letter case
 and checks the file contents when decoding. A recognised extension alone
 does not guarantee a usable image. The scan results report skipped files.
 
@@ -41,6 +41,7 @@ update preserves the last good catalogue entry.
 |---|---|---|
 | Scalable Vector Graphics | `.svg` | Static artwork rendered at the requested size with bundled fonts. See [SVG and Inkscape limitations](#svg-and-inkscape). |
 | CorelDRAW | `.cdr` | [Saved drawing thumbnail](#coreldraw) in RIFF or ZIP documents |
+| Macromedia FreeHand MX | `.fh11` | [Saved JPEG thumbnail](#freehand-mx) in the document’s IPTC records |
 | Adobe Photoshop | `.psd` `.psb` | Saved JPEG thumbnail, then a merged RGB or greyscale composite. Supports 8, 16 and 32 bits with raw, RLE, ZIP or ZIP prediction compression. Other colour modes need a thumbnail. Declared placeholders are rejected. |
 | Adobe Illustrator | `.ai` | Renders the first page of a PDF-compatible file. Older files need a saved TIFF or EPSI preview. |
 | Adobe InDesign | `.indd` `.indt` | [Saved XMP JPEG](#indesign-documents-and-templates) from a document or template. No page rendering. |
@@ -185,6 +186,20 @@ packages to 4,096 members and saved images to 64 MiB and 24 million pixels.
 
 The automated tests use synthetic RIFF and ZIP drawings. Real CorelDRAW
 files still need verification.
+
+### FreeHand MX
+
+Import and Update recognise `.fh11` drawings with a saved JPEG in the
+FreeHand MX IPTC wrapper. The grid and Generate Previews use the same
+thumbnail, including any margins. A small thumbnail stays small, even
+when the original artwork is scalable. Document pixel dimensions remain
+unknown. The PNG export is useful for comparison and is never required
+for import.
+
+iCatalog skips files without a usable JPEG, older FreeHand versions and
+unwrapped drawings. It does not render the vector objects. An unsuccessful
+Update preserves the last good catalogue entry. See the
+[sample comparison](media-corpus.md#freehand-mx) for the tested layout.
 
 ## InDesign documents and templates
 

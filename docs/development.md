@@ -274,11 +274,11 @@ Grid/List selection menu, passing the identity checks above and
 Removal retains grid thumbnails, shared preview blobs and external files.
 Generate again to restore previews from available originals.
 
-For [SVG and CorelDRAW](media-support.md#vector-graphics), use Import or
-run Update on an existing source. Use `svg` and `cdr` in Smart Collection
-format rules. Generate Previews renders SVG again at the larger size and
-uses the saved drawing thumbnail for CorelDRAW. Neither format embeds the
-original in the catalogue. Run `task test:media` for format checks and
+For [SVG, CorelDRAW and FreeHand MX](media-support.md#vector-graphics), use
+Import or run Update on an existing source. Use `svg`, `cdr` and `fh11` in
+Smart Collection format rules. Generate Previews renders SVG again at the
+larger size and uses saved thumbnails for CorelDRAW and FreeHand MX.
+Original drawings stay on disk. Run `task test:media` for format checks and
 `cargo test -p icatalog-engine --test document_import vectors` for import,
 refresh, replacement, cache reuse and offline viewing.
 

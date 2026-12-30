@@ -6,6 +6,7 @@ pub mod clip;
 mod color;
 mod craft_documents;
 mod extensions;
+mod freehand;
 mod heif;
 mod indesign;
 pub mod moko;

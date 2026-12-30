@@ -6,6 +6,7 @@ const IMAGES: &[&str] = &[
 const DOCUMENTS: &[&str] = &[
     "svg",
     "cdr",
+    "fh11",
     "psd",
     "psb",
     "kra",

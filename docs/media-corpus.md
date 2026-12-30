@@ -87,3 +87,23 @@ commit authorization does not assign a public redistribution licence.
 The corpus can be absent for builds and normal tests. Publishing the sample
 repository, choosing an artwork licence and adding real-corpus CI are separate
 steps; none is performed by this local setup.
+
+### FreeHand MX
+
+The pinned manifest records the owner-supplied `Freehand MX.FH11` and
+`Freehand MX.png` under `manual_cases` as `freehand-mx`. The document
+has a 3,695-byte JPEG starting at byte offset 92
+in IPTC dataset 2:202. Its 112 × 112 pixels include white margins. The
+595 × 563 PNG export fills the frame. After resizing the export to 112 × 106
+with Lanczos3 and comparing it to the JPEG from row 3 through row 108
+(zero-based), the mean absolute RGB difference was 7.112 out of 255.
+This comparison excludes the margins only for verification.
+
+CLI Import, Refresh and Generate Previews produced byte-identical 112 × 112
+JPEGs for the grid and offline viewer. After re-encoding, the same comparison
+gave a mean absolute RGB difference of 7.488 out of 255. Update rejected
+a copy missing its last byte and retained the previous preview. With the
+original offline, Generate Previews reused the cache and the viewer
+returned the same hash.
+This is a manual check. The automated corpus cases require PNG previews
+and known canvas dimensions.

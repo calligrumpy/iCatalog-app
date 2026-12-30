@@ -79,6 +79,9 @@ fn prepare(
         let rendered = crate::svg::render(bytes, long_edge)?;
         source = "svg_render";
         (rendered.pixels, hint, rendered.dimensions)
+    } else if hint == "fh11" {
+        source = "freehand_iptc";
+        (crate::freehand::preview(bytes)?, hint, None)
     } else if hint == "cdr" {
         source = "cdr_preview";
         (crate::cdr::preview(bytes)?, hint, None)

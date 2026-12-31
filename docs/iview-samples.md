@@ -12,6 +12,7 @@ a mixed catalogue. Record rejections too.
 
 - [Generate synthetic samples](#generate-synthetic-samples)
 - [Try a Windows VM](#try-a-windows-vm)
+- [Plan UTM automation](#plan-utm-automation)
 - [Make native and specialist files](#make-native-and-specialist-files)
 - [Save a test catalogue in iView](#save-a-test-catalogue-in-iview)
 - [Check and hand off a case](#check-and-hand-off-a-case)
@@ -91,14 +92,60 @@ x86 emulation and the older i440FX PC model. The
 lists Windows XP and covers QuickTime requirements. Record the versions
 actually installed. This configuration still needs testing.
 
-1. Keep a clean snapshot and attach a copy of the starter ZIP. Extract the
-   files to a short path such as `C:\IVTEST`. Keep the catalogue separate.
+1. Keep a clean snapshot and transfer a copy of the starter ZIP. Extract the
+   files to a short path such as `C:\IVTEST`. For the offline check, put the
+   originals on a separate ejectable volume and the catalogue on the guest disk.
 2. Complete the [catalogue checks](#save-a-test-catalogue-in-iview) before
    installing more applications. Record the results in `cases.tsv`.
 3. Add one authoring suite at a time. Start with native DOC, XLS and PPT,
    then try older FreeHand, CorelDRAW, Adobe and QuarkXPress versions.
    Compare saved previews with the synthetic controls. Use a Mac environment
    for Finder types, resource forks and classic Mac-only applications.
+
+## Plan UTM automation
+
+**Proposed.** The sample generator works on the Mac. We inspected the
+scripting dictionary in UTM 5.0.9, but have yet to test a Windows guest.
+iCatalog has no `vm:*` tasks. The first goal is to bring back a readable
+`mixed.ivc` and a completed `cases.tsv` for the five starter files.
+
+| Operation | Interface | What to verify |
+|---|---|---|
+| Identify, start, stop and snapshot the test VM | [UTM command line](https://docs.getutm.app/scripting/scripting/) | Match the VM UUID and check its state before acting. Record the clean snapshot ID. |
+| Transfer files and run guest commands | `utmctl file push`, `file pull` and `exec` | These require the QEMU guest agent. Install the [Windows Guest Tools](https://docs.getutm.app/guest-support/windows/) for 32-bit XP and test a file round trip. |
+| Operate the visible iView desktop | [UTM Input Automation Suite](https://docs.getutm.app/scripting/reference/) | Test screen capture, keyboard input and mouse clicks separately. These use the VM display and input devices and can be tried before the agent is available. |
+
+On the Mac, check the installed version and identify the dedicated test
+guest. Replace the placeholder with its UUID from the list.
+
+```sh
+utmctl version
+utmctl list
+vm='REPLACE-WITH-TEST-VM-UUID'
+utmctl status "$vm"
+utmctl snapshot list "$vm" --json
+```
+
+### First trial
+
+1. Run `task samples:generate -- starter` on the host. Keep the printed
+   working path. Boot the guest and wait for the logged-in Windows desktop.
+2. Transfer the ZIP. If the agent is unavailable, use a removable disk
+   image with a copy of the ZIP. Test that a file can also be copied back
+   to a fresh host path before spending time on the catalogue.
+3. Open iView in the interactive session. Confirm the expected window before
+   sending input. Follow the [catalogue checks](#save-a-test-catalogue-in-iview)
+   using just the starter files. Log rejected items too. On an unexpected
+   dialog or timeout, stop sending input and record the last confirmed step.
+4. Close the catalogue and copy `mixed.ivc` and the completed `cases.tsv`
+   into this run's empty `$work/catalogues/` on the Mac.
+   [Inspect the returned catalogue](#check-and-hand-off-a-case)
+   and compare accepted items, order and thumbnail flags with the sheet.
+   Keep any parsing failure for investigation. Review paths and metadata
+   before sharing.
+5. Verify and preserve the host copies **before restoring any snapshot**.
+   A restore replaces guest state and can erase the only copy of a result.
+   Repeat the starter run from the same baseline before automating a batch.
 
 ## Make native and specialist files
 

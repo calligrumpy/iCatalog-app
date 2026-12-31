@@ -224,7 +224,7 @@ these remaining tasks.
   including custom types. Track preservation of offline entries and saved
   thumbnails separately from reading, viewing and playing the originals.
   Testing the generated inputs in iView, saving mixed catalogues, verifying
-  the generator on other hosts and [trying a Windows VM](iview-samples.md#try-a-windows-vm)
+  the generator on other hosts and [testing UTM guest automation](iview-samples.md#plan-utm-automation)
   remain open.
 - Media: sidecar XMP, video and broader D105 coverage/fixtures. Remaining creative-document families are listed below.
 - RAW samples (D249): investigate the Canon D60 CRW rejection and 160 × 120

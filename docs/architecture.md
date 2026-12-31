@@ -41,7 +41,7 @@ replacement. The engine enforces the process media policy for both shells.
 |---|---|---|---|---|
 | `ivc` (`ivc-file-research/crates/ivc`) | L0 | nothing in the workspace | Legacy `.ivc` parser | EXISTS |
 | `icatalog-catalog` | L1 | `rusqlite` (`bundled`, `functions`) | [SQLite schema and migrations](schema.md) + model + CRUD + `AssetQuery`/`CatalogStats` (`query_assets`, `stats`) | EXISTS |
-| `icatalog-media` | L1 | `image` 0.25, `kamadak-exif`, `heifer`, `sha2`, [Craft libraries](media-support.md) (no workspace dependency) | Raster probe, EXIF read, grid JPEG thumbnails, content hash, RGBA decode (D8, D13); optional EXIF orientation for thumbnails/display (D31); `raw` (embedded JPEG preview of DNG/CR2/NEF/ARW/PEF/RAF/CR3) and `xmp` (packet locate + tolerant parse) modules (D17) | EXISTS |
+| `icatalog-media` | L1 | `image` 0.25, `kamadak-exif`, `heifer`, `sha2`, [Craft libraries](media-support.md) (no workspace dependency) | Raster probe, EXIF read, grid JPEG thumbnails, content hash, RGBA decode (D8, D13); optional EXIF orientation for thumbnails/display (D31); `raw` (embedded JPEG preview of DNG/CR2/NEF/ARW/PEF/RAF/CRW/CR3) and `xmp` (packet locate + tolerant parse) modules (D17) | EXISTS |
 | `icatalog-engine` | L2 | `icatalog-catalog`, `icatalog-media` | Session `Context`, application command registry and `dispatch_guarded` panic guard (D12/D23) | EXISTS |
 | `icatalog-sync` | L3 | `icatalog-catalog`, `icatalog-engine`, `tiny_http`, `ureq`, Rustls and security configuration helpers | Protocol v2 (D20/D44): NAS-side `serve`, verified replica `clone` (D45), revision-checked annotation/Collection uploads, catalogue/preview pulls, embedded replica baseline, per-entity conflict backups, verified atomic replacement; exposes its own command registry | EXISTS |
 | `icatalog-cli` | L4 | `icatalog-engine`, `icatalog-sync` | Binary `icatalog` dispatches [engine and sync commands](development.md#cli-command-reference) by ID. Catalogue creation is explicit (D72). | EXISTS |
@@ -135,8 +135,10 @@ name window after each `&` (D91), so malformed metadata cannot make import
 time grow quadratically with packet length.
 
 RAW preview extraction ranks valid embedded JPEGs by pixel area, using encoded
-size only to break ties (D92). Candidate and byte-size caps remain in the media
-layer; only the selected JPEG is copied into catalogue ingest.
+size only to break ties (D92). The media adapter borrows candidate bytes
+from the source and limits the number and size of JPEGs it tries. [Canon
+CRW and CR3](media-support.md#camera-raw) use the same thumbnail and stored
+preview path (D251).
 
 The L3 registry owns `check-updates`, `clone`, `sync`, `sync-check`,
 `sync-resolve` and `serve` (D18/D99/D142). It exposes `commands()`,
@@ -431,7 +433,7 @@ payload and decodes only the preview through the existing 1,920-pixel,
 64 MiB JPEG reader. No IPTC annotations are imported.
 
 Update checks the thumbnail generator version for the detected format
-(4 for HEIC and AVIF, 3 otherwise). For
+(4 for HEIC, AVIF, CRW and CR3, 3 otherwise). For
 stored previews, Generate checks the generator marker, recorded source hash,
 preview checksum and JPEG header dimensions. It can reuse a preview without
 decoding its pixels. See [preview cache checks](media-support.md#preview-cache-checks)

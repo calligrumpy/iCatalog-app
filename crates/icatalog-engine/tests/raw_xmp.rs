@@ -203,6 +203,81 @@ fn raw_preview_and_xmp_seeded() {
 }
 
 #[test]
+fn cr3_update_and_generate_replace_cached_v3_thumbnails_without_losing_edits() {
+    let (mut ctx, dir, base) = setup("cr3-cache");
+    let path = dir.join("camera.CR3");
+    let bx = |kind: &[u8; 4], data: &[u8]| {
+        let mut bytes = ((data.len() + 8) as u32).to_be_bytes().to_vec();
+        bytes.extend(kind);
+        bytes.extend(data);
+        bytes
+    };
+    let small = jpeg(16, 12, 5);
+    let mut bytes = bx(b"ftyp", b"crx \0\0\0\x01crx isom");
+    bytes.extend(bx(b"moov", &bx(b"THMB", &small)));
+    bytes.extend(bx(b"mdat", &jpeg(384, 256, 42)));
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(metric(&go(&mut ctx, "import", &dir), "imported"), 1);
+    let id = only_asset(&ctx);
+    let asset = ctx.catalog().asset(id).unwrap().unwrap();
+    let mut edit = Params::new();
+    edit.set("id", id.to_string()).set("rating", "4");
+    dispatch(&mut ctx, "edit", &edit).unwrap();
+
+    // Version 3 stored the small THMB for both sizes. Both JPEGs and
+    // source fingerprints are valid, so only the generator is stale.
+    let mut old = ctx.catalog().thumbnail(id, 256).unwrap().unwrap();
+    old.generator_version = 3;
+    old.bytes = small;
+    (old.width, old.height) = (16, 12);
+    ctx.catalog().insert_thumbnail(&old).unwrap();
+    let hash = icatalog_engine::previews::hash(&old.bytes);
+    ctx.catalog()
+        .store_preview_blob(&hash, Some(&old.bytes))
+        .unwrap();
+    ctx.catalog()
+        .store_preview(&icatalog_catalog::Preview {
+            asset_id: id,
+            hash: hash.clone(),
+            width: old.width,
+            height: old.height,
+            source_hash: asset.content_hash.clone().unwrap(),
+        })
+        .unwrap();
+    ctx.catalog()
+        .insert_metadata_raw(&icatalog_catalog::MetadataRaw {
+            asset_id: id,
+            scheme: "preview_generator".into(),
+            key: "jpeg".into(),
+            seq: 0,
+            value: format!("3:{hash}").into_bytes(),
+        })
+        .unwrap();
+
+    assert_eq!(metric(&go(&mut ctx, "update", &dir), "changed"), 1);
+    let grid = ctx.catalog().thumbnail(id, 256).unwrap().unwrap();
+    assert_eq!(grid.generator_version, 4);
+    assert_eq!((grid.width, grid.height), (256, 171));
+    let mut params = Params::new();
+    params.set("action", "generate");
+    let generate = |ctx: &mut Context| dispatch(ctx, "previews", &params).unwrap().render();
+    assert!(generate(&mut ctx).contains("generated 1"));
+    let preview = ctx.catalog().preview(id).unwrap().unwrap();
+    assert_eq!((preview.width, preview.height), (384, 256));
+    assert_eq!(metric(&go(&mut ctx, "update", &dir), "unchanged"), 1);
+    assert!(generate(&mut ctx).contains("cached 1"));
+
+    std::fs::write(&path, &bytes[..24]).unwrap();
+    assert_eq!(metric(&go(&mut ctx, "update", &dir), "skipped"), 1);
+    assert_eq!(ctx.catalog().thumbnail(id, 256).unwrap().unwrap(), grid);
+    assert_eq!(ctx.catalog().preview(id).unwrap().unwrap(), preview);
+    assert_eq!(ctx.catalog().asset(id).unwrap().unwrap(), asset);
+    assert_eq!(ctx.catalog().annotation(id).unwrap().unwrap().rating, 4);
+    drop(ctx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
 fn raw_unknown_dimensions_are_null_never_preview() {
     let (mut ctx, dir, base) = setup("rafdim");
     // RAF: raw_dimensions() is None, but an embedded JPEG preview is found.

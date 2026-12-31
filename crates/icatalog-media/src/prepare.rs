@@ -286,6 +286,24 @@ struct RawPrepared {
     source: &'static str,
 }
 fn prepare_raw(bytes: &[u8], long_edge: u32) -> Result<RawPrepared> {
+    // CRW's little-endian CIFF header starts with II but is not TIFF.
+    if crate::raw::crw::matches(bytes) {
+        let preview = crate::raw::crw::preview(bytes)?;
+        let mut exif = crate::raw::crw::metadata(bytes);
+        let mut errors = 0;
+        match crate::read_exif(Cursor::new(preview)) {
+            Ok(supplement) => merge_missing(&mut exif, supplement),
+            Err(_) => errors += 1,
+        }
+        return Ok(RawPrepared {
+            pixels: crate::decode_image(preview)?,
+            dimensions: crate::raw::crw::dimensions(bytes),
+            exif,
+            errors,
+            packet: crate::xmp_packet(preview),
+            source: "raw_preview",
+        });
+    }
     let mut limits = craft_raw::Limits::default();
     limits.max_samples = MAX_PIXELS as usize;
     limits.max_lossy_tile_samples = MAX_PIXELS as usize;
@@ -341,18 +359,19 @@ fn prepare_raw(bytes: &[u8], long_edge: u32) -> Result<RawPrepared> {
             errors = 0;
         }
     }
-    // Preserve the legacy largest-candidate selection, then try upstream's additional containers.
-    let legacy = crate::raw_preview(bytes).ok();
-    for preview in legacy.into_iter().chain(
+    // Try saved JPEGs in resolution order before upstream's additional containers.
+    let saved = crate::raw::previews(bytes).unwrap_or_default();
+    for preview in saved.into_iter().map(std::borrow::Cow::Borrowed).chain(
         std::iter::once_with(|| {
             craft_allowed
                 .then(|| craft_raw::embedded_preview(bytes))
                 .flatten()
+                .map(std::borrow::Cow::Owned)
         })
         .flatten(),
     ) {
         if let Ok(pixels) = crate::decode_image(&preview) {
-            if let Ok(supplement) = crate::read_exif(Cursor::new(&preview)) {
+            if let Ok(supplement) = crate::read_exif(Cursor::new(preview.as_ref())) {
                 merge_missing(&mut exif, supplement);
             }
             if let Some(info) = &info {

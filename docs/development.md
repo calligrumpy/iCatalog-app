@@ -302,6 +302,13 @@ document again and reimport its folder. Run
 `cargo test -p icatalog-engine --test document_import indesign` for the synthetic
 container, replacement and offline viewing checks.
 
+For [Canon CRW and CR3](media-support.md#camera-raw), run **Update** with
+the originals connected to rebuild older thumbnails. Use **Import** or
+`update --path` for folders with only skipped files. Then run **Generate
+Previews** for offline viewing (D251).
+Use `task test:raw -- canon` with the [cached camera samples](media-corpus.md#on-demand-camera-raw-samples)
+to check both sizes and the camera metadata.
+
 For HEIC, HEIF and AVIF stills, run Import on the folder or Update on an
 existing scanned folder. To correct older transparent renditions and recover
 missed EXIF, run Update followed by Generate Previews (D233).

@@ -79,8 +79,10 @@ works. The catalogue preview can differ from a camera or RAW editor's rendering.
 iCatalog has no interactive RAW development controls.
 
 The [optional camera samples](media-corpus.md#on-demand-camera-raw-samples)
-include one Canon EOS D60 CRW that fails to decode and a Canon EOS R CR3
-that yields only a 160 × 120 preview. The checks cover individual files.
+include a Canon EOS D60 CRW with a 2,048 × 1,360 saved JPEG and a Canon EOS R
+CR3 with three JPEGs. iCatalog uses the 6,720 × 4,480 JPEG in that CR3.
+Both produce offline previews with a 1,920-pixel long edge (D251).
+The checks cover individual files.
 
 The manufacturer names follow common [RAW file associations](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool.pm).
 Several camera makers use DNG.
@@ -290,7 +292,9 @@ camera libraries and browser builds remain unqualified.
 
 Run **Update** on the machine with access to originals. Generator 4 renews
 HEIC and AVIF thumbnails and metadata from earlier builds, including missed
-EXIF fields. Other formats stay on generator 3 (D233). Older thumbnails are
+EXIF fields (D233), and CRW and CR3 thumbnails and metadata (D251).
+Run **Generate Previews** to replace older stored previews.
+Other formats stay on generator 3. Older thumbnails are
 rebuilt even when file size, time and content hash are unchanged.
 **Update** and **Refresh** also check the stored JPEG before
 reuse (D200). Missing, oversized (over 8 MiB), incomplete or undecodable grid
@@ -358,8 +362,18 @@ Moko shares these ZIP and PNG limits and caps its JSON manifest at 1 MiB.
 For RAW embedded previews, the fallback JPEG search advances through the input
 once. All attempted segment walks share up to two marker, fill-byte or entropy
 loop iterations per input byte (D204). Exhaustion stops the search and keeps
-earlier candidates for validation. The CR3 box parser confines each declared
-preview walk to its box.
+earlier candidates for validation. The CR3 box parser confines JPEG walks
+to individual `THMB`, `PRVW` and top-level `mdat` boxes. It recognises
+the eight-byte prefix before `PRVW` in Canon's preview UUID. Up to 64
+candidates compete by pixel area, then encoded length. The adapter tries
+up to three in order so a decode failure can fall back to a smaller image.
+
+For little-endian Canon CRW, iCatalog reads the JPEG in CIFF record
+`0x2007` (up to 64 MiB). Each directory has a limit of 4,096 records.
+Offsets are relative to the enclosing heap and the JPEG must end inside
+its record. Fixed paths to ImageInfo and MakeModel supply original dimensions,
+zero rotation and camera names when present. Other CIFF rotations remain
+unverified. See the [CanonRaw tag tables](https://exiftool.org/TagNames.pdf#page=432).
 
 The adapter caps source bytes at 512 MiB. PDF/Craft documents have a stricter
 64 MiB input cap; Craft JSON is capped at 16 MiB, entries at 32 MiB, total decoded

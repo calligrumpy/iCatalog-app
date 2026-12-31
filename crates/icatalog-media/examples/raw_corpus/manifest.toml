@@ -17,7 +17,7 @@ camera = "Canon EOS D60"
 pixls_id = 2010
 bytes = 8591234
 sha256 = "2b98659ecff170af1dfe44f89b493139e75e995b2979686f6ff0847cfb56b97f"
-expected = { rejected = "RAW metadata exceeds parser limits or is incomplete" }
+expected = { model = "Canon EOS D60", orientation = 1, grid = [256, 170], preview = [1920, 1275] }
 
 [[sample]]
 file = "Canon-EOS-R.CR3"
@@ -25,7 +25,7 @@ camera = "Canon EOS R"
 pixls_id = 4611
 bytes = 29045112
 sha256 = "cfd118af4477ef37538eb953421572a7a5c80694e59764049223107cc0c9ae83"
-expected = { model = "Canon EOS R", orientation = 1, grid = [160, 120], preview = [160, 120] }
+expected = { model = "Canon EOS R", orientation = 1, grid = [256, 171], preview = [1920, 1280] }
 
 [[sample]]
 file = "Fujifilm-X-T4.RAF"

@@ -1,8 +1,10 @@
-//! Embedded-JPEG preview extraction from RAW containers (TIFF-based, RAF, CR3).
+//! Embedded-JPEG preview extraction from RAW containers (TIFF-based, RAF, CRW, CR3).
 //!
 //! All parsing is bounds-checked: hostile input yields an error, never a panic.
 
 use crate::{probe, MediaError, Result};
+
+pub(crate) mod crw;
 
 const MAX_PREVIEW: usize = 64 * 1024 * 1024;
 const MAX_IFD_DEPTH: usize = 8;
@@ -21,6 +23,7 @@ fn err(msg: &str) -> MediaError {
 enum Kind {
     Tiff,
     Raf,
+    Crw,
     Cr3,
 }
 
@@ -31,6 +34,9 @@ fn sniff(bytes: &[u8]) -> Option<Kind> {
     }
     if bytes.get(..16) == Some(&RAF_MAGIC[..]) {
         return Some(Kind::Raf);
+    }
+    if crw::matches(bytes) {
+        return Some(Kind::Crw);
     }
     if bytes.get(4..8) == Some(&b"ftyp"[..]) && bytes.get(8..12) == Some(&b"crx "[..]) {
         return Some(Kind::Cr3);
@@ -45,44 +51,45 @@ pub fn is_raw(bytes: &[u8]) -> bool {
 
 /// Return the highest-resolution embedded JPEG preview found in a RAW container.
 pub fn raw_preview(bytes: &[u8]) -> Result<Vec<u8>> {
+    previews(bytes)?
+        .first()
+        .map(|jpeg| jpeg.to_vec())
+        .ok_or_else(|| err("no usable embedded JPEG preview"))
+}
+
+pub(crate) fn previews(bytes: &[u8]) -> Result<Vec<&[u8]>> {
     let kind = sniff(bytes).ok_or_else(|| err("not a supported RAW container"))?;
     let mut cands: Vec<(usize, usize)> = Vec::new();
     match kind {
         Kind::Tiff => tiff_candidates(bytes, &mut cands),
         Kind::Raf => {}
+        Kind::Crw => return crw::preview(bytes).map(|jpeg| vec![jpeg]),
         Kind::Cr3 => cr3_candidates(bytes, 0, bytes.len(), 0, &mut 0, &mut cands),
     }
     cands.sort_unstable();
     cands.dedup();
-    if let Some(j) = best_jpeg(bytes, &cands) {
-        return Ok(j.to_vec());
+    let declared_tiff = kind == Kind::Tiff && !cands.is_empty();
+    // CR3 searches stay inside their boxes, including when an EOI is missing.
+    if kind != Kind::Cr3 && cands.is_empty() {
+        let mut steps = jpeg_walk_budget(bytes.len());
+        cands = scan_jpegs(bytes, &mut steps);
     }
-    // Fallback: bounded JPEG segment walk. A TIFF that declared candidates but
-    // none were usable is treated as corrupt rather than scanned.
-    if kind == Kind::Tiff && !cands.is_empty() {
+    let mut ranked: Vec<_> = cands
+        .into_iter()
+        .filter_map(|(off, len)| valid_jpeg(bytes, off, len))
+        .collect();
+    ranked.sort_by_key(|(area, jpeg)| std::cmp::Reverse((*area, jpeg.len())));
+    if declared_tiff && ranked.is_empty() {
         return Err(err("declared JPEG preview is unusable"));
     }
-    let mut steps = jpeg_walk_budget(bytes.len());
-    let scanned = scan_jpegs(bytes, &mut steps);
-    if let Some(j) = best_jpeg(bytes, &scanned) {
-        return Ok(j.to_vec());
-    }
-    Err(err("no usable embedded JPEG preview"))
-}
-
-fn best_jpeg<'a>(bytes: &'a [u8], candidates: &[(usize, usize)]) -> Option<&'a [u8]> {
-    let mut best: Option<(u64, usize, &'a [u8])> = None;
-    for &(off, len) in candidates {
-        if let Some((area, jpeg)) = valid_jpeg(bytes, off, len) {
-            if best
-                .as_ref()
-                .is_none_or(|(best_area, best_len, _)| (area, len) > (*best_area, *best_len))
-            {
-                best = Some((area, len, jpeg));
-            }
-        }
-    }
-    best.map(|(_, _, jpeg)| jpeg)
+    // The full CR3 JPEG may pass the header probe but fail pixel decode.
+    // Allow the saved preview and thumbnail as bounded alternatives.
+    let attempts = if kind == Kind::Cr3 { 3 } else { 1 };
+    Ok(ranked
+        .into_iter()
+        .take(attempts)
+        .map(|(_, jpeg)| jpeg)
+        .collect())
 }
 
 fn valid_jpeg(bytes: &[u8], off: usize, len: usize) -> Option<(u64, &[u8])> {
@@ -320,8 +327,10 @@ fn tiff_candidates(bytes: &[u8], out: &mut Vec<(usize, usize)>) {
 /// NewSubfileType bit 0 is clear, i.e. not a reduced-resolution preview).
 /// Returns None when it cannot be determined (e.g. CR3/RAF, or tags absent).
 pub fn raw_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    if sniff(bytes)? != Kind::Tiff {
-        return None;
+    match sniff(bytes)? {
+        Kind::Crw => return crw::dimensions(bytes),
+        Kind::Tiff => {}
+        _ => return None,
     }
     let t = Tiff {
         b: bytes,
@@ -486,14 +495,44 @@ fn cr3_candidates(
         let body = pos + hdr;
         match ty {
             b"moov" => cr3_candidates(bytes, body, box_end, depth + 1, count, out),
-            b"uuid" => cr3_candidates(
-                bytes,
-                body.saturating_add(16),
-                box_end,
-                depth + 1,
-                count,
-                out,
-            ),
+            b"uuid" => {
+                // Canon's preview UUID has eight bytes of version/flags and
+                // count before PRVW. Other UUIDs may start directly with boxes.
+                const PREVIEW_UUID: [u8; 16] = [
+                    0xea, 0xf4, 0x2b, 0x5e, 0x1c, 0x98, 0x4b, 0x88, 0xb9, 0xfb, 0xb7, 0xdc, 0x40,
+                    0x6e, 0x4d, 0x16,
+                ];
+                let skip = if bytes
+                    .get(body..box_end)
+                    .is_some_and(|b| b.starts_with(&PREVIEW_UUID) && b.get(28..32) == Some(b"PRVW"))
+                {
+                    24
+                } else {
+                    16
+                };
+                cr3_candidates(
+                    bytes,
+                    body.saturating_add(skip),
+                    box_end,
+                    depth + 1,
+                    count,
+                    out,
+                );
+            }
+            b"mdat" if depth == 0 => {
+                // EOS R starts media data with a full-size JPEG. Other layouts
+                // can have several JPEGs or padding before the first image.
+                if let Some(payload) = bytes.get(body..box_end) {
+                    let mut steps = jpeg_walk_budget(payload.len());
+                    let remaining = MAX_CANDIDATES.saturating_sub(out.len());
+                    out.extend(
+                        scan_jpegs(payload, &mut steps)
+                            .into_iter()
+                            .take(remaining)
+                            .map(|(off, len)| (body.saturating_add(off), len)),
+                    );
+                }
+            }
             b"PRVW" | b"THMB" => {
                 // The preview JPEG follows a box-local header whose size varies
                 // by camera; search a bounded prefix of the payload for its SOI.
@@ -693,6 +732,139 @@ mod tests {
         candidates.clear();
         cr3_candidates(&split, 0, split.len(), 0, &mut 0, &mut candidates);
         assert!(candidates.is_empty());
+        assert!(raw_preview(&split).is_err());
+    }
+
+    #[test]
+    fn cr3_media_walk_retries_bad_starts_and_considers_later_jpegs() {
+        let mut bytes = b"\0\0\0\x10ftypcrx \0\0\0\0".to_vec();
+        let mut payload = jpeg(8, 6);
+        let medium = jpeg(16, 12);
+        payload.extend(&medium);
+        bytes.extend(((payload.len() + 8) as u32).to_be_bytes());
+        bytes.extend(b"mdat");
+        bytes.extend(payload);
+        assert_eq!(raw_preview(&bytes).unwrap(), medium);
+        let large = jpeg(32, 24);
+        bytes.extend(b"\0\0\0\0mdat\xff\xd8\xff\xe1\xff\xff");
+        bytes.extend(&large);
+        assert_eq!(raw_preview(&bytes).unwrap(), large);
+    }
+
+    #[test]
+    fn cr3_ranks_canon_preview_and_leading_media_jpeg_above_thumbnail() {
+        fn bx(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+            let mut bytes = ((data.len() + 8) as u32).to_be_bytes().to_vec();
+            bytes.extend(kind);
+            bytes.extend(data);
+            bytes
+        }
+        let mut bytes = bx(b"ftyp", b"crx \0\0\0\x01crx isom");
+        let small = jpeg(8, 6);
+        bytes.extend(bx(b"moov", &bx(b"THMB", &small)));
+        let medium = jpeg(24, 16);
+        let mut uuid = vec![
+            0xea, 0xf4, 0x2b, 0x5e, 0x1c, 0x98, 0x4b, 0x88, 0xb9, 0xfb, 0xb7, 0xdc, 0x40, 0x6e,
+            0x4d, 0x16,
+        ];
+        uuid.extend(1u64.to_be_bytes());
+        uuid.extend(bx(b"PRVW", &medium));
+        bytes.extend(bx(b"uuid", &uuid));
+        assert_eq!(raw_preview(&bytes).unwrap(), medium);
+
+        let large = jpeg(48, 32);
+        let mut full = bytes.clone();
+        full.extend(b"\0\0\0\x01mdat");
+        full.extend(((large.len() + 16) as u64).to_be_bytes());
+        full.extend(&large);
+        assert_eq!(raw_preview(&full).unwrap(), large);
+        assert_eq!(raw_dimensions(&full), None);
+
+        // An EOI outside mdat cannot complete the largest JPEG.
+        let mut split = bytes.clone();
+        split.extend(bx(b"mdat", &large[..large.len() - 2]));
+        split.extend([0xff, 0xd9]);
+        assert_eq!(raw_preview(&split).unwrap(), medium);
+
+        // Header dimensions are readable but decoding exceeds the side limit.
+        let mut bad = large;
+        let sof = bad.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        bad[sof + 7..sof + 9].copy_from_slice(&u16::MAX.to_be_bytes());
+        bytes.extend(bx(b"mdat", &bad));
+        assert_eq!(raw_preview(&bytes).unwrap(), bad);
+        let prepared = crate::prepare_media(&bytes, "cr3", 256).unwrap();
+        assert_eq!(
+            (prepared.thumbnail.width, prepared.thumbnail.height),
+            (24, 16)
+        );
+    }
+
+    fn heap(records: &[(u16, &[u8])]) -> Vec<u8> {
+        let mut data = Vec::new();
+        let mut directory = (records.len() as u16).to_le_bytes().to_vec();
+        for (tag, value) in records {
+            directory.extend(tag.to_le_bytes());
+            directory.extend((value.len() as u32).to_le_bytes());
+            directory.extend((data.len() as u32).to_le_bytes());
+            data.extend_from_slice(value);
+        }
+        directory.extend((data.len() as u32).to_le_bytes());
+        data.extend(directory);
+        data
+    }
+
+    fn crw(records: &[(u16, &[u8])]) -> Vec<u8> {
+        let mut bytes = b"II\x1a\0\0\0HEAPCCDR".to_vec();
+        bytes.resize(26, 0);
+        bytes.extend(heap(records));
+        bytes
+    }
+
+    #[test]
+    fn crw_reads_ciff_camera_and_original_dimensions_separately_from_jpeg() {
+        let camera = heap(&[(0x080a, b"Canon\0Synthetic\0padding")]);
+        let info = [3000u32, 2000, 0, 0]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let props = heap(&[(0x1810, &info), (0x2807, &camera)]);
+        let j = jpeg(32, 20);
+        let bytes = crw(&[(0x2005, &jpeg(64, 64)), (0x2007, &j), (0x300a, &props)]);
+        assert!(is_raw(&bytes));
+        assert_eq!(raw_preview(&bytes).unwrap(), j);
+        assert_eq!(raw_dimensions(&bytes), Some((3000, 2000)));
+        let p = crate::prepare_media(&bytes, "CRW", 256).unwrap();
+        assert_eq!(p.source, "raw_preview");
+        assert_eq!(p.metadata_errors, 0);
+        assert_eq!((p.width, p.height), (Some(3000), Some(2000)));
+        assert_eq!((p.thumbnail.width, p.thumbnail.height), (32, 20));
+        assert_eq!(p.exif.make.as_deref(), Some("Canon"));
+        assert_eq!(p.exif.model.as_deref(), Some("Synthetic"));
+        assert_eq!(p.exif.orientation, Some(1));
+        assert_eq!(crate::generator_version(Some(&p.format)), 4);
+    }
+
+    #[test]
+    fn crw_rejects_bad_directory_or_record_even_with_intact_jpeg_bytes() {
+        let j = jpeg(8, 8);
+        let bytes = crw(&[(0x2007, &j)]);
+        assert_eq!(raw_dimensions(&bytes), None);
+        let table = 26 + j.len();
+        for (pos, replacement) in [
+            (2, u32::MAX),
+            (table + 4, u32::MAX),
+            (table + 8, u32::MAX),
+            (table + 4, j.len() as u32 - 2),
+            (table + 4, j.len() as u32 + 1),
+            (bytes.len() - 4, u32::MAX),
+            (table, u32::MAX),
+        ] {
+            let mut bad = bytes.clone();
+            bad[pos..pos + 4].copy_from_slice(&replacement.to_le_bytes());
+            assert!(raw_preview(&bad).is_err());
+            assert!(crate::prepare_media(&bad, "crw", 256).is_err());
+        }
+        assert!(raw_preview(&crw(&[(0x2005, &j)])).is_err());
     }
 
     #[test]
@@ -883,6 +1055,7 @@ mod tests {
             tiff(true, &[jpeg(8, 8), j.clone()], false),
             tiff(false, std::slice::from_ref(&j), false),
             cr3(&j),
+            crw(&[(0x2007, &j)]),
             {
                 let mut f = RAF_MAGIC.to_vec();
                 f.extend_from_slice(&j);

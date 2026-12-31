@@ -39,7 +39,7 @@ pub const GENERATOR_VERSION: i64 = 3;
 /// Use the detected catalogue format so a decoder fix only renews affected media.
 pub fn generator_version(format: Option<&str>) -> i64 {
     match format {
-        Some("heic" | "avif") => 4,
+        Some("heic" | "avif" | "crw" | "cr3") => 4,
         _ => GENERATOR_VERSION,
     }
 }

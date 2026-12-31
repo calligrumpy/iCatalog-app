@@ -70,10 +70,15 @@ To check the rsync workflow with a temporary synthetic archive, run
 ### Coverage and adding cases
 
 The [manifest](../crates/icatalog-media/examples/raw_corpus/manifest.toml)
-records eleven embedded-preview cases and one known rejection. The Canon
-EOS D60 CRW fails before generating an image. The Canon EOS R CR3 produces
-only 160 × 120 pixels at both sizes. All eleven decoded files report
-orientation 1. These cases do not qualify rotated photos, sensor conversion,
+records twelve embedded-preview cases. All twelve report orientation 1.
+The two [Canon fixes](media-support.md#camera-raw) have these pinned results.
+
+| Sample | Embedded JPEG used | Grid | Stored preview |
+|---|---|---|---|
+| Canon EOS D60 CRW | 2,048 × 1,360 | 256 × 170 | 1,920 × 1,275 |
+| Canon EOS R CR3 | 6,720 × 4,480 | 256 × 171 | 1,920 × 1,280 |
+
+These cases do not qualify rotated photos, sensor conversion,
 colour accuracy or every camera sharing an extension.
 
 For a new pin, verify public-domain provenance, review metadata, record the

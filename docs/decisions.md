@@ -2849,3 +2849,15 @@ The [generator](iview-samples.md#generate-synthetic-samples) invokes installed
 encoders directly. These tools are optional for development and absent from
 the application dependency graph. A successful conversion establishes a
 synthetic case. Record native writer versions and iView results separately.
+
+## D251. Use the larger saved JPEGs in Canon CRW and CR3
+
+Read the EOS D60's little-endian CIFF directory directly. Keep the TIFF
+metadata limits intact. Read original dimensions from ImageInfo independently
+of the smaller JPEG. In CR3, consider Canon's prefixed preview box and
+JPEGs inside media data alongside the thumbnail. Rank by resolution (D92)
+and keep marker walks inside their records or boxes (D204).
+
+Use generator 4 for CRW and CR3 so Update and Generate Previews can renew
+existing entries even when the source hash is unchanged. Keep the existing
+schema and `raw_preview` source. See [the sample results](media-corpus.md#coverage-and-adding-cases).

@@ -8,6 +8,9 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+mod sidecar;
+pub(super) use sidecar::Extensions as SidecarExtensions;
+
 pub(super) const MAX_DEPTH: usize = 64;
 pub(super) const MAX_FILE: u64 = 512 * 1024 * 1024;
 #[derive(Debug, PartialEq, Eq)]
@@ -77,6 +80,7 @@ pub(super) fn parse_recursive(v: Option<&str>) -> Result<bool> {
 /// Regular files found by [`walk`] plus the number of directory/entry errors.
 pub(super) struct Walked {
     pub files: Vec<PathBuf>,
+    pub sidecars: SidecarExtensions,
     pub errors: u64,
 }
 
@@ -133,6 +137,7 @@ pub(super) fn walk(
 ) -> Result<Walked> {
     let mut out = Walked {
         files: Vec::new(),
+        sidecars: SidecarExtensions::default(),
         errors: 0,
     };
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
@@ -152,9 +157,14 @@ pub(super) fn walk(
         for entry in rd {
             ctx.check_cancelled()?;
             let Ok(entry) = entry else {
+                out.sidecars = SidecarExtensions::ALL;
                 out.errors += 1;
                 continue;
             };
+            let name = entry.file_name();
+            // Include links and non-files in discovery so the confined open
+            // reports unsafe companions instead of treating them as removals.
+            let sidecar = out.sidecars.observe(Path::new(&name));
             let Ok(ft) = entry.file_type() else {
                 out.errors += 1;
                 continue;
@@ -166,8 +176,7 @@ pub(super) fn walk(
                 if recursive && depth < MAX_DEPTH {
                     stack.push((entry.path(), depth + 1));
                 }
-            } else if ft.is_file() {
-                let name = entry.file_name();
+            } else if ft.is_file() && !sidecar {
                 if let Some(hash) = name
                     .to_str()
                     .and_then(|name| name.strip_suffix(".jpg"))
@@ -263,7 +272,7 @@ pub(super) fn skip_rows(skips: &[(SkipReason, u64)]) -> Vec<Vec<String>> {
 pub(super) enum Ingested {
     Added { errors: u64 },
     Changed { errors: u64 },
-    Unchanged,
+    Unchanged { errors: u64 },
     Duplicate,
     Skipped(SkipReason),
     Failed,
@@ -366,7 +375,7 @@ fn capture_xmp(ctx: &Context, asset_id: i64, packet: Option<&str>) -> Result<Opt
     Ok(Some(icatalog_media::parse_xmp(packet)))
 }
 
-/// Map embedded XMP color names and known aliases to category IDs.
+/// Map XMP color names and known aliases to category IDs.
 fn map_xmp_label(s: &str) -> Option<i64> {
     let name = s.trim();
     let alias = match name.to_ascii_lowercase().as_str() {
@@ -488,6 +497,7 @@ pub(super) fn ingest(
     refresh: bool,
     folder_id: Option<i64>,
     (root, relative): (&MediaRoot, &Path),
+    extensions: SidecarExtensions,
 ) -> Result<Ingested> {
     ctx.check_cancelled()?;
     if !has_image_ext(path) {
@@ -556,17 +566,30 @@ pub(super) fn ingest(
             return Ok(Ingested::Duplicate);
         }
     }
-    let outcome = ingest_opened(ctx, file, path_str, folder_id, existing, Some(md.len()))?;
+    let sidecar = sidecar::Source {
+        root,
+        relative,
+        extensions,
+    };
+    let outcome = ingest_opened(
+        ctx,
+        file,
+        path_str,
+        folder_id,
+        existing,
+        Some(md.len()),
+        sidecar,
+    )?;
     // Save the new spelling only after a successful read, including the
     // fast path where the content and thumbnail already match.
-    if let (Some(old), Ingested::Unchanged | Ingested::Changed { .. }) = (alias, &outcome) {
+    if let (Some(old), Ingested::Unchanged { .. } | Ingested::Changed { .. }) = (alias, &outcome) {
         let mut asset = ctx.catalog().asset_by_path(old)?.ok_or_else(|| {
             EngineError::Unsupported("renamed original changed during update".into())
         })?;
         adopt_spelling(&mut asset, path_str)?;
         ctx.catalog().update_asset(&asset)?;
-        if matches!(outcome, Ingested::Unchanged) {
-            return Ok(Ingested::Changed { errors: 0 });
+        if let Ingested::Unchanged { errors } = outcome {
+            return Ok(Ingested::Changed { errors });
         }
     }
     Ok(outcome)
@@ -584,9 +607,20 @@ fn adopt_spelling(asset: &mut Asset, path: &str) -> Result<()> {
 
 /// Refresh the identified row, even when a legacy catalogue shares its path
 /// with another row. The caller has already opened and checked the original.
-pub(super) fn refresh_opened(ctx: &Context, file: File, asset: Asset) -> Result<Ingested> {
+pub(super) fn refresh_opened(
+    ctx: &Context,
+    file: File,
+    asset: Asset,
+    root: &MediaRoot,
+    relative: &Path,
+) -> Result<Ingested> {
     let path = asset.path.clone();
-    ingest_opened(ctx, file, &path, None, Some(asset), None)
+    let sidecar = sidecar::Source {
+        root,
+        relative,
+        extensions: SidecarExtensions::ALL,
+    };
+    ingest_opened(ctx, file, &path, None, Some(asset), None, sidecar)
 }
 
 /// Both unchanged paths reuse the prior grid image. Check the stored pixels
@@ -617,6 +651,7 @@ fn ingest_opened(
     folder_id: Option<i64>,
     existing: Option<Asset>,
     observed_len: Option<u64>,
+    sidecar: sidecar::Source<'_>,
 ) -> Result<Ingested> {
     let path = Path::new(path_str);
     if !has_image_ext(path) {
@@ -659,7 +694,7 @@ fn ingest_opened(
                 if a.missing {
                     ctx.catalog().set_asset_missing(a.id, false)?;
                 }
-                return Ok(Ingested::Unchanged);
+                return Ok(sidecar.capture(ctx, a.id)?.outcome());
             }
             if file.seek(SeekFrom::Start(0)).is_err() {
                 return Ok(Ingested::Failed);
@@ -723,7 +758,7 @@ fn ingest_opened(
                     &format!("{file_size}:{mtime}"),
                 )?;
             }
-            return Ok(Ingested::Unchanged);
+            return Ok(sidecar.capture(ctx, a.id)?.outcome());
         }
         a.file_size = Some(file_size);
         a.mtime = mtime;
@@ -734,7 +769,8 @@ fn ingest_opened(
         a.height = height;
         ctx.catalog().update_asset(&a)?;
         capture_xmp(ctx, a.id, prepared.xmp_packet.as_deref())?;
-        let errors = write_derived(ctx, a.id, file_size, mtime, prepared)?;
+        let errors = sidecar.capture(ctx, a.id)?.errors
+            + write_derived(ctx, a.id, file_size, mtime, prepared)?;
         return Ok(Ingested::Changed { errors });
     }
     if ctx.catalog().has_content_hash(&hash)? {
@@ -761,10 +797,13 @@ fn ingest_opened(
         missing: false,
     };
     let asset_id = ctx.catalog().insert_asset(&a)?;
-    if let Some(data) = capture_xmp(ctx, asset_id, prepared.xmp_packet.as_deref())? {
+    let embedded = capture_xmp(ctx, asset_id, prepared.xmp_packet.as_deref())?;
+    let captured = sidecar.capture(ctx, asset_id)?;
+    let sidecar_errors = captured.errors;
+    if let Some(data) = captured.seed(embedded) {
         seed_xmp(ctx, asset_id, &data)?;
     }
-    let errors = write_derived(ctx, asset_id, file_size, mtime, prepared)?;
+    let errors = sidecar_errors + write_derived(ctx, asset_id, file_size, mtime, prepared)?;
     Ok(Ingested::Added { errors })
 }
 

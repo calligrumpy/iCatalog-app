@@ -114,6 +114,31 @@ impl Catalog {
         Ok(())
     }
 
+    /// Keep a single raw packet in sync without reading the old blob into
+    /// memory. Identical bytes and repeated removals leave the row untouched.
+    pub fn set_metadata_packet(
+        &self,
+        asset_id: i64,
+        scheme: &str,
+        packet: Option<&[u8]>,
+    ) -> Result<bool> {
+        let changed = match packet {
+            Some(bytes) => self.conn.execute(
+                "INSERT INTO metadata_raw (asset_id, scheme, key, seq, value)
+                 VALUES (?1, ?2, 'raw', 0, ?3)
+                 ON CONFLICT(asset_id, scheme, key, seq) DO UPDATE SET value = excluded.value
+                 WHERE metadata_raw.value IS NOT excluded.value",
+                params![asset_id, scheme, bytes],
+            )?,
+            None => self.conn.execute(
+                "DELETE FROM metadata_raw
+                 WHERE asset_id = ?1 AND scheme = ?2 AND key = 'raw' AND seq = 0",
+                params![asset_id, scheme],
+            )?,
+        };
+        Ok(changed != 0)
+    }
+
     /// Remove all extracted rows for one asset and scheme. Used when changed
     /// source bytes no longer contain a previously captured metadata packet.
     pub fn delete_metadata_raw_for_asset_scheme(&self, asset_id: i64, scheme: &str) -> Result<()> {

@@ -122,7 +122,7 @@ CREATE TABLE thumbnail (
 -- PROPOSED: raw-first metadata (D8)
 CREATE TABLE metadata_raw (
   asset_id INTEGER NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
-  scheme   TEXT NOT NULL,      -- iptc_iim | exif_tiff | xmp_packet | ivc_tail
+  scheme   TEXT NOT NULL,      -- iptc_iim | exif_tiff | xmp_packet | xmp_sidecar | ivc_tail
   key      TEXT NOT NULL,      -- e.g. IPTC "record:dataset"; ex?? block tag
   seq      INTEGER NOT NULL,
   value    BLOB NOT NULL,
@@ -278,7 +278,7 @@ Previews default to embedded bytes. External mode records the same hash and refe
 Notes (**Proposed**, per D8):
 
 - **Thumbnail sources.** For current values see [generator metadata](#generator-invalidation-d105-d233-d251). Proposed sources include `legacy_ivc_jfif`, `legacy_ivc_pict`, `exif_ifd1` and `mpf_preview`. The proposed legacy importer would retain embedded JPEGs unchanged.
-- **`metadata_raw` rows:** EXIF as one blob, XMP as one packet, IPTC one row per field, `ex??` one row per block. Legacy `tail_blocks` go to scheme `ivc_tail`. Changed-media Update replaces the `xmp_packet` scheme from the new source bytes and removes it when the replacement has no XMP (D80); user annotations remain separate.
+- **`metadata_raw` rows** store EXIF as one blob, IPTC one row per field and `ex??` one row per block. Legacy `tail_blocks` use `ivc_tail`. Embedded XMP uses `xmp_packet` (D80) and a validated companion uses `xmp_sidecar` (D253). Each packet has `key = 'raw'` and `seq = 0`. Update and Refresh replace or remove the packets independently and preserve annotations. Both schemes use existing generation and replica guards.
 - **Source colour display data (D32, EXISTS):** `metadata_raw` scheme `image_info`, keys `color_model` and `icc_profile`, `seq=0`, contain UTF-8 model/profile descriptions from supported source image headers/ICC data. Empty values mean unavailable; both rows are replaced together during import/changed-file Update, so lost profiles clear. Update fills absent rows in older entries, retaining unchanged thumbnail bytes and asset identity. RAW entries store empty values rather than the embedded preview's colour. The existing integer `asset.color_space` is unchanged. No migration or whole ICC blob is needed; `metadata_raw_for_asset_scheme` reads one scheme without loading unrelated binary packets.
 - **Legacy `pict` (planned).** Retain raw PICT bytes for items without an embedded JPEG so a future pixmap decoder can generate a thumbnail.
 - **User annotations** (keywords, rating, label, caption) are authoritative and stored separately from extracted metadata. Merge/display order: EXIF, then IPTC fills gaps, then XMP overrides, then the user's edit wins.

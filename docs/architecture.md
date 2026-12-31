@@ -130,6 +130,17 @@ properties. It recognises XMP Rating and Label, Dublin Core subject and
 description, and RDF list items. Undeclared conventional prefixes remain
 usable in fragments. Each tag permits 64 namespace declarations (D220).
 
+The engine records XMP extension spellings during the directory walk and
+opens companions under the same confined media root as the original (D253).
+Single-asset Refresh probes the possible names directly. The media crate
+validates complete sidecars with `craft-xml` before shared field extraction.
+Limits include 4 MiB of UTF-8, depth 32, 50,000 elements and 256 attributes
+per tag. DTDs and unknown entities are rejected. Embedded fragments retain
+their tolerant parser. The original alone determines the content hash.
+Both thumbnail reuse paths still check the companion. SQLite compares
+the previous packet bytes before updating so identical packets leave
+generation unchanged.
+
 The media layer's tolerant XMP entity decoder scans only the bounded entity
 name window after each `&` (D91), so malformed metadata cannot make import
 time grow quadratically with packet length.

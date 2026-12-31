@@ -8,6 +8,7 @@ does not guarantee a usable image. The scan results report skipped files.
 - [Standard images](#standard-images) include JPEG, TIFF, HEIC and AVIF.
 - [Creative documents](#creative-documents) often need a preview saved by the authoring app.
 - [Camera RAW](#camera-raw) lists extensions by manufacturer.
+- [XMP sidecars](#xmp-sidecars) can supply annotations alongside supported files.
 - [Unsupported formats](#unsupported-formats) lists common examples.
 - [iView MediaPro comparison](iview-formats.md) covers legacy formats and
   the planned import of catalogue entries with unavailable originals.
@@ -110,11 +111,37 @@ Several camera makers use DNG.
 | Sony | `.arw` `.sr2` `.srf` |
 | Generic RAW | `.raw` |
 
+## XMP sidecars
+
+Put a UTF-8 XMP file of up to 4 MiB beside the original before import.
+For `photo.dng`, iCatalog looks for `photo.dng.xmp` first, then `photo.xmp`.
+A RAW and JPEG with the same stem can share `photo.xmp`. Give either file
+its own companion to override the shared one. The extension can use any
+letter case. Sidecars never count as scanned assets, even when orphaned.
+
+When Import or Update adds an asset, it reads the following fields from
+the selected sidecar and fills missing values from embedded XMP (D253).
+
+| Catalogue field | XMP property |
+|---|---|
+| Rating | `xmp:Rating` from 0 to 5. Zero explicitly means unrated. |
+| Colour category | `xmp:Label` using the existing colour-name mapping |
+| Caption | `dc:description`, preferring the `x-default` translation |
+| Keywords | A nonempty `dc:subject` list replaces the embedded list |
+
+For an existing asset, **Update** or **Refresh** records a changed sidecar
+or removes its stored packet if the file is gone. Catalogue values stay
+as you left them, including cleared ratings and keywords. A malformed,
+oversized, linked or unreadable companion reports a metadata error. The
+original can still import using embedded XMP. An existing asset keeps its
+last good packet until a successful read or removal.
+
+iCatalog reads sidecars without writing to them. When you move an individual
+original, move its companion separately if you want to keep the association.
+
 ## Unsupported formats
 
 Import counts these files as scanned and skips them as unsupported file types.
-Embedded XMP can supply metadata for some supported files. Separate XMP
-sidecars are ignored.
 
 | Family | Extensions |
 |---|---|
@@ -124,7 +151,6 @@ sidecars are ignored.
 | JPEG XL, JPEG 2000, OpenEXR, Radiance HDR and Targa | `.jxl` `.jp2` `.j2k` `.exr` `.hdr` `.tga` |
 | InDesign Markup and QuarkXPress | `.idml` `.qxp` |
 | Word, Excel and PowerPoint | `.doc` `.docx` `.xls` `.xlsx` `.ppt` `.pptx` |
-| XMP sidecars | `.xmp` |
 | Legacy catalogues | `.ivc` `.mpcatalog` |
 
 ## Metadata and original files
@@ -132,8 +158,7 @@ sidecars are ignored.
 Source dimensions are stored only when the source supplies meaningful pixel
 dimensions. PDF points and small embedded-preview dimensions are not substituted
 for the original document's pixel dimensions. RAW preview colour information is
-not attributed to the sensor data. Existing XMP seeding remains first-ingest-only;
-Update preserves ratings, labels, keywords and other user annotations.
+not attributed to the sensor data.
 
 Import opens discovered originals under the selected directory, including
 when it checks a detached asset for reattachment (D195). An alias of the

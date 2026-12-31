@@ -1,8 +1,12 @@
-//! Locate and tolerantly parse embedded XMP metadata (no XML crate).
-//!
-//! All parsing is bounds-checked: hostile input yields `None`/empty, never a panic.
+//! Locate embedded XMP and validate standalone sidecars. Both sources share
+//! the same bounded field extraction, including namespace and language handling.
 
 const MAX_PACKET: usize = 4 * 1024 * 1024;
+/// Maximum size of a standalone XMP packet, including any BOM and padding.
+pub const MAX_XMP_SIDECAR_BYTES: usize = MAX_PACKET;
+const RDF_NS: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const MAX_DECLARATIONS: usize = 64;
+const MAX_SIDECAR_ATTRS: usize = 256;
 const MAX_KEYWORDS: usize = 10_000;
 const MAX_STRING: usize = 64 * 1024;
 const MAX_DEPTH: usize = 256;
@@ -326,8 +330,8 @@ fn field(name: &str, attribute: bool, bindings: &Bindings) -> Field {
     }
 }
 
-/// Keep the first 64 properties but check all namespace declarations on the tag.
-fn attrs(s: &str) -> Option<Vec<(&str, String)>> {
+/// Check all namespace declarations, including those after the property limit.
+fn attrs(s: &str, property_limit: usize) -> Option<Vec<(&str, String)>> {
     let mut out = Vec::new();
     let mut rest = s;
     let mut declarations = 0;
@@ -345,11 +349,11 @@ fn attrs(s: &str) -> Option<Vec<(&str, String)>> {
         let declaration = name == "xmlns" || name.starts_with("xmlns:");
         if declaration {
             declarations += 1;
-            if declarations > 64 {
+            if declarations > MAX_DECLARATIONS {
                 return None;
             }
         }
-        if declaration || out.len().saturating_sub(declarations) < 64 {
+        if declaration || out.len().saturating_sub(declarations) < property_limit {
             out.push((name, decode_entities(body.get(..end).unwrap_or(""))));
         }
         rest = body.get(end + 1..).unwrap_or("");
@@ -381,6 +385,71 @@ fn push_text(stack: &mut [Frame], s: &str) {
     }
 }
 
+/// Parse a complete UTF-8 XMP sidecar. Reject malformed and oversized documents
+/// before extracting any fields, so a partial write cannot supply annotations.
+/// Like embedded packets, conventional prefixes may omit their declarations.
+pub fn parse_xmp_sidecar(bytes: &[u8]) -> crate::Result<XmpData> {
+    let invalid = || crate::MediaError::Decode("invalid or oversized XMP sidecar".into());
+    if bytes.len() > MAX_XMP_SIDECAR_BYTES {
+        return Err(invalid());
+    }
+    let xml = std::str::from_utf8(bytes).map_err(|_| invalid())?;
+    let xml = xml.strip_prefix('\u{feff}').unwrap_or(xml);
+    if xml.chars().any(|ch| matches!(ch, '\0'..='\x08' | '\x0b' | '\x0c' | '\x0e'..='\x1f' | '\u{fffe}' | '\u{ffff}')) {
+        return Err(invalid());
+    }
+    let options = craft_xml::Options {
+        doctype: craft_xml::Doctype::Reject,
+        unknown_entity: craft_xml::UnknownEntity::Error,
+        limits: craft_xml::Limits {
+            max_input: MAX_XMP_SIDECAR_BYTES,
+            max_depth: 32,
+            max_nodes: 100_000,
+            max_elements: 50_000,
+            max_attrs: MAX_SIDECAR_ATTRS,
+            max_attrs_total: 100_000,
+        },
+        ..craft_xml::Options::default().strict()
+    };
+    let root = options.parse(xml.as_bytes()).map_err(|_| invalid())?;
+    let (prefix, local) = root
+        .name
+        .split_once(':')
+        .unwrap_or(("", root.name.as_str()));
+    let binding = if prefix.is_empty() {
+        root.attr("xmlns")
+    } else {
+        root.attr(&format!("xmlns:{prefix}"))
+    };
+    let recognized = match (local, binding) {
+        ("xmpmeta", Some(uri)) => uri == "adobe:ns:meta/",
+        ("xmpmeta", None) => matches!(prefix, "x" | ""),
+        ("RDF" | "Description", Some(uri)) => uri == RDF_NS,
+        ("RDF" | "Description", None) => prefix == "rdf",
+        _ => false,
+    };
+    if !recognized {
+        return Err(crate::MediaError::Decode(
+            "unrecognised XMP sidecar root".into(),
+        ));
+    }
+    // Reject ambiguous attributes and tags that would terminate extraction early.
+    for element in std::iter::once(&root).chain(root.descendants()) {
+        let mut names = std::collections::HashSet::new();
+        let mut declarations = 0;
+        for (name, _) in &element.attrs {
+            if name == "xmlns" || name.starts_with("xmlns:") {
+                declarations += 1;
+            }
+            if !names.insert(name) || declarations > MAX_DECLARATIONS {
+                return Err(invalid());
+            }
+        }
+    }
+    drop(root);
+    Ok(parse_fields(xml, true))
+}
+
 /// Tolerantly parse the supported subset from an XMP packet. Never panics.
 pub fn parse_xmp(xml: &str) -> XmpData {
     let xml = if xml.len() > MAX_PACKET {
@@ -392,6 +461,11 @@ pub fn parse_xmp(xml: &str) -> XmpData {
     } else {
         xml
     };
+    parse_fields(xml, false)
+}
+
+fn parse_fields(xml: &str, validated: bool) -> XmpData {
+    let property_limit = if validated { MAX_SIDECAR_ATTRS } else { 64 };
     let mut acc = Acc::default();
     let mut stack: Vec<Frame> = Vec::new();
     let mut bindings = Bindings::new();
@@ -417,6 +491,15 @@ pub fn parse_xmp(xml: &str) -> XmpData {
             };
             push_text(&mut stack, txt);
             rest = next;
+            continue;
+        }
+        // A validated processing instruction may contain '>' and apparent tags.
+        // Embedded fragments still need the original malformed-input recovery.
+        if validated && rest.starts_with("<?") {
+            rest = rest
+                .find("?>")
+                .and_then(|e| rest.get(e + 2..))
+                .unwrap_or("");
             continue;
         }
         if rest.starts_with("<?") || rest.starts_with("<!") {
@@ -463,7 +546,7 @@ pub fn parse_xmp(xml: &str) -> XmpData {
         let tag = tag.strip_suffix('/').unwrap_or(tag);
         let name_end = tag.find(char::is_whitespace).unwrap_or(tag.len());
         let name = tag.get(..name_end).unwrap_or("");
-        let Some(attributes) = attrs(tag.get(name_end..).unwrap_or("")) else {
+        let Some(attributes) = attrs(tag.get(name_end..).unwrap_or(""), property_limit) else {
             break;
         };
         let mut restore = Vec::new();
@@ -480,7 +563,7 @@ pub fn parse_xmp(xml: &str) -> XmpData {
             let ns = match uri.as_bytes() {
                 XAP_NS => Namespace::Xmp,
                 b"http://purl.org/dc/elements/1.1/" => Namespace::Dc,
-                b"http://www.w3.org/1999/02/22-rdf-syntax-ns#" => Namespace::Rdf,
+                s if s == RDF_NS.as_bytes() => Namespace::Rdf,
                 _ => Namespace::Other,
             };
             let old = bindings.insert(prefix.to_owned(), ns);
@@ -593,6 +676,85 @@ mod tests {
 <dc:subject><rdf:Bag><rdf:li>cat</rdf:li><rdf:li>dog</rdf:li></rdf:Bag></dc:subject>
 <dc:description><rdf:Alt><rdf:li xml:lang="x-default">Hello</rdf:li></rdf:Alt></dc:description>
 </rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>"#;
+
+    #[test]
+    fn sidecar_accepts_complete_packets_and_standalone_rdf() {
+        let packet = format!("\u{feff}{ELEM}");
+        assert_eq!(
+            parse_xmp_sidecar(packet.as_bytes()).unwrap(),
+            parse_xmp(ELEM)
+        );
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+            <r:RDF xmlns:r="{RDF_NS}">
+                <?decoy > <xmp:Rating>1</xmp:Rating> ?>
+                <r:Description p:Rating="0" xmlns:p="http://ns.adobe.com/xap/1.0/"
+                    xmp:Label="ignored" xmlns:xmp="urn:other">
+                    <dc:description>Fish &amp; chips</dc:description>
+                </r:Description>
+            </r:RDF>"#
+        );
+        let data = parse_xmp_sidecar(xml.as_bytes()).unwrap();
+        assert_eq!(data.rating, Some(0));
+        assert_eq!(data.label, None);
+        assert_eq!(data.description.as_deref(), Some("Fish & chips"));
+        let standalone = b"<rdf:Description xmp:Label='Green'/>";
+        assert_eq!(
+            parse_xmp_sidecar(standalone).unwrap().label.as_deref(),
+            Some("Green")
+        );
+    }
+
+    #[test]
+    fn sidecar_reads_late_attributes_in_large_description_tags() {
+        let padding = (0..64).map(|n| format!(" a{n}='0'")).collect::<String>();
+        let xml = format!("<rdf:Description{padding} xmp:Rating='5' xmp:Label='Green'/>");
+        let data = parse_xmp_sidecar(xml.as_bytes()).unwrap();
+        assert_eq!(data.rating, Some(5));
+        assert_eq!(data.label.as_deref(), Some("Green"));
+    }
+
+    #[test]
+    fn sidecar_rejects_invalid_documents_without_partial_fields() {
+        let truncated = "<rdf:Description xmp:Rating='4'><xmp:Label>Green";
+        assert_eq!(parse_xmp(truncated).rating, Some(4));
+        for bytes in [
+            truncated.as_bytes(),
+            b"",
+            b"<other xmp:Rating='5'/>",
+            b"<rdf:RDF xmlns:rdf='urn:other'/>",
+            b"<x:xmpmeta xmlns:x='urn:other'/>",
+            b"<rdf:RDF>\xff</rdf:RDF>",
+            b"<rdf:RDF>\0</rdf:RDF>",
+            b"<rdf:RDF></x:xmpmeta>",
+            b"<rdf:RDF/><rdf:RDF/>",
+            b"<rdf:Description xmp:Rating='2' xmp:Rating='4'/>",
+            b"<!DOCTYPE xmpmeta><xmpmeta/>",
+            b"<rdf:Description xmp:Label='&unknown;'/>",
+        ] {
+            assert!(parse_xmp_sidecar(bytes).is_err(), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn sidecar_bounds_input_depth_and_declarations() {
+        let mut xml = b"<rdf:RDF/>".to_vec();
+        xml.resize(MAX_XMP_SIDECAR_BYTES, b' ');
+        assert_eq!(parse_xmp_sidecar(&xml).unwrap(), XmpData::default());
+        xml.push(b' ');
+        assert!(parse_xmp_sidecar(&xml).is_err());
+        let nested = format!(
+            "<rdf:RDF>{}{}</rdf:RDF>",
+            "<a>".repeat(40),
+            "</a>".repeat(40)
+        );
+        assert!(parse_xmp_sidecar(nested.as_bytes()).is_err());
+        let bindings = (0..=MAX_DECLARATIONS)
+            .map(|n| format!(" xmlns:a{n}='urn:example'"))
+            .collect::<String>();
+        let xml = format!("<rdf:Description xmp:Rating='4'><a{bindings}/></rdf:Description>");
+        assert!(parse_xmp_sidecar(xml.as_bytes()).is_err());
+    }
 
     #[test]
     fn namespaces_apply_to_the_whole_tag_and_restore_after_shadowing() {

@@ -131,6 +131,190 @@ fn xmp_rows(ctx: &Context, id: i64) -> usize {
         .count()
 }
 
+fn assert_sidecar(ctx: &Context, id: i64, packet: Option<&str>) {
+    let rows = ctx
+        .catalog()
+        .metadata_raw_for_asset_scheme(id, "xmp_sidecar")
+        .unwrap();
+    assert_eq!(rows.len(), usize::from(packet.is_some()));
+    if let Some(xml) = packet {
+        assert_eq!((rows[0].key.as_str(), rows[0].seq), ("raw", 0));
+        assert_eq!(rows[0].value, xml.as_bytes());
+    }
+}
+
+#[test]
+fn sidecars_seed_raw_and_jpeg_by_filename_then_stem_without_becoming_assets() {
+    let (mut ctx, dir, base) = setup("sidecar-seed");
+    let raw = dng(Some(&jpeg(32, 24, 5)), Some(XMP));
+    std::fs::write(dir.join("a.1.dng"), &raw).unwrap();
+    std::fs::write(dir.join("a.1.jpg"), jpeg(24, 16, 7)).unwrap();
+    let shared = XMP.replace("Hello", "Shared").replace("Red", "Grey");
+    let specific = r#"<rdf:Description xmp:Rating="0">
+        <dc:subject><rdf:Bag><rdf:li>owl</rdf:li></rdf:Bag></dc:subject>
+        </rdf:Description>"#;
+    std::fs::write(dir.join("a.1.XMP"), &shared).unwrap();
+    std::fs::write(dir.join("a.1.dng.XmP"), specific).unwrap();
+    std::fs::write(dir.join("orphan.xmp"), "invalid").unwrap();
+    let out = go(&mut ctx, "import", &dir);
+    assert_eq!(metric(&out, "scanned"), 2);
+    assert_eq!(metric(&out, "imported"), 2);
+    assert_eq!(metric(&out, "errors"), 0);
+    let assets = ctx.catalog().query_assets(&AssetQuery::default()).unwrap();
+    let id = |name: &str| assets.iter().find(|a| a.name == name).unwrap().id;
+    let dng_id = id("a.1.dng");
+    assert_sidecar(&ctx, dng_id, Some(specific));
+    assert_eq!(xmp_rows(&ctx, dng_id), 1);
+    let a = ctx.catalog().annotation(dng_id).unwrap().unwrap();
+    assert_eq!((a.rating, a.label), (0, 1));
+    assert_eq!(a.caption.as_deref(), Some("Hello"));
+    assert_eq!(kws(&ctx, dng_id), ["owl"]);
+    let jpg_id = id("a.1.jpg");
+    assert_sidecar(&ctx, jpg_id, Some(&shared));
+    let a = ctx.catalog().annotation(jpg_id).unwrap().unwrap();
+    assert_eq!((a.rating, a.label), (3, 10));
+    assert_eq!(a.caption.as_deref(), Some("Shared"));
+    assert_eq!(kws(&ctx, jpg_id), ["cat", "dog"]);
+
+    // Deduplication uses the original bytes alone.
+    std::fs::write(dir.join("copy.dng"), raw).unwrap();
+    std::fs::write(dir.join("copy.xmp"), XMP).unwrap();
+    assert_eq!(metric(&go(&mut ctx, "import", &dir), "duplicates"), 3);
+    assert_sidecar(&ctx, dng_id, Some(specific));
+    drop(ctx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+#[cfg(unix)]
+fn long_original_name_still_finds_stem_sidecar() {
+    let (mut ctx, dir, base) = setup("sidecar-long");
+    let stem = "a".repeat(249);
+    std::fs::write(dir.join(format!("{stem}.jpg")), jpeg(24, 16, 7)).unwrap();
+    std::fs::write(dir.join(format!("{stem}.xmp")), XMP).unwrap();
+    let out = go(&mut ctx, "import", &dir);
+    assert_eq!(metric(&out, "errors"), 0);
+    assert_sidecar(&ctx, only_asset(&ctx), Some(XMP));
+    drop(ctx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn sidecar_only_changes_refresh_raw_bytes_and_keep_edits_and_thumbnail() {
+    let (mut ctx, dir, base) = setup("sidecar-refresh");
+    std::fs::write(dir.join("a.jpg"), jpeg_xmp(7)).unwrap();
+    go(&mut ctx, "import", &dir);
+    let id = only_asset(&ctx);
+    let thumbnail = ctx.catalog().thumbnail(id, 256).unwrap().unwrap();
+    let mut edit = Params::new();
+    edit.set("id", id.to_string())
+        .set("rating", "0")
+        .set("label", "2")
+        .set("clear-keywords", "true");
+    dispatch(&mut ctx, "edit", &edit).unwrap();
+    let edited = ctx.catalog().annotation(id).unwrap().unwrap();
+
+    let path = dir.join("a.xmp");
+    std::fs::write(&path, XMP).unwrap();
+    assert_eq!(metric(&go(&mut ctx, "update", &dir), "changed"), 1);
+    assert_sidecar(&ctx, id, Some(XMP));
+    let changed = XMP.replace("Hello", "World");
+    std::fs::write(&path, &changed).unwrap();
+    let mut p = Params::new();
+    p.set("id", id.to_string());
+    let refresh = |ctx: &mut Context| dispatch(ctx, "refresh", &p).unwrap().render();
+    assert!(refresh(&mut ctx).contains("Refreshed"));
+    assert_sidecar(&ctx, id, Some(&changed));
+    let generation = ctx.catalog().generation().unwrap();
+    assert!(refresh(&mut ctx).contains("up to date"));
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(metric(&go(&mut ctx, "update", &dir), "changed"), 1);
+    assert_sidecar(&ctx, id, None);
+    assert_eq!(xmp_rows(&ctx, id), 1);
+    assert_eq!(ctx.catalog().annotation(id).unwrap().unwrap(), edited);
+    assert!(kws(&ctx, id).is_empty());
+    assert_eq!(
+        ctx.catalog().thumbnail(id, 256).unwrap().unwrap(),
+        thumbnail
+    );
+    drop(ctx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn invalid_sidecars_use_embedded_seed_and_preserve_last_good_packet() {
+    let (mut ctx, dir, base) = setup("sidecar-invalid");
+    std::fs::write(dir.join("a.jpg"), jpeg_xmp(7)).unwrap();
+    let path = dir.join("a.jpg.xmp");
+    std::fs::write(&path, r#"<rdf:Description xmp:Rating="5">"#).unwrap();
+    std::fs::write(dir.join("a.xmp"), XMP.replace(">3<", ">1<")).unwrap();
+    assert_eq!(metric(&go(&mut ctx, "import", &dir), "errors"), 1);
+    let id = only_asset(&ctx);
+    assert_sidecar(&ctx, id, None);
+    assert_eq!(ctx.catalog().annotation(id).unwrap().unwrap().rating, 3);
+    // A later valid packet can accompany a changed image without reseeding.
+    std::fs::write(dir.join("a.jpg"), jpeg(16, 24, 9)).unwrap();
+    let valid = XMP.replace(">3<", ">5<");
+    std::fs::write(&path, &valid).unwrap();
+    assert_eq!(metric(&go(&mut ctx, "update", &dir), "changed"), 1);
+    assert_eq!(xmp_rows(&ctx, id), 0);
+    assert_eq!(ctx.catalog().annotation(id).unwrap().unwrap().rating, 3);
+    assert_sidecar(&ctx, id, Some(&valid));
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(icatalog_media::MAX_XMP_SIDECAR_BYTES as u64 + 1)
+        .unwrap();
+    assert_eq!(metric(&go(&mut ctx, "update", &dir), "errors"), 1);
+    assert_sidecar(&ctx, id, Some(&valid));
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&path).unwrap();
+        let outside = base.join("outside.xmp");
+        std::fs::write(&outside, XMP.replace("Hello", "Outside")).unwrap();
+        std::os::unix::fs::symlink(outside, &path).unwrap();
+        assert_eq!(metric(&go(&mut ctx, "update", &dir), "errors"), 1);
+        assert_sidecar(&ctx, id, Some(&valid));
+        std::fs::remove_file(&path).unwrap();
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(metric(&go(&mut ctx, "update", &dir), "errors"), 1);
+        assert_sidecar(&ctx, id, Some(&valid));
+    }
+    drop(ctx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn sidecar_write_failure_rolls_back_import() {
+    let (mut ctx, dir, base) = setup("sidecar-rollback");
+    std::fs::write(dir.join("a.jpg"), jpeg_xmp(7)).unwrap();
+    std::fs::write(dir.join("a.xmp"), XMP).unwrap();
+    ctx.catalog()
+        .connection()
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_sidecar BEFORE INSERT ON metadata_raw
+             WHEN NEW.scheme = 'xmp_sidecar'
+             BEGIN SELECT RAISE(ABORT, 'synthetic sidecar write failure'); END;",
+        )
+        .unwrap();
+    let generation = ctx.catalog().generation().unwrap();
+    let mut p = Params::new();
+    p.set("path", dir.to_str().unwrap());
+    assert!(dispatch(&mut ctx, "import", &p).is_err());
+    assert_eq!(ctx.catalog().generation().unwrap(), generation);
+    assert!(ctx
+        .catalog()
+        .query_assets(&AssetQuery::default())
+        .unwrap()
+        .is_empty());
+    drop(ctx);
+    let _ = std::fs::remove_dir_all(base);
+}
+
 #[test]
 fn smart_rating_uses_imported_xmp_and_combines_with_other_rules() {
     let (mut ctx, dir, base) = setup("smart-rating");

@@ -895,6 +895,29 @@ fn metadata_raw_insert_is_idempotent_and_replaces() {
 }
 
 #[test]
+fn packet_changes_are_byte_exact_and_scoped_to_one_row() {
+    let c = Catalog::open_in_memory().unwrap();
+    let id = c.insert_asset(&asset("u1", "p1")).unwrap();
+    c.insert_metadata_raw(&meta_raw(id, "xmp_packet", "raw", 0))
+        .unwrap();
+    let set = |packet: Option<&[u8]>| c.set_metadata_packet(id, "xmp_sidecar", packet).unwrap();
+    assert!(!set(None));
+    assert!(set(Some(b"abc")));
+    assert!(!set(Some(b"abc")));
+    assert!(set(Some(b"abd")));
+    assert_eq!(
+        c.metadata_raw_for_asset_scheme(id, "xmp_sidecar").unwrap()[0].value,
+        b"abd"
+    );
+    assert!(set(None));
+    assert!(!set(None));
+    assert_eq!(
+        c.metadata_raw_for_asset(id).unwrap()[0].scheme,
+        "xmp_packet"
+    );
+}
+
+#[test]
 fn generation_bump() {
     let c = Catalog::open_in_memory().unwrap();
     assert_eq!(c.generation().unwrap(), None);

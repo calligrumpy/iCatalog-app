@@ -145,6 +145,7 @@ impl Command for Import {
                 false,
                 folder_id,
                 (&media, relative),
+                w.sidecars,
             ) {
                 Ok(Ingested::Added { errors: e }) => {
                     imported += 1;
@@ -156,7 +157,7 @@ impl Command for Import {
                     note_skip(&mut skips, s);
                 }
                 Ok(Ingested::Failed) => errors += 1,
-                Ok(Ingested::Changed { .. } | Ingested::Unchanged) => {}
+                Ok(Ingested::Changed { .. } | Ingested::Unchanged { .. }) => {}
                 Err(e) => return Err(e),
             }
             ctx.report_scan_progress(ScanProgress {

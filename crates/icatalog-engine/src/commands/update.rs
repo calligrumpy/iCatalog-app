@@ -4,7 +4,7 @@ use super::media_root::{MediaRoot, MediaRootIdentity};
 use super::require_catalogue;
 use super::scan::{
     ingest, note_skip, parse_recursive, preview_cache_directories, skip_rows, walk, CaseAliases,
-    Ingested, SkipReason,
+    Ingested, SidecarExtensions, SkipReason,
 };
 use crate::{
     Command, Context, EngineError, Outcome, ParamSpec, Params, Result, ScanPhase, ScanProgress,
@@ -20,6 +20,7 @@ pub(crate) struct Update;
 struct Additions {
     directory: MediaRootIdentity,
     files: Vec<PathBuf>,
+    sidecars: SidecarExtensions,
 }
 
 impl Command for Update {
@@ -133,7 +134,7 @@ impl Command for Update {
         while let Some((root, recursive, additions)) = work.pop_front() {
             ctx.check_cancelled()?;
             let walk_root = explicit.as_ref().map_or(root, |scope| &scope.real);
-            let (media, files, discovering) = if let Some(pending) = additions {
+            let (media, files, sidecars, discovering) = if let Some(pending) = additions {
                 // Reopen only the current directory. Holding one descriptor
                 // per directory until the last refresh can exhaust handles.
                 let media = MediaRoot::open(std::fs::canonicalize(walk_root)?)?;
@@ -142,7 +143,7 @@ impl Command for Update {
                         "scan directory changed during update".into(),
                     ));
                 }
-                (media, pending.files, false)
+                (media, pending.files, pending.sidecars, false)
             } else {
                 if let Some(source) = source_for(&sources, root) {
                     if let Some(scope) = &explicit {
@@ -177,7 +178,7 @@ impl Command for Update {
                 };
                 let w = walk(walk_root, &media, recursive, ctx, &preview_directories)?;
                 errors += w.errors;
-                (media, w.files, true)
+                (media, w.files, w.sidecars, true)
             };
             let mut new_files = Vec::new();
             for path in files {
@@ -260,7 +261,7 @@ impl Command for Update {
                         .map_err(std::io::Error::other)
                 };
                 let result = match confined {
-                    Ok(confined) => ingest(ctx, f, alias, true, folder_id, confined),
+                    Ok(confined) => ingest(ctx, f, alias, true, folder_id, confined, sidecars),
                     Err(_) => Ok(Ingested::Failed),
                 };
                 match result {
@@ -272,7 +273,11 @@ impl Command for Update {
                         changed += 1;
                         errors += e;
                     }
-                    Ok(Ingested::Unchanged | Ingested::Duplicate) => unchanged += 1,
+                    Ok(Ingested::Unchanged { errors: e }) => {
+                        unchanged += 1;
+                        errors += e;
+                    }
+                    Ok(Ingested::Duplicate) => unchanged += 1,
                     Ok(Ingested::Skipped(s)) => {
                         skipped += 1;
                         note_skip(&mut skips, s);
@@ -300,6 +305,7 @@ impl Command for Update {
                     Some(Additions {
                         directory: media.identity()?,
                         files: new_files,
+                        sidecars,
                     }),
                 ));
             }

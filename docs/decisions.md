@@ -145,10 +145,10 @@ Decision:
 - **The preview bytes are the pivot:** the existing `probe`, `read_exif` and `thumbnail_jpeg` run on them, so RAW metadata comes from the preview's own EXIF and the grid thumbnail is stored with `source = 'raw_preview'` (`GENERATOR_VERSION` unchanged). No new decoder and no new dependency; wasm-safe by construction.
 - **XMP read:** locate the embedded packet (JPEG APP1 header `http://ns.adobe.com/xap/1.0/\0`, PNG `iTXt` with keyword `XML:com.adobe.xmp`, TIFF/DNG tag 700) with a bounded, hand-rolled reader (no XML crate). Store the packet verbatim in `metadata_raw` with `scheme = 'xmp_packet'`; a small tolerant parser extracts `dc:subject` (keywords), `xmp:Rating`, `xmp:Label` and `dc:description`.
 - **Merge policy (D8): EXIF -> IPTC -> XMP -> the user's edit wins.** XMP-derived rating/label/keywords seed the `annotation`/`keyword` tables only when the asset has no user value, implemented as **seed-on-first-ingest** (a freshly inserted asset); an already-known asset (uid dedupe on re-import or `update`) is never re-seeded, so a user's `edit` (D16) is never overwritten. Per-field provenance is deferred.
-- Engine: `EXTS` gains the RAW extensions and a new `SkipReason` reports RAW files that yield no usable preview; an absent XMP packet is normal, not a skip. Sidecar `.xmp` files are out of scope for now (the media crate is path-free, D8).
+- Engine: `EXTS` gains the RAW extensions and a new `SkipReason` reports RAW files that yield no usable preview; an absent XMP packet is normal, not a skip. D17 initially deferred sidecar files to keep the media crate path-free (D8).
 - **Recorded format and size (RAW):** the asset's `format` is the container (lowercased file extension, e.g. `dng`, `arw`). `width`/`height` are recorded from the raw sub-IFD (`raw_dimensions`: NewSubfileType bit 0 clear or absent, largest by area), else from the embedded EXIF ExifIFD `PixelXDimension`/`PixelYDimension`, and are left UNKNOWN (NULL) when neither is available. They are explicitly never the embedded preview's dimensions (owner decision: that would be misleading); the thumbnail still derives from the preview. The UI shows "dimensions unknown". Open: CR3/RAF dimension extraction (currently NULL).
 - Still **banned**: `rawler`/`rawloader`/libraw and any C/C++ RAW stack (D8). No new dependency means no `ATTRIBUTION.md` or cargo-deny row is added by this decision.
-Status: Accepted (owner chose zero new dependencies and the CR3/RAF scope, Oct 2026). Implementation: the RAW-preview + XMP read/store/seed slice is IMPLEMENTED (`icatalog-media` `raw`/`xmp` modules wired into the engine ingest path; `metadata_raw` writes are idempotent via `INSERT OR REPLACE`; XMP seeds rating/caption/keywords on first ingest only; the `xmp:Label` colour name is mapped to the numeric label 0-7 in the engine ingest). Open: sidecar `.xmp` is still out of scope.
+Status: Accepted (owner chose zero new dependencies and the CR3/RAF scope, Oct 2026). Implementation: the RAW-preview + XMP read/store/seed slice is IMPLEMENTED (`icatalog-media` `raw`/`xmp` modules wired into the engine ingest path; `metadata_raw` writes are idempotent via `INSERT OR REPLACE`; XMP seeds rating/caption/keywords on first ingest only; the `xmp:Label` colour name is mapped to the numeric label 0-7 in the engine ingest). D253 adds read-only sidecar support.
 
 ## D18. Sync transport and where sync commands live
 
@@ -2880,3 +2880,24 @@ Count metadata failures at the reader that supports the format (D93).
 For the recognised ORF and RW2 signatures, accept a successful Craft
 metadata read after a complete bounded directory walk. For RAF, check the
 saved JPEG's EXIF. A failed read at that step still counts as an error.
+
+## D253. Read XMP sidecars on first ingest and retain their source packets
+
+Keep file discovery in the engine and parse bounded bytes in the media
+crate (D8). Prefer `photo.dng.xmp` to `photo.xmp` so a RAW and JPEG pair
+can share a packet or have independent annotations. Try lowercase, uppercase
+and then mixed-case extensions in a fixed order. Only a missing file permits
+trying a less specific name. Ignore orphan companions.
+
+Keep D17's first-ingest rule. Prefer each supplied sidecar value, including
+rating zero, and use embedded values for missing fields. Treat a nonempty
+keyword list as one value. Retain validated sidecar bytes separately from
+embedded XMP in `metadata_raw`. Update and Refresh check the companion even
+when the thumbnail can be reused. A missing companion clears its stored row.
+A read or parse failure counts as a metadata error and preserves the last
+good packet. SQL failures abort the command. Catalogue annotations remain
+independent of later changes to either source (D80).
+
+Keep deduplication based on original bytes. This adds no writeback, file
+move operation, dependency, schema migration or sync protocol change.
+See [XMP sidecars](media-support.md#xmp-sidecars).

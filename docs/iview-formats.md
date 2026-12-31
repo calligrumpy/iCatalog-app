@@ -32,7 +32,7 @@ as extensions would inflate the comparison.
 |---|---|---|
 | JPEG, PNG, BMP, TIFF | Still images with the [listed suffixes](media-support.md#standard-images) | Other names such as `.jpe`, `.dib` and `.fax`, extensionless Mac files and historical variants |
 | GIF | Still frame | Animation |
-| Camera RAW | The RAW reader recognises CRW, CR2, DNG, RAF, DCR, MOS, RAW, MRW, NEF, ORF, PEF and SRF | Sigma X3F and Sinar/Mamiya STI are missing. Canon RAW stored as TIF goes through the raster path. Test by camera and variant. Separate XMP sidecars are ignored. |
+| Camera RAW | The RAW reader recognises CRW, CR2, DNG, RAF, DCR, MOS, RAW, MRW, NEF, ORF, PEF and SRF | Sigma X3F and Sinar/Mamiya STI are missing. Canon RAW stored as TIF goes through the raster path. Test by camera and variant. iCatalog reads [XMP sidecars](media-support.md#xmp-sidecars) on import. |
 | Photoshop | PSD thumbnail or supported composite | Layer browsing and colour modes without a usable composite or thumbnail |
 | PDF, Illustrator, EPS | First PDF page, PDF-compatible AI or saved TIFF/EPSI preview | Multi-page viewing, Illustrator bitmap PICT previews, older files without previews and standalone PostScript |
 | InDesign | Saved XMP JPEG | Bitmap PICT thumbnails in InDesign 2.0 and CS, documents without usable saved images |

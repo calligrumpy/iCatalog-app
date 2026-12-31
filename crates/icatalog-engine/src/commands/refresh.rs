@@ -131,12 +131,13 @@ fn refresh(ctx: &Context, asset: Asset) -> Result<Outcome> {
         }
         Err(error) => return Err(cannot_refresh(&name, error)),
     };
-    match refresh_opened(ctx, file, asset)? {
+    let relative = relative.to_path_buf();
+    match refresh_opened(ctx, file, asset, &root_dir, &relative)? {
         Ingested::Changed { errors: 0 } => Ok(Outcome::text(format!("Refreshed {name}"))),
-        Ingested::Changed { .. } => Ok(Outcome::text(format!(
-            "Refreshed {name} (some metadata could not be read)"
-        ))),
-        Ingested::Unchanged => Ok(Outcome::text(format!("{name} is up to date"))),
+        Ingested::Changed { .. } | Ingested::Unchanged { errors: 1.. } => Ok(Outcome::text(
+            format!("Refreshed {name} (some metadata could not be read)"),
+        )),
+        Ingested::Unchanged { errors: 0 } => Ok(Outcome::text(format!("{name} is up to date"))),
         Ingested::Skipped(reason) => Err(cannot_refresh(&name, reason.label())),
         Ingested::Failed => Err(cannot_refresh(&name, "original could not be read")),
         Ingested::Added { .. } | Ingested::Duplicate => Err(EngineError::Internal(

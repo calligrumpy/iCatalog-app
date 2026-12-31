@@ -180,6 +180,21 @@ tasks:
     cmds:
       - cargo run -q -p icatalog-media --example media_corpus -- samples/manifest.toml
 
+  samples:list:
+    desc: List synthetic iView sample names, groups and writers
+    cmds:
+      - cargo run -q -p icatalog-media --example iview_samples -- list {{.CLI_ARGS}}
+
+  samples:generate:
+    desc: "Generate synthetic iView samples and a ZIP under target (e.g. -- starter, images, wav or portable)"
+    cmds:
+      - cargo run -q -p icatalog-media --example iview_samples -- generate {{.CLI_ARGS}}
+
+  test:samples:
+    desc: Generate and check the host's synthetic iView set with installed converters
+    cmds:
+      - cargo test -p icatalog-media --test iview_samples -- --include-ignored
+
   raw:list:
     desc: List pinned CC0 camera samples and local cache status
     cmds:

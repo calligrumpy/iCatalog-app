@@ -2835,3 +2835,17 @@ Use the HTTPS mirror by default because the original rsync service refused
 connections during validation. Allow explicit rsync selection by checksum
 with the same verification and no automatic switch of source. See the
 [corpus guide](media-corpus.md#on-demand-camera-raw-samples).
+
+## D250. Generate synthetic iView samples on demand
+
+Keep [fixed recipes](../crates/icatalog-media/examples/iview_samples/generate.rs)
+in a Rust developer example. A fresh local directory per run keeps earlier
+catalogues intact and separates originals from references. Package selected
+files with per-run checksums and a sheet for recording iView behaviour.
+Include generated media only. Camera downloads and native documents have
+separate [corpus workflows](media-corpus.md).
+
+The [generator](iview-samples.md#generate-synthetic-samples) invokes installed
+encoders directly. These tools are optional for development and absent from
+the application dependency graph. A successful conversion establishes a
+synthetic case. Record native writer versions and iView results separately.

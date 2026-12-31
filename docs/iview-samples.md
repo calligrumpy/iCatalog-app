@@ -5,142 +5,100 @@ For each [format in the comparison](iview-formats.md), try to collect the
 that contains it. You can make the first two without iView. A file that
 iView lists with a generic icon is useful evidence too.
 
-**For a first session with iView**, make the starter set below and copy
-`card.jpg`, `card.pict`, `motion.mov`, `noise.wav` and `card.doc` to the
-test machine. Save one mixed catalogue and note any rejected files. Even
-one accepted movie or document would extend our current sample coverage.
+**Start with `task samples:generate -- starter`** at the iCatalog repo
+root on macOS. This builds a five-file ZIP for a first iView session.
+The JPEG, PICT, QuickTime movie, WAV and Word document are enough to test
+a mixed catalogue. Record rejections too.
 
-- [Generate a starter set on macOS](#generate-a-starter-set-on-macos)
+- [Generate synthetic samples](#generate-synthetic-samples)
+- [Try a Windows VM](#try-a-windows-vm)
 - [Make native and specialist files](#make-native-and-specialist-files)
 - [Save a test catalogue in iView](#save-a-test-catalogue-in-iview)
 - [Check and hand off a case](#check-and-hand-off-a-case)
 
-## Generate a starter set on macOS
-
-Run these blocks in order in one zsh or Bash session at the iCatalog repo
-root. They use ImageMagick 7 (`magick`), FFmpeg (`ffmpeg` and `ffprobe`)
-and macOS tools. These utilities are for preparing samples only. The
-application and test suite don't require them. If you only have a legacy
-machine, [draw the card by hand](#make-native-and-specialist-files).
-
-Use a fresh folder for each run. Copy anything worth keeping out of
-`target/` before cleaning the build. Leave the pinned `samples/` checkout
-and the read-only `ivc-file-research/samples/` untouched.
+## Generate synthetic samples
 
 ```sh
-mkdir -p target
-work=$(mktemp -d target/iview.XXXXXXXX) &&
-  media="$work/originals" &&
-  mkdir "$media" "$work/reference" "$work/catalogues" &&
-  printf 'Working folder: %s\n' "$work"
+task samples:list
+task samples:generate
+task samples:generate -- portable
+task samples:generate -- audio video
+task samples:generate -- jpg pict noise.wav motion.mov
+task samples:generate -- eps
+task test:samples
 ```
 
-Continue only if the working folder was printed.
+Each generate command creates a separate, ignored `target/iview-…/` folder.
+The default is all 47 entries on macOS and the 42 portable recipes elsewhere.
+Use `all` to request every writer explicitly. `starter` includes a DOC and
+needs macOS. Selectors can also be groups, extensions without the dot or
+exact filenames. They are case-insensitive and overlapping selections run
+once. For example, `eps` selects both drawings and `saved-preview.eps` selects
+just one. Pass the same selectors to `samples:list` to see the writers.
 
-### Still images and animation
+| Group | Samples | Requirements |
+|---|---|---|
+| `images` | JPEG, PNG, BMP, TIFF, GIF still and animation, Targa, SGI, PSD, EPS with and without a preview, PS, Photo CD, PICT, ICO, JP2, ICNS and PDF | ImageMagick 7 (`magick`), FFmpeg for JP2 and macOS `sips` for ICNS and PDF |
+| `text` | TXT, XML, HTML, ASP, PHP, RTF, RTFD and DOC | The first five use Rust alone. The last three use macOS `textutil`. |
+| `audio` | WAV, broadcast WAV, AIFF, AIFC, CAF, AU, MP3, M4A, AAC and WMA | FFmpeg including `libmp3lame` |
+| `video` | MOV, AVI, MP4, M4V, MPEG, VOB, WMV, 3GP, 3G2, DV and SWF | FFmpeg |
 
-The red rectangle at top left and navy circle at bottom right make rotation,
-mirroring and cropping easy to spot. Keep the reference PNG outside the
-import folder. The GIF flips horizontally every half second.
+Only selected writers run. A missing tool or failed conversion ends the run
+without publishing a partial set. Check `magick -list format`, `ffmpeg -encoders`
+and `ffmpeg -muxers` if a writer is missing. Some ImageMagick installations
+disable PostScript output. Select other formats individually if necessary.
+See the [Rust recipes](../crates/icatalog-media/examples/iview_samples/generate.rs),
+[ImageMagick formats](https://imagemagick.org/formats/) and
+[FFmpeg test sources](https://ffmpeg.org/ffmpeg-filters.html).
 
-```sh
-magick -size 320x200 xc:white \
-  -fill red -draw 'rectangle 0,0 79,39' \
-  -fill navy -draw 'circle 240,145 270,145' \
-  -depth 8 -strip "PNG24:$work/reference/card.png"
-for ext in jpg png bmp tif gif tga sgi psd eps ps; do
-  magick "$work/reference/card.png" -type TrueColor -strip "$media/card.$ext"
-done
-magick "$media/card.png" -resize 768x512 -background white -gravity center \
-  -extent 768x512 "$media/card.pcd"
-magick "$media/card.png" "EPSI:$media/saved-preview.eps"
-magick "$media/card.png" -resize 160 -type TrueColor "$media/card.pict"
-magick "$media/card.pict" "$work/reference/pict-roundtrip.png"
-magick "$work/reference/card.png" -resize 128x128 -gravity center \
-  -background white -extent 128x128 "$work/reference/square.png"
-magick "$work/reference/square.png" "$media/card.ico"
-magick -delay 50 "$media/card.png" \( "$media/card.png" -flop \) \
-  -loop 0 "$media/flip.gif"
-ffmpeg -v error -n -i "$media/card.png" -c:v jpeg2000 -format jp2 -frames:v 1 "$media/card.jp2"
-sips -s format icns "$work/reference/square.png" --out "$media/card.icns"
-sips -s format pdf "$media/card.png" --out "$media/card.pdf"
-```
+### What to copy
 
-Check both EPS files. Only `saved-preview.eps` should have an EPSI preview.
-The PICT is a standalone 160 × 100 file. Compare its decoded PNG with the
-card. The PCD is a generated Photo CD image with white padding. Neither
-establishes how a vintage application or scanner wrote the format.
+Copy `iview-samples.zip` to the test machine before cleaning the build.
+It contains the following files and directories.
 
-### Text, web and a legacy Word file
+- `originals/` holds just the selected items. Import only this folder.
+  Keep the RTFD package together. Windows may show it as a directory.
+- `reference/` holds any source cards, decoded PICT comparison or
+  one-second movie frame needed for these cases.
+- `SHA256SUMS` covers the original and reference files for this run.
+  Writers can embed timestamps, so hashes can change between runs.
+- `cases.tsv` lists the writer and has columns for recording iView results.
 
-```sh
-printf 'Card 01\nRed above blue.\n' > "$media/card.txt"
-printf '<card id="01">Red above blue</card>\n' > "$media/card.xml"
-printf '<!doctype html><title>Card</title><p>Red above blue</p>\n' > "$media/card.html"
-for ext in asp php; do
-  cp "$media/card.html" "$media/card.$ext"
-done
-for ext in rtf rtfd doc; do
-  textutil -convert "$ext" -output "$media/card.$ext" "$media/card.txt"
-done
-```
+The local working folder also has an empty `catalogues/` directory for
+returned catalogues. The generator never writes to either sample repository.
+`task test:samples` runs in a temporary directory and also checks the
+current readers at grid and preview sizes. Normal CI tests selection,
+isolation, hashes and packaging without external tools.
 
-Keep the entire RTFD package. The ASP and PHP files contain static markup
-only. They test filename handling without a server. Use Word itself for
-a separate native DOC comparison.
+### Interpreting the fixtures
 
-### Audio
+The 320 × 200 card has a red rectangle at top left and a navy circle at
+bottom right. The GIF flips horizontally every half second. The 160 × 100
+PICT is a standalone image. The PCD is padded to 768 × 512. Only
+`saved-preview.eps` should contain an EPSI preview. ASP and PHP contain
+static HTML for filename tests. Audio is two seconds of quiet seeded noise.
+Movies are silent moving patterns. The DIVX-tagged AVI uses MPEG-4 Part 2
+and the SWF contains video only. FFmpeg decodes each of its outputs as a
+check. Use native saves to test authoring application behaviour.
 
-Two seconds of quiet, seeded noise give a known duration without using a
-recording. The second WAV includes a broadcast extension.
+## Try a Windows VM
 
-```sh
-iview_noise_sample() {
-  ffmpeg -v error -n -f lavfi -i 'anoisesrc=r=44100:d=2:a=0.02:seed=42' "$@"
-}
-iview_noise_sample -c:a pcm_s16le "$media/noise.wav"
-iview_noise_sample -c:a pcm_s16le -write_bext 1 "$media/broadcast.wav"
-iview_noise_sample -c:a pcm_s16be "$media/noise.aiff"
-iview_noise_sample -c:a adpcm_ima_qt -f aiff "$media/noise.aifc"
-iview_noise_sample -c:a pcm_s16le "$media/noise.caf"
-iview_noise_sample -ar 8000 -c:a pcm_mulaw "$media/noise.au"
-iview_noise_sample -c:a libmp3lame "$media/noise.mp3"
-iview_noise_sample -c:a aac "$media/noise.m4a"
-iview_noise_sample -c:a aac -f adts "$media/noise.aac"
-iview_noise_sample -c:a wmav2 "$media/noise.wma"
-```
+For an Apple Silicon Mac, a first experiment is an offline UTM guest with
+32-bit Windows XP and iView MediaPro 3. Use licensed installation media.
+[UTM's QEMU guide](https://docs.getutm.app/settings-qemu/system/) describes
+x86 emulation and the older i440FX PC model. The
+[MediaPro 3 manual](https://manualzz.com/doc/31481202/iview-3-mediapro-user-manual)
+lists Windows XP and covers QuickTime requirements. Record the versions
+actually installed. This configuration still needs testing.
 
-### Movies
-
-The moving pattern makes a frame selected halfway through visibly different
-from the opening frame. These files are silent. The AVI uses MPEG-4 Part 2
-with a DIVX tag. The SWF contains video only. Neither proves compatibility
-with an original DivX encoder or interactive Flash content.
-
-```sh
-iview_motion_sample() {
-  ffmpeg -v error -n -f lavfi -i 'testsrc2=size=320x240:rate=25:duration=2' "$@"
-}
-iview_motion_sample -c:v mjpeg "$media/motion.mov"
-iview_motion_sample -c:v mpeg4 -vtag DIVX "$media/motion.avi"
-iview_motion_sample -c:v mpeg4 "$media/motion.mp4"
-iview_motion_sample -c:v mpeg4 -f ipod "$media/motion.m4v"
-iview_motion_sample -c:v mpeg1video "$media/motion.mpg"
-iview_motion_sample -c:v mpeg2video -f vob "$media/motion.vob"
-iview_motion_sample -c:v wmv2 "$media/motion.wmv"
-iview_motion_sample -vf scale=176:144 -c:v h263 "$media/motion.3gp"
-iview_motion_sample -vf scale=176:144 -c:v h263 "$media/motion.3g2"
-iview_motion_sample -vf scale=720:576 -c:v dvvideo -pix_fmt yuv420p "$media/motion.dv"
-iview_motion_sample -c:v flv -f swf "$media/motion.swf"
-ffmpeg -v error -n -ss 1 -i "$media/motion.mov" -frames:v 1 "$work/reference/one-second.png"
-```
-
-If a writer is missing, check `magick -list format` for write support,
-`ffmpeg -encoders` and `ffmpeg -muxers`. Keep a note of failed conversions
-and skip that case. A renamed file cannot stand in for a different encoding.
-See [ImageMagick formats](https://imagemagick.org/formats/),
-[FFmpeg test sources](https://ffmpeg.org/ffmpeg-filters.html) and
-[container options](https://ffmpeg.org/ffmpeg-formats.html).
+1. Keep a clean snapshot and attach a copy of the starter ZIP. Extract the
+   files to a short path such as `C:\IVTEST`. Keep the catalogue separate.
+2. Complete the [catalogue checks](#save-a-test-catalogue-in-iview) before
+   installing more applications. Record the results in `cases.tsv`.
+3. Add one authoring suite at a time. Start with native DOC, XLS and PPT,
+   then try older FreeHand, CorelDRAW, Adobe and QuarkXPress versions.
+   Compare saved previews with the synthetic controls. Use a Mac environment
+   for Finder types, resource forks and classic Mac-only applications.
 
 ## Make native and specialist files
 
@@ -225,13 +183,15 @@ pp. 12–13 and 39–43, for custom types, importing and preview options.
 
 ## Check and hand off a case
 
-Back in the original Terminal session, check dimensions, frame counts,
-codecs and hashes. Repeat for each file as appropriate.
+Paste the `work=target/iview-…` line printed by the generator into the
+shell at the repo root. For the full macOS set, check dimensions, frame
+counts, codecs and hashes. For subsets, choose files in the set.
 
 ```sh
+media="$work/originals"
+(cd "$work" && shasum -a 256 -c SHA256SUMS)
 magick identify "$media/card.pict" "$media/card.pcd" "$media/flip.gif"
 ffprobe -v error -show_entries stream=codec_name,width,height,duration "$media/motion.mov"
-shasum -a 256 "$media/card.pict" "$work/reference/pict-roundtrip.png"
 ```
 
 For a fresh iCatalog comparison, scan only the original files.
@@ -243,7 +203,7 @@ task cli:run -- previews "$work/test.icatalog" generate
 task cli:run -- list "$work/test.icatalog"
 ```
 
-On macOS with ImageMagick 7.1.2-31 and FFmpeg 9.0.2 the starter blocks
+On macOS with ImageMagick 7.1.2-31 and FFmpeg 9.0.2 the full generator
 produced 47 entries including one RTFD package. iCatalog imported nine and
 generated nine previews. It skipped 37 unsupported files and one EPS without
 a usable preview. This is a baseline for the current readers. Results can

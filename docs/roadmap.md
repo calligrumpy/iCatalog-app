@@ -10,6 +10,11 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
 
 ## 2. Done
 
+- **Synthetic iView samples (D250)** — [Generate selected files and a ZIP](iview-samples.md#generate-synthetic-samples)
+  with references, checksums and an observation sheet. On macOS the full set
+  produced 47 entries and the portable subset 42. Nine full-set entries
+  imported into iCatalog and all nine produced previews.
+
 - **On-demand RAW samples (D249)** — [Selective download and offline tests](media-corpus.md#on-demand-camera-raw-samples)
   cover 12 CC0 files. HTTPS downloads were verified for all 12 on macOS.
   Eleven yielded JPEGs and the Canon D60 CRW has a pinned rejection.
@@ -218,6 +223,9 @@ these remaining tasks.
 - Legacy compatibility covers [all iView media families](iview-formats.md),
   including custom types. Track preservation of offline entries and saved
   thumbnails separately from reading, viewing and playing the originals.
+  Testing the generated inputs in iView, saving mixed catalogues, verifying
+  the generator on other hosts and [trying a Windows VM](iview-samples.md#try-a-windows-vm)
+  remain open.
 - Media: sidecar XMP, video and broader D105 coverage/fixtures. Remaining creative-document families are listed below.
 - RAW samples (D249): investigate the Canon D60 CRW rejection and 160 × 120
   EOS R CR3 output. More cameras, rotated originals, sensor conversion and

@@ -7,8 +7,9 @@ workspace tests; `task ci` does not download or require the real sample corpus.
 The small, already licensed legacy oracle corpus under `ivc-file-research/samples/`
 remains in iCatalog (D9).
 
-For legacy formats, follow [Making iView MediaPro samples](iview-samples.md)
-to prepare originals, reference images and small test catalogues.
+For synthetic files run `task samples:generate`. The [iView sample guide](iview-samples.md)
+covers selecting formats, transferring the ZIP and making small test
+catalogues. Keep generated files out of the sample repositories.
 
 ## On-demand camera RAW samples
 

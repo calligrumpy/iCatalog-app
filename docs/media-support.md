@@ -16,6 +16,11 @@ does not guarantee a usable image. The scan results report skipped files.
 Grid thumbnails are JPEGs up to 256 pixels on the long edge. **Generate Previews**
 creates JPEGs up to 1,920 pixels for offline viewing. A smaller saved image
 stays at its original size. These operations leave the original files untouched.
+[Contact sheets](development.md#export-a-contact-sheet-d254) reuse verified
+stored previews and grid images. Export applies outstanding EXIF orientation
+to older thumbnails and re-encodes pixels as JPEG for the PDF. It fits each
+image without cropping and targets 300 dpi along the longer cell dimension,
+limited by the available pixels.
 The general input limit is 512 MiB. Some formats have
 [lower limits](#dependency-and-resource-policy).
 

@@ -93,6 +93,11 @@ tasks:
     cmds:
       - cargo run -q -p icatalog-cli -- {{.CLI_ARGS}}
 
+  cli:contact-sheet:
+    desc: Export matching assets to a new PDF (e.g. -- photos.icatalog --output sheet.pdf)
+    cmds:
+      - cargo run -q -p icatalog-cli -- contact-sheet {{.CLI_ARGS}}
+
   cli:clone:
     desc: Clone a server catalogue into a new local file (e.g. -- local.sqlite --url http://nas:8080)
     cmds:

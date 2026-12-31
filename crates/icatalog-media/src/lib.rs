@@ -4,6 +4,8 @@
 mod cdr;
 pub mod clip;
 mod color;
+mod contact_sheet;
+pub use contact_sheet::{ContactSheetLayout, ContactSheetPdf};
 mod craft_documents;
 mod extensions;
 mod freehand;

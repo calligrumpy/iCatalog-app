@@ -2901,3 +2901,23 @@ independent of later changes to either source (D80).
 Keep deduplication based on original bytes. This adds no writeback, file
 move operation, dependency, schema migration or sync protocol change.
 See [XMP sidecars](media-support.md#xmp-sidecars).
+
+## D254. Export contact sheets from the applied view
+
+Use one read-only engine command for CLI and desktop. Include every matching
+asset across browser pages, in catalogue order. Preserve the applied search,
+folder or device scope and manual or Smart Collection union. Individual asset
+selection stays outside the export scope.
+
+Offer paper size, orientation, rows and columns at export. Default to A4
+portrait with four columns and five rows. Use page numbers and filename
+captions. Embed the bundled JetBrains Mono font so the CLI also works
+without system fonts. Keep image proportions and position when offline.
+Prefer verified stored previews, fall back to grid thumbnails and retain
+a labelled cell if neither image is usable. Never fetch, generate or
+open original media during export.
+
+Require a new PDF destination and refuse paths reserved for missing originals.
+Block publication during pending file operations. Keep cancelled or partial
+output out of the final path. No schema or sync protocol change.
+See [contact sheet export](development.md#export-a-contact-sheet-d254).

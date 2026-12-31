@@ -67,6 +67,21 @@ Container packaging (D60) reuses those static binaries and validates their ELF b
 
 Smart Collection Format alternatives (D109) retain the bounded text column and existing command/sync representation. A catalogue-owned SQLite scalar function matches tokens and extension aliases; preview, membership, counts and filtered queries share that predicate. The engine formats the list summary; the desktop only transports the input. No schema migration or dependency is needed.
 
+[Contact sheets](development.md#export-a-contact-sheet-d254) (D254) use one
+read-only `contact-sheet` engine command. The desktop worker verifies the
+opened file identity. Its `view-json` carries the unpaged `AssetQuery`, the
+displayed generation and Collection UIDs in filter order. The command
+rechecks these in the same SQLite transaction that counts and streams
+matching IDs, names and source hashes. CLI filters use the same catalogue
+predicates. The engine reads verified local previews and bounded thumbnails.
+The media crate fits oriented pixels, re-encodes JPEGs and writes PDF pages
+incrementally with a shared embedded font. The engine flushes a temporary
+file in the destination directory and publishes it without replacement.
+Cancellation and failures before publication discard the temporary file.
+Inside a mounted source, standalone and server exports hold the file-operation
+lock through staging and publication so a concurrent move cannot reserve the
+same path. The database connection remains read-only.
+
 Smart Collection previews (D37) dispatch the read-only `collection preview-smart` action from a separate desktop worker after a 200 ms typing pause. The CLI opens the file read-only for this action, so previewing a compatible older catalogue leaves pending migrations untouched. The engine validates the draft and produces its count and readable grouped AND/OR summary. The catalogue counts against the shared saved-membership SQL predicate. The shell holds draft/worker state and discards stale responses. No temporary collection is created. D117 extends the shared model and schema for grouped rules.
 
 Preview generation and storage conversion prune blobs no longer referenced by

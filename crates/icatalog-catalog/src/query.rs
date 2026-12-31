@@ -7,7 +7,8 @@ use rusqlite::types::Value;
 use crate::{asset_from_row, Asset, Catalog, Result};
 
 /// Filters for [`Catalog::query_assets`]. All set fields are ANDed together.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AssetQuery {
     /// Case-insensitive substring matched against `name` OR `path`.
     pub text_like: Option<String>,
@@ -245,6 +246,34 @@ impl Catalog {
             labels,
             total,
         })
+    }
+
+    /// Visit matches in browser order without collecting paths or raw metadata.
+    /// The caller can read stored images on the same snapshot, one row at a time.
+    pub fn visit_asset_names<E: From<crate::CatalogError>>(
+        &self,
+        q: &AssetQuery,
+        mut visit: impl FnMut(i64, &str, Option<&str>) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
+        let (sql, args) = asset_select(q, "id, name, content_hash")?;
+        let mut stmt = self
+            .connection()
+            .prepare(&sql)
+            .map_err(crate::CatalogError::from)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(args), |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .map_err(crate::CatalogError::from)?;
+        for row in rows {
+            let (id, name, hash) = row.map_err(crate::CatalogError::from)?;
+            visit(id, &name, hash.as_deref())?;
+        }
+        Ok(())
     }
 
     /// List assets matching all set filters, ordered by id.

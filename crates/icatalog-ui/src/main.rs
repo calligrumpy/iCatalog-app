@@ -6,6 +6,7 @@
 mod appearance;
 mod applications;
 mod category;
+mod contact_sheet;
 mod dates;
 mod dialog;
 mod dock_ui;
@@ -353,6 +354,7 @@ struct NativeMenu {
     new: muda::MenuItem,
     open: muda::MenuItem,
     close: muda::MenuItem,
+    contact_sheet: muda::MenuItem,
     import: muda::MenuItem,
     update: muda::MenuItem,
     generate_previews: muda::MenuItem,
@@ -439,6 +441,7 @@ struct App {
     thumbnail_loader: thumbnail_loader::Loader,
     preview: preview::Viewer,
     preview_removal: Option<preview_removal::Confirmation>,
+    contact_sheet: Option<contact_sheet::Dialog>,
     original_open: Option<std::sync::mpsc::Receiver<OriginalResult>>,
     pending_original_app: Option<(OriginalAsset, PathBuf)>,
     annotation: Option<Annotation>,
@@ -823,6 +826,12 @@ fn install_native_menu(
             false,
             Some(Accelerator::new(Modifiers::META, Code::KeyW)),
         );
+        let contact_sheet = MenuItem::with_id(
+            contact_sheet::MENU_ID,
+            contact_sheet::LABEL,
+            false,
+            None::<Accelerator>,
+        );
         let import = MenuItem::with_id("catalogue.import", "Import…", true, None::<Accelerator>);
         let update = MenuItem::with_id("catalogue.update", "Update", true, None::<Accelerator>);
         let last_scan = MenuItem::with_id(
@@ -868,7 +877,15 @@ fn install_native_menu(
                 &quit,
             ])
             .ok()?;
-        file_menu.append_items(&[&new, &open, &close]).ok()?;
+        file_menu
+            .append_items(&[
+                &new,
+                &open,
+                &close,
+                &PredefinedMenuItem::separator(),
+                &contact_sheet,
+            ])
+            .ok()?;
         catalogue_menu
             .append_items(&[
                 &import,
@@ -919,6 +936,7 @@ fn install_native_menu(
             new,
             open,
             close,
+            contact_sheet,
             import,
             update,
             generate_previews,
@@ -1043,6 +1061,7 @@ impl App {
             thumbnail_loader: thumbnail_loader::Loader::new(),
             preview: preview::Viewer::default(),
             preview_removal: None,
+            contact_sheet: None,
             original_open: None,
             pending_original_app: None,
             annotation: None,
@@ -1511,6 +1530,7 @@ impl App {
         if self.worker.is_some()
             || self.preview.is_fetching()
             || self.preview_removal.is_some()
+            || self.contact_sheet.is_some()
             || self.pickers.pending()
             || self.source_dialog.is_some()
             || self.folder_dialog.is_some()
@@ -1654,6 +1674,7 @@ impl App {
             && self.create_collection.is_none()
             && self.delete_collection.is_none()
             && self.preview_removal.is_none()
+            && self.contact_sheet.is_none()
             && self.source_dialog.is_none()
             && self.folder_dialog.is_none()
             && !self.preview.is_open()
@@ -1666,6 +1687,7 @@ impl App {
             && self.create_collection.is_none()
             && self.delete_collection.is_none()
             && self.preview_removal.is_none()
+            && self.contact_sheet.is_none()
             && self.source_dialog.is_none()
             && self.folder_dialog.is_none()
             && self.sync_dialog.is_none()
@@ -2075,6 +2097,7 @@ impl App {
     fn set_menu_enabled(&self, enabled: bool) {
         let enabled = enabled
             && self.preview_removal.is_none()
+            && self.contact_sheet.is_none()
             && !self.pickers.pending()
             && self.settings_dialog.is_none()
             && self.source_dialog.is_none()
@@ -2090,6 +2113,8 @@ impl App {
             menu.close.set_enabled(
                 enabled && self.can_close_catalogue() && self.catalogue_error.is_none(),
             );
+            menu.contact_sheet
+                .set_enabled(enabled && self.can_export_contact_sheet());
             menu.import
                 .set_enabled(enabled && !self.replica && self.can_edit_catalogue());
             menu.update
@@ -2169,6 +2194,7 @@ impl App {
             || self.create_collection.is_some()
             || self.delete_collection.is_some()
             || self.preview_removal.is_some()
+            || self.contact_sheet.is_some()
             || self.source_dialog.is_some()
             || self.folder_dialog.is_some()
             || self.sync_dialog.is_some()
@@ -2274,6 +2300,11 @@ impl App {
         let Some(result) = worker.poll() else {
             return;
         };
+        if worker.exporting_contact_sheet {
+            self.worker = None;
+            self.finish_contact_sheet(result);
+            return;
+        }
         let annotation_edit = worker.annotation_edit;
         let removing_previews = worker.removing_previews;
         self.edit_generations = worker.edit_generations();
@@ -4542,6 +4573,7 @@ impl eframe::App for App {
             if self.pickers.pending()
                 || self.worker.is_some()
                 || self.preview_removal.is_some()
+                || self.contact_sheet.is_some()
                 || self.settings_dialog.is_some()
                 || self.create_collection.is_some()
                 || self.source_dialog.is_some()
@@ -4559,6 +4591,7 @@ impl eframe::App for App {
                     self.pickers.ask(&ctx, pickers::Intent::Open)
                 }
                 "file.close" => self.request_close_catalogue(),
+                contact_sheet::MENU_ID => self.request_contact_sheet(),
                 "catalogue.import" if !self.replica && self.can_edit_catalogue() => {
                     self.pickers.ask(&ctx, pickers::Intent::Import);
                 }
@@ -4611,6 +4644,20 @@ impl eframe::App for App {
                         {
                             ui.close();
                             self.request_close_catalogue();
+                        }
+                        ui.separator();
+                        if ui
+                            .add_enabled(
+                                self.can_export_contact_sheet(),
+                                egui::Button::new(contact_sheet::LABEL),
+                            )
+                            .on_hover_text(
+                                "Save a PDF of all results across every page of the current view.",
+                            )
+                            .clicked()
+                        {
+                            ui.close();
+                            self.request_contact_sheet();
                         }
                         ui.separator();
                         if ui
@@ -4856,7 +4903,9 @@ impl eframe::App for App {
                     if !self.preview.is_open() && progress.show(ui) {
                         self.cancel_preview_generation();
                     }
-                } else if let Some(progress) = self.scan_progress {
+                } else if let Some(progress) =
+                    self.scan_progress.filter(|_| self.contact_sheet.is_none())
+                {
                     let phase = match progress.phase {
                         icatalog_engine::ScanPhase::Discovering => "Finding files",
                         icatalog_engine::ScanPhase::Processing => "Processing files",
@@ -4934,8 +4983,14 @@ impl eframe::App for App {
         self.conflict_modal(&ctx);
         self.show_preview(&ctx);
         self.preview_removal_modal(&ctx);
+        self.contact_sheet_modal(&ctx);
         self.show_scan_result(&ctx);
         self.sync_check_consent(&ctx);
+        #[cfg(target_os = "macos")]
+        if let Some(menu) = &self.menu {
+            menu.contact_sheet
+                .set_enabled(self.can_export_contact_sheet());
+        }
         if self.pickers.pending() {
             self.set_menu_enabled(false);
         }

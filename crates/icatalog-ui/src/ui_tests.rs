@@ -1,5 +1,7 @@
 //! Interaction and image tests drive the real eframe App through AccessKit.
 use super::*;
+#[path = "contact_sheet_tests.rs"]
+mod contact_sheet_tests;
 #[path = "date_tests.rs"]
 mod date_tests;
 #[path = "dialog_tests.rs"]

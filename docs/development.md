@@ -101,6 +101,7 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
 - `task test:catalog`, `task test:media`, `task test:engine`, `task test:sync` and `task ui:test`: focused crate tests. Sync and UI tests need localhost listener access.
 - `task test:scale`: opt-in 10,000-image workflow and 10,000-asset HTTP sync round trip; prints timings and needs localhost listener permission. Uses generated media in temporary directories; run separately from the normal gate.
 - `task cli:run -- <args>`: run the `icatalog` CLI, e.g. `task cli:run -- init my.sqlite` or `task cli:run -- collection my.sqlite list`.
+- `task cli:contact-sheet -- photos.icatalog --output proof.pdf --collection 3` exports a [PDF contact sheet](#export-a-contact-sheet-d254).
 - `task cli:clone -- local.sqlite --url http://nas:8080`: initialise a new local replica from the server.
 - `task cli:previews -- <catalogue> status|generate|remove|external|embed`: generate, remove and manage previews. Use `generate --assets 1,2` for a selection.
 - `task media:ptg-preview -- input.ptg new-output.png [export.png]`: extract a saved PTG canvas PNG to a new file and optionally compare an export; [format evidence](ptg-format.md).
@@ -345,6 +346,7 @@ The global flag protects originals while allowing catalogue edits.
 | `open` | `icatalog open photos.sqlite` | Validate an existing catalogue and print a summary; a missing file is an error |
 | `check-updates` | `icatalog check-updates` | Check published GitHub releases on request without a catalogue (D142); report release status with a releases link, or an error. No installation. |
 | `import` | `icatalog import photos.sqlite --path ~/Pictures --kind removable` | Build a source and folder tree from a directory of [supported media](media-support.md) (D21). Source kinds are `local`, `optical`, `removable` and `network`. Omit the kind to retain an existing one or default to local. `--recursive` accepts `true`/`1`/`yes` or `false`/`0`/`no` (default true). Other values fail before import (D79). Legacy catalogue import remains planned. |
+| `contact-sheet` | `icatalog contact-sheet photos.icatalog --query beach --output proof.pdf` | [Export all matching assets to a new PDF](#export-a-contact-sheet-d254) |
 | `list` / `find` | `icatalog find photos.sqlite beach` | Browse and search; name/path substring matching handles Unicode case variants such as `CAFÉ`/`café` (D83) |
 | `update` | `icatalog update photos.sqlite` | Rescan folders containing catalogued files (D14). Add `--path /path/to/photos` for a recursive scan including new folders. An absent source root is reported `offline` and never marked missing (D21). A path is marked missing only after a `NotFound` probe; access errors are counted and preserve its prior state (D77). Unreadable files are counted/skipped; a catalogue write failure aborts and rolls back the rescan. A decodable replacement is required before its asset and thumbnail advance. Update checks XMP companions even for unchanged originals and preserves user edits (D80/D253). |
 | `refresh` | `icatalog refresh photos.icatalog --id 3` | Check one original and its XMP companion and update stored metadata and the grid thumbnail as needed (D144/D253). |
@@ -363,6 +365,55 @@ The global flag protects originals while allowing catalogue edits.
 | `status` | `icatalog status photos.sqlite` | Catalogue counts, generation and schema version. Use `sync-check` for sync state. |
 
 Each subcommand is a thin wrapper over a command: the engine registry (including `collection`) or the sync registry in `icatalog-sync` (`check-updates`, `clone`, `sync`, `sync-check`, `sync-resolve`, `serve`); the shell merges both (D18/D99/D142). `check-updates` uses an in-memory context and takes no catalogue argument.
+
+### Export a contact sheet (D254)
+
+In Grid or List, apply your search with Enter or Search. Choose **File →
+Export Contact Sheet…** to see the result count, grid and page count.
+The sheet includes every page of the current view in asset ID order.
+It respects folder, device and Collection filters. Multiple Collections
+combine without duplicates. Highlighting individual assets has no effect.
+
+Choose a paper size, orientation, columns and rows, then **Save PDF…**.
+Choose a new filename. You can cancel while the worker runs. If the
+catalogue changed during setup, close the dialog, refresh the results
+and start again. Empty views disable export.
+
+```sh
+icatalog contact-sheet photos.icatalog --query beach --rating 4 --output beach.pdf
+icatalog contact-sheet photos.icatalog --collection 3 --paper Letter --orientation landscape --columns 4 --rows 3 --output proofs.pdf
+```
+
+Use `icatalog collection photos.icatalog list` to look up a manual or Smart Collection
+ID. Combine `--collection` with any of `--query` (name or path), `--keyword`,
+`--rating` (minimum 0–5) and `--label` (exact category 0–10). Omitting
+filters exports the entire catalogue. The desktop passes its applied filters
+and reviewed identities together through `--view-json`.
+
+| Setting | Choices | Default |
+|---|---|---|
+| `--paper` | A3, A4, A5, Letter, Legal | A4 |
+| `--orientation` | portrait, landscape | portrait |
+| `--columns` | 1–6 | 4 |
+| `--rows` | 1–8 | 5 |
+
+Each numbered page fits images without cropping. The filename appears below
+each image. Long names shorten in the middle. Characters outside JetBrains
+Mono's coverage print as `?`. PDF readers that support ActualText can recover
+the full caption for names up to 4,096 bytes.
+
+Export works offline and with **Protect originals** enabled. It uses a
+verified saved preview, then the grid thumbnail, then an **Unavailable**
+placeholder. The completion message counts all three. To improve print
+quality, generate or fetch previews separately before exporting.
+
+Use a new UTF-8 `.pdf` path outside any reserved original locations.
+Existing files stay intact. Finish pending file operations first.
+For standalone and server catalogues, saving inside an imported source
+requires the file-operation lock beside the catalogue. Save elsewhere if
+the catalogue directory is read-only or the catalogue is a link. No PDF
+is saved for an empty result, cancellation or a limit error. Narrow the
+results if a sheet would exceed 100,000 assets or reach 2 GiB.
 
 ### Manage imported sources
 
@@ -621,7 +672,7 @@ With a catalogue open, the native macOS and in-app menus use the same groups (D1
 
 | Menu | Actions |
 |---|---|
-| File | New…, Open…, Close. The in-app menu also includes Settings… |
+| File | New…, Open…, Close, [Export Contact Sheet…](#export-a-contact-sheet-d254). The in-app menu also includes Settings… |
 | Catalogue | Import… picks a folder. Update rescans folders containing catalogued files without recursing. Last scan result reopens the summary. Preview generation and removal apply to the entire catalogue. |
 | Server | Connect to Server… creates a local replica. Sync… works with the open catalogue. |
 | View | Panels, Reset Layout |
@@ -955,9 +1006,9 @@ Headless date checks cover British/American/German date order and clocks, time-z
 - `task ui:test`: headless interaction tests against the real eframe App using `egui_kittest` 0.37. Included in `task ci` through the workspace test suite. Exercises folder selection, search/Enter/clear, grid selection, rating/category/keyword edits and reopened database state, disabled controls during a blocked write, failed-edit recovery, collection modal submission/cancellation/input blocking/error retry, membership/filtering/reopen and failed-write recovery, drag/drop and context-menu targeting/cancellation/busy/error behaviour, collection Shift ranges and Ctrl/⌘ toggles with combined search in grid/list, and scrolling through 10,000 assets with bounded thumbnail caching.
 - `task ui:visual`: GPU-backed screenshot comparisons for grid, selected details, list, an 800×600 narrow window and populated collections, the New Collection modal, a collection context menu, an active drop target and multiple selected collections. Baselines live in `crates/icatalog-ui/tests/snapshots/`. Theme (dark), fonts (embedded Inter/JetBrains Mono with egui fallbacks), scale (1), operating-system conventions and fixtures are fixed, with additional List baselines for light theme and 2× Retina rendering (D33). No native window is needed, but a graphics adapter or software Vulkan renderer is required. These tests are opt-in locally; the PR workflow runs them with Mesa on Linux.
 - `task ui:visual:update`: deliberately regenerates baselines. Inspect every changed PNG before committing; do not use update mode to make CI green. Missing/different baselines fail normal comparisons and produce `.new.png`/`.diff.png` evidence. Generated comparison/backup images are gitignored. Initial baselines were inspected on macOS. Earlier Linux CI evidence for `catalogue-narrow` and `catalogue-collection-counts` showed thumbnail rounding of at most 2/255, so those snapshots use weighted squared YIQ tolerance 1.0 on Linux (D24). The [2026-11-11 hosted failure](https://github.com/calligrumpy/iCatalog-app/actions/runs/43104237092) exposed six more snapshots with only isolated thumbnail/glyph differences of at most 2/255 per channel. D96 gives three of them Linux tolerance 1.0 and the other three 3.0, as measured from the uploaded `.new.png` and `.diff.png` artifacts. D121 extends Linux tolerance 3.0 to List metadata/narrow/light, sync-conflict and light preview after the same measured two-channel-level rounding in run 46077916213. D129 applies Linux-only 1.0 to twelve additional affected snapshots and 3.0 to List retina, based on the same maximum two-channel-level differences in hosted run 46971395371. D227 sets Linux tolerances for the unavailable preview (dark 3.0, light 1.5) and dark preview removal dialog (1.0) using [run 51571037366](https://github.com/calligrumpy/iCatalog-app/actions/runs/51571037366). Other snapshots/platforms retain 0.6 and no failing pixels are allowed. D96 did not replace baselines; D112 deliberately updates them for the reviewed dockable layout. [Hosted validation passed](https://github.com/calligrumpy/iCatalog-app/actions/runs/43106450737).
-- `task ui:smoke`: opt-in native macOS test. Copies the actual binary into a temporary app bundle with a unique executable name and bundle identifier, so System Events cannot confuse it with an already running iCatalog. It uses generated BMPs and a temporary catalogue, checks that the application menu is named **iCatalog**, invokes Catalogue → Update, verifies the new asset in SQLite, generates previews for both assets, cancels the removal confirmation, opens/cancels Import's native folder picker with Escape, and exits using Command-Q. The catalogue is reopened to verify persistence. The Rust driver guards its PID target, waits for foreground/menu readiness, opens each menu before choosing its actions, and retries Escape until the picker dismisses (including its opening animation). It polls observable state with deadlines and terminates only its own child processes on failure. Diagnostics: `target/ui-smoke/native-stderr.log` and `target/ui-smoke/native-automation.log`; automation timeouts include the last completed stage.
+- `task ui:smoke`: opt-in native macOS test. Copies the actual binary into a temporary app bundle with a unique executable name and bundle identifier, so System Events cannot confuse it with an already running iCatalog. It uses generated BMPs and a temporary catalogue, checks that the application menu is named **iCatalog**, opens and dismisses File → Export Contact Sheet…, invokes Catalogue → Update, verifies the new asset in SQLite, generates previews for both assets, cancels the removal confirmation, opens/cancels Import's native folder picker with Escape, and exits using Command-Q. The catalogue is reopened to verify persistence. The Rust driver guards its PID target, waits for foreground/menu readiness, opens each menu before choosing its actions, and retries Escape until the picker dismisses (including its opening animation). It polls observable state with deadlines and terminates only its own child processes on failure. Diagnostics: `target/ui-smoke/native-stderr.log` and `target/ui-smoke/native-automation.log`; automation timeouts include the last completed stage.
 
-Native prerequisites: a logged-in graphical macOS session; Accessibility permission for the runner/terminal app under System Settings → Privacy & Security → Accessibility, and permission to control System Events under Automation when prompted. Missing permission fails with the OS diagnostic rather than skipping. The test brings its temporary window to the front, so run it on an idle/dedicated desktop. It does not test choosing a directory through the picker, every platform's dialogs, or closing during an active import.
+Native prerequisites: a logged-in graphical macOS session; Accessibility permission for the runner/terminal app under System Settings → Privacy & Security → Accessibility, and permission to control System Events under Automation when prompted. Missing permission fails with the OS diagnostic rather than skipping. The test brings its temporary window to the front, so run it on an idle/dedicated desktop. It does not test saving through the native PDF picker, choosing a directory through the picker, every platform's dialogs, or closing during an active import.
 
 `.github/workflows/ui.yml` runs the full gate on Windows x64, macOS ARM64 and Linux x64 on PRs, manual runs and normal release builds. Linux also runs screenshot comparisons, uploading image differences on failure. The Windows gate covers the sync hard-link and archive regressions through `task ci` and checks the ZIP file-association helper in a PowerShell step. The Windows and macOS full gates passed in [hosted run 49129955386](https://github.com/calligrumpy/iCatalog-app/actions/runs/49129955386) on 2026-12-13. `.github/workflows/ui-native.yml` is manually dispatched on a dedicated self-hosted Mac labelled `ui` with Rust/Task installed and desktop permissions pre-authorized; its hosted execution remains unverified. The self-hosted job is not triggered automatically for untrusted PR code.
 

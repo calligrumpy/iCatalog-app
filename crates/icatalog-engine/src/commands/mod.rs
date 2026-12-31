@@ -1,4 +1,5 @@
 mod collection;
+pub(crate) mod contact_sheet;
 mod edit;
 mod find;
 mod folders;
@@ -28,6 +29,7 @@ pub(crate) static ALL: &[&dyn Command] = &[
     &original::Original,
     &list::List,
     &find::Find,
+    &contact_sheet::ContactSheet,
     &status::Status,
     &import::Import,
     &update::Update,

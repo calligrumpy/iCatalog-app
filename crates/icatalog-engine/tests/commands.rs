@@ -53,6 +53,7 @@ fn ids() {
             "original",
             "list",
             "find",
+            "contact-sheet",
             "status",
             "import",
             "update",

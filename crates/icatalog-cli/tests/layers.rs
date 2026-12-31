@@ -26,6 +26,7 @@ const GUI: &[&str] = &[
     "craft-window",
 ];
 const MEDIA: &[&str] = &[
+    "ttf-parser",
     "resvg",
     "craft-cdr",
     "craft-svg",

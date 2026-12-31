@@ -283,6 +283,7 @@ fn native_menu_dialog_update_and_quit() {
         end repeat
         if not (exists window 1) then error "No {APP_NAME} window"
         if not (exists menu item "Open…" of menu "File" of menu bar item "File" of menu bar 1) then error "No File → Open menu"
+        if not (exists menu item "Export Contact Sheet…" of menu "File" of menu bar item "File" of menu bar 1) then error "No File → Export Contact Sheet menu"
         if exists menu item "Update" of menu "File" of menu bar item "File" of menu bar 1 then error "Update still in File"
         if exists menu item "Sync…" of menu "File" of menu bar item "File" of menu bar 1 then error "Sync still in File"
         if not (exists menu item "Last scan result" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1) then error "No Catalogue → Last scan result menu"
@@ -323,6 +324,19 @@ fn native_menu_dialog_update_and_quit() {
             delay 0.05
         end repeat
         if not (enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1) then error "Settings did not close"
+
+        click menu item "Export Contact Sheet…" of menu "File" of menu bar item "File" of menu bar 1
+        repeat 200 times
+            if not (enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1) then exit repeat
+            delay 0.05
+        end repeat
+        if enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1 then error "Contact sheet setup did not open"
+        key code 53
+        repeat 200 times
+            if enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1 then exit repeat
+            delay 0.05
+        end repeat
+        if not (enabled of menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1) then error "Contact sheet setup did not close"
 
         click menu bar item "Catalogue" of menu bar 1
         click menu item "Update" of menu "Catalogue" of menu bar item "Catalogue" of menu bar 1

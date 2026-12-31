@@ -1104,3 +1104,128 @@ fn cli_reviews_and_accepts_server_asset_and_collection_deletion() {
     assert!(canonical.catalog().all_collections().unwrap().is_empty());
     assert!(!run(&["list", name]).contains("Photo.jpg"));
 }
+
+#[test]
+fn contact_sheet_exports_filtered_manual_and_live_smart_members_without_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("print.icatalog");
+    let db = path.to_str().unwrap();
+    let pdf = dir.path().join("proof.pdf");
+    let file = pdf.to_str().unwrap();
+    let export = |options: &[&str]| {
+        let mut args = vec!["--read-only-media", "contact-sheet", db, "--output", file];
+        args.extend_from_slice(options);
+        icatalog(&args)
+    };
+    assert!(!export(&[]).status.success());
+    assert!(!path.exists());
+    assert!(icatalog(&["init", db]).status.success());
+    assert!(!export(&[]).status.success());
+    let ctx = icatalog_engine::Context::open_existing(db).unwrap();
+    let cat = ctx.catalog();
+    cat.connection()
+        .execute_batch(
+            "INSERT INTO asset(id,uid,name,path,format) VALUES
+        (1,'a','Café.jpg','/a.jpg','JPEG'), (2,'b','b.jpg','/Café/b.jpg','JPEG'),
+        (3,'c','other.png','/c.png','PNG'),(4,'d','d.jpg','/d.jpg','JPEG');",
+        )
+        .unwrap();
+    let id = cat.insert_collection("Manual").unwrap();
+    for asset in [1, 3, 4] {
+        cat.add_to_collection(id, asset).unwrap();
+    }
+    drop(ctx);
+    assert!(icatalog(&[
+        "collection",
+        db,
+        "create-smart",
+        "--name",
+        "JPEGs",
+        "--format",
+        "JPEG"
+    ])
+    .status
+    .success());
+    assert!(icatalog(&[
+        "edit",
+        db,
+        "--id",
+        "1",
+        "--rating",
+        "4",
+        "--label",
+        "2",
+        "--keyword",
+        "proof"
+    ])
+    .status
+    .success());
+    let before = std::fs::read(&path).unwrap();
+    for (opts, count) in [
+        (
+            vec!["--collection", "1", "--query", "CAFÉ"],
+            "1 asset on 1 page",
+        ),
+        (
+            vec!["--collection", "2", "--query", "CAFÉ"],
+            "2 assets on 1 page",
+        ),
+        (
+            vec![
+                "--collection",
+                "2",
+                "--rating",
+                "4",
+                "--keyword",
+                "proof",
+                "--label",
+                "2",
+            ],
+            "1 asset on 1 page",
+        ),
+        (
+            vec![
+                "--collection",
+                "2",
+                "--paper",
+                "Letter",
+                "--orientation",
+                "landscape",
+                "--columns",
+                "2",
+                "--rows",
+                "1",
+            ],
+            "3 assets on 2 pages",
+        ),
+        (vec![], "4 assets on 1 page"),
+    ] {
+        let result = export(&opts);
+        assert!(result.status.success(), "{}", s(&result.stderr));
+        assert!(s(&result.stdout).contains(count), "{}", s(&result.stdout));
+        let data = std::fs::read(&pdf).unwrap();
+        assert!(data.starts_with(b"%PDF-") && data.ends_with(b"%%EOF\n"));
+        assert!(!export(&[]).status.success());
+        assert_eq!(std::fs::read(&pdf).unwrap(), data);
+        std::fs::remove_file(&pdf).unwrap();
+    }
+    for opts in [
+        ["--collection", "999"],
+        ["--query", "absent"],
+        ["--paper", "A0"],
+        ["--orientation", "top"],
+        ["--columns", "0"],
+        ["--columns", "7"],
+        ["--rows", "9"],
+        ["--rows", "-1"],
+        ["--rating", "6"],
+        ["--label", "11"],
+        ["--view-json", "{}"],
+        ["--assets", "1"],
+    ] {
+        let result = export(&opts);
+        assert!(!result.status.success(), "{opts:?}");
+        assert!(!pdf.exists());
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}

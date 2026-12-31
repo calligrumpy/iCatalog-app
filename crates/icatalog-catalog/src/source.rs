@@ -188,6 +188,24 @@ impl Catalog {
             .query_row(params![path, id], |row| row.get(0))?)
     }
 
+    /// Prefilter recorded paths by a lower-case ASCII suffix. The displayed
+    /// asset name can differ from the actual filename.
+    pub fn asset_paths_with_suffix_after(
+        &self,
+        suffix: &str,
+        after: Option<i64>,
+    ) -> Result<Vec<(i64, String)>> {
+        let mut statement = self.conn.prepare_cached(
+            "SELECT id, path FROM asset
+             WHERE lower(substr(path,-length(?1)))=?1
+               AND id >= coalesce(?2, -9223372036854775808) AND id IS NOT ?2
+             ORDER BY id LIMIT 256",
+        )?;
+        let rows =
+            statement.query_map(params![suffix, after], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Walk path aliases with the same imported basename in bounded pages.
     pub fn asset_paths_named_after(
         &self,

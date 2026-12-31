@@ -7,6 +7,7 @@ pub(super) enum Intent {
     Import,
     Open,
     New,
+    ContactSheet,
     Destination,
     SyncClientFolder,
     SyncToken,
@@ -60,6 +61,10 @@ impl Pickers {
             Intent::SyncClientFolder | Intent::SettingsClientFolder => FileDialog::folder()
                 .title("Choose the client folder containing sync.token and ca.pem"),
             Intent::SourceRoot => FileDialog::folder().title("Choose the source folder"),
+            Intent::ContactSheet => FileDialog::save()
+                .title("Save contact sheet as a new PDF")
+                .filter("PDF document", &["pdf"])
+                .file_name("Contact Sheet.pdf"),
             Intent::Open => {
                 FileDialog::open().filter(format!("{APP_NAME} catalogue"), &["icatalog", "sqlite"])
             }
@@ -153,6 +158,7 @@ impl App {
                     };
                     match intent {
                         Intent::Open => self.open_selected_catalogue(path, false, false),
+                        Intent::ContactSheet => self.export_contact_sheet(path),
                         Intent::New => {
                             let mut path = path;
                             if path.extension().is_none() {
@@ -251,6 +257,11 @@ impl App {
                 Answer::Unavailable(error) => {
                     let message = format!("Cannot show file dialog: {error}");
                     match intent {
+                        Intent::ContactSheet => {
+                            if let Some(dialog) = &mut self.contact_sheet {
+                                dialog.error = Some(message.clone());
+                            }
+                        }
                         Intent::Destination
                         | Intent::SyncClientFolder
                         | Intent::SyncToken

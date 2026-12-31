@@ -67,15 +67,7 @@ impl Catalog {
         name: &str,
         after: Option<i64>,
     ) -> Result<Vec<(i64, String)>> {
-        let mut statement = self.conn.prepare_cached(
-            "SELECT id, path FROM asset
-             WHERE lower(substr(path,-68))=?1
-               AND id >= coalesce(?2, -9223372036854775808) AND id IS NOT ?2
-             ORDER BY id LIMIT 256",
-        )?;
-        let rows =
-            statement.query_map(params![name, after], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        self.asset_paths_with_suffix_after(name, after)
     }
 
     pub fn preview(&self, asset_id: i64) -> Result<Option<Preview>> {

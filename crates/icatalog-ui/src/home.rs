@@ -129,6 +129,7 @@ impl Home {
             menu.new.set_enabled(enabled);
             menu.open.set_enabled(enabled);
             menu.close.set_enabled(false);
+            menu.contact_sheet.set_enabled(false);
             menu.import.set_enabled(false);
             menu.update.set_enabled(false);
             menu.generate_previews.set_enabled(false);

@@ -472,6 +472,7 @@ impl App {
         }
         if self.worker.is_some()
             || self.preview_removal.is_some()
+            || self.contact_sheet.is_some()
             || self.settings_dialog.is_some()
             || self.create_collection.is_some()
             || self.source_dialog.is_some()

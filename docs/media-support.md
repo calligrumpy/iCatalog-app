@@ -82,7 +82,10 @@ The [optional camera samples](media-corpus.md#on-demand-camera-raw-samples)
 include a Canon EOS D60 CRW with a 2,048 × 1,360 saved JPEG and a Canon EOS R
 CR3 with three JPEGs. iCatalog uses the 6,720 × 4,480 JPEG in that CR3.
 Both produce offline previews with a 1,920-pixel long edge (D251).
-The checks cover individual files.
+The Samsung SM-S901E DNG rotates clockwise for display. The Canon EOS 60D
+and Sigma fp DNGs exercise sensor conversion without a saved JPEG (D252).
+The OM-1 ORF supplies 5,220 × 3,912 original dimensions from its `IIRO`
+directory, independent of the saved preview. The checks cover individual files.
 
 The manufacturer names follow common [RAW file associations](https://github.com/exiftool/exiftool/blob/master/lib/Image/ExifTool.pm).
 Several camera makers use DNG.
@@ -292,7 +295,8 @@ camera libraries and browser builds remain unqualified.
 
 Run **Update** on the machine with access to originals. Generator 4 renews
 HEIC and AVIF thumbnails and metadata from earlier builds, including missed
-EXIF fields (D233), and CRW and CR3 thumbnails and metadata (D251).
+EXIF fields (D233), CRW and CR3 thumbnails and metadata (D251), and ORF
+entries that may be missing original dimensions (D252).
 Run **Generate Previews** to replace older stored previews.
 Other formats stay on generator 3. Older thumbnails are
 rebuilt even when file size, time and content hash are unchanged.

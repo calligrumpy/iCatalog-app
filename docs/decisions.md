@@ -2861,3 +2861,22 @@ and keep marker walks inside their records or boxes (D204).
 Use generator 4 for CRW and CR3 so Update and Generate Previews can renew
 existing entries even when the source hash is unchanged. Keep the existing
 schema and `raw_preview` source. See [the sample results](media-corpus.md#coverage-and-adding-cases).
+
+## D252. Check RAW rotation, sensor conversion and original dimensions
+
+Use the raw.pixls.us checksum and individual CC0 record to identify each
+[sample](media-corpus.md#coverage-and-adding-cases) across mirrors. Check
+original dimensions separately from oriented grid and preview sizes.
+Pin the expected image source so a saved JPEG cannot silently replace a
+sensor conversion test. Compare corner brightness on the three new DNGs
+and use synthetic asymmetric pixels to verify both rotation directions.
+
+Read full-resolution dimensions from the OM-1's little-endian `IIRO`
+directory with the bounded TIFF walker. Keep preview selection unchanged.
+Use generator 4 for ORF so Update fills missing dimensions even for an
+unchanged original.
+
+Count metadata failures at the reader that supports the format (D93).
+For the recognised ORF and RW2 signatures, accept a successful Craft
+metadata read after a complete bounded directory walk. For RAF, check the
+saved JPEG's EXIF. A failed read at that step still counts as an error.

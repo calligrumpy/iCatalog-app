@@ -15,10 +15,11 @@ App-side crates that exist today: `icatalog-catalog`, `icatalog-media`, `icatalo
   produced 47 entries and the portable subset 42. Nine full-set entries
   imported into iCatalog and all nine produced previews.
 
-- **On-demand RAW samples (D249, D251)** — [Selective download and offline tests](media-corpus.md#on-demand-camera-raw-samples)
-  cover 12 CC0 files. All 12 downloaded over HTTPS and yielded JPEGs on
-  macOS. The Canon EOS D60 CRW and EOS R CR3 now both produce previews
-  with a 1,920-pixel long edge.
+- **On-demand RAW samples (D249, D251, D252)** — [Selective download and offline tests](media-corpus.md#on-demand-camera-raw-samples)
+  cover 15 CC0 files on macOS. Thirteen use saved JPEGs, including a
+  portrait Samsung DNG. Two DNGs exercise sensor conversion. The Canon
+  EOS D60 CRW and EOS R CR3 both produce previews with a 1,920-pixel long
+  edge. The OM-1 ORF now reports its original dimensions.
 
 - **Desktop app icon (D234–D236)** — Home shows the SVG beside the iCatalog heading
   in the right pane. The same artwork supplies the window icon, macOS app,
@@ -228,8 +229,9 @@ these remaining tasks.
   the generator on other hosts and [testing UTM guest automation](iview-samples.md#plan-utm-automation)
   remain open.
 - Media: sidecar XMP, video and broader D105 coverage/fixtures. Remaining creative-document families are listed below.
-- RAW samples (D249, D251): more cameras, rotated originals, sensor conversion
-  tests and a live raw.pixls.us rsync check remain open.
+- RAW samples (D249, D251, D252): broader camera coverage, camera-recorded
+  orientation 8, rotated originals without usable previews, colour accuracy and a live
+  raw.pixls.us rsync check remain open.
 - Validation: representative media-library benchmarks, native Windows/Linux GUI interaction and self-hosted native workflow execution. D121 native build/package qualification is complete.
 - Distribution: container registry publication, macOS Developer ID signing/notarization and Windows publisher signing.
 - Sync: automatic background sync; automatic GUI preview fetching and external preview garbage collection; share-file mode vs a mandatory service. D125 completes replica-originated Collection deletion.

@@ -23,30 +23,36 @@ task raw:fetch -- cr2
 task test:raw
 task raw:fetch -- canon
 task test:raw -- canon
+task raw:fetch -- dng
+task test:raw -- dng
 task raw:clean -- crw
 ```
 
 Selectors are case-insensitive. Use a brand prefix from the filename
 (`canon`, `sony`, `om`), an extension without a dot, a filename with or
-without its extension, or `all`. Fetch requires one selector. The initial
-12 files total 301,474,278 bytes. `task raw:fetch -- all` selects only those
+without its extension, or `all`. Fetch requires one selector. The
+15 files total 347,106,945 bytes. `task raw:fetch -- all` selects only those
 pins. A missing format such as X3F reports an error before any download.
 
 - **List** shows presence and expected byte counts. Fetch and test check
   size and SHA-256 on every use. A cache hit needs no sample server.
-- **Fetch** uses `curl` over HTTPS for individual
-  [RevelRAW v1 assets](https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1).
-  The [source table](https://github.com/tellodaniel/revelraw-sample-raw-files/blob/main/README.md)
-  identifies the raw.pixls.us IDs and CC0 dedication. We omitted the two
-  files flagged for GPS and use the replacement Z6III file. Only verified
-  bytes enter the cache under the pinned filename. If a cached file fails
+- **Fetch** uses `curl` over HTTPS for individual files. The first 12 come from
+  [RevelRAW v1](https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1).
+  We omitted the two files flagged for GPS and use the replacement Z6III file.
+  The Samsung, Canon and Sigma DNGs use a fixed revision of
+  [Sdcb.LibRaw.TestData](https://github.com/sdcb/Sdcb.LibRaw.TestData/tree/3126723f0f79aa9dd7333fe0a46503d36ada78cf/files).
+  All 15 SHA-256 digests match individual CC0 records in the
+  [archived raw.pixls.us index](https://github.com/pch/rawmakase-dataset/blob/2b2f830e69ad684d0e377c6a15f445bd6895f105/index/repository-2026-10-26.json).
+  Check the per-file licence even when a mirror describes a collection as CC0.
+  Only verified bytes enter the cache under the pinned filename. If a cached file fails
   verification, inspect it, move it aside or clean that entry, then refetch.
 - **Test** uses the release build of the media adapter. With no selector it
   tests all cached pins and fails on an empty cache. An explicit selector
   requires every match to be present. For example, `task test:raw -- all`
-  requires all 12. It never fetches photos. Cargo still needs its normal
+  requires all 15. It never fetches photos. Cargo still needs its normal
   build dependencies. Both grid and preview JPEGs are decoded and checked
-  against expected dimensions, camera model, orientation and preview source.
+  against expected dimensions, original dimensions, camera model, orientation,
+  applied rotation flag and preview source. Metadata errors fail the test.
   A known rejection must match the exact decode error at both sizes.
   A changed result, including unexpected success, requires review.
 - **Clean** removes selected regular files by manifest name, including bad
@@ -70,16 +76,34 @@ To check the rsync workflow with a temporary synthetic archive, run
 ### Coverage and adding cases
 
 The [manifest](../crates/icatalog-media/examples/raw_corpus/manifest.toml)
-records twelve embedded-preview cases. All twelve report orientation 1.
+records 13 embedded-preview and two sensor conversion cases. The three
+DNGs below also check mean RGB values in the four corners at both output
+sizes. Each patch spans a quarter of the width and height. A tolerance of
+five levels allows small JPEG differences.
+
+| Camera and archive ID | Path | Original | Grid | Stored preview |
+|---|---|---|---|---|
+| Samsung SM-S901E #7783 | Embedded JPEG, orientation 6 | 4,000 × 3,000 | 192 × 256 | 1,440 × 1,920 |
+| Canon EOS 60D #2671 | Sensor, lossless compressed | 960 × 540 | 256 × 144 | 960 × 540 |
+| Sigma fp #7280 | Sensor, 8-bit | 1,936 × 1,090 | 256 × 144 | 1,920 × 1,080 |
+
+The last two files have no usable saved JPEG. Both are unchanged camera
+samples. Synthetic tests exercise orientations 6 and 8 with and without
+a saved JPEG. A macOS check also applied explicit rotations to both sensor
+samples and compared pixels with the unrotated render at both sizes.
+Files with camera-recorded orientation 8, sensor files with camera-recorded
+rotation and colour accuracy remain unverified.
+
+The macOS CLI imported these three files along with the OM-1 ORF, X-T4 RAF
+and G9 RW2 without errors. All six previews reopened offline. A second
+generation pass reused all six.
+
 The two [Canon fixes](media-support.md#camera-raw) have these pinned results.
 
 | Sample | Embedded JPEG used | Grid | Stored preview |
 |---|---|---|---|
 | Canon EOS D60 CRW | 2,048 × 1,360 | 256 × 170 | 1,920 × 1,275 |
 | Canon EOS R CR3 | 6,720 × 4,480 | 256 × 171 | 1,920 × 1,280 |
-
-These cases do not qualify rotated photos, sensor conversion,
-colour accuracy or every camera sharing an extension.
 
 For a new pin, verify public-domain provenance, review metadata, record the
 archive ID, mirror filename, byte count and SHA-256, then check the observed

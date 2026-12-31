@@ -25,6 +25,7 @@ pub struct Sample {
     pub file: String,
     camera: String,
     pixls_id: u32,
+    pub sdcb_file: Option<String>,
     pub bytes: u64,
     pub sha256: String,
     expected: Expected,
@@ -33,15 +34,61 @@ pub struct Sample {
 #[derive(Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Expected {
-    Preview {
-        model: Option<String>,
-        orientation: Option<i64>,
-        grid: [u32; 2],
-        preview: [u32; 2],
-    },
-    Rejected {
-        rejected: String,
-    },
+    Preview(Preview),
+    Rejected { rejected: String },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Preview {
+    model: Option<String>,
+    orientation: Option<i64>,
+    original: Option<[i64; 2]>,
+    grid: [u32; 2],
+    preview: [u32; 2],
+    #[serde(default)]
+    sensor: bool,
+    corners: Option<[u8; 4]>,
+}
+
+impl Preview {
+    fn source(&self) -> &'static str {
+        if self.sensor {
+            "rendered"
+        } else {
+            "raw_preview"
+        }
+    }
+}
+
+// Compare mean RGB in four corner patches, in reading order. Both sizes
+// must preserve the same landmarks, allowing a small JPEG tolerance.
+fn check_corners(pixels: icatalog_media::DecodedImage, expected: [u8; 4]) -> Result<()> {
+    let (w, h) = (pixels.width, pixels.height);
+    let image = image::RgbaImage::from_raw(w, h, pixels.rgba).ok_or("invalid decoded pixels")?;
+    let (dx, dy) = (w / 4, h / 4);
+    if dx == 0 || dy == 0 {
+        return Err("rendition too small for corner checks".into());
+    }
+    for ((x, y), target) in [(0, 0), (w - dx, 0), (0, h - dy), (w - dx, h - dy)]
+        .into_iter()
+        .zip(expected)
+    {
+        let mut sum = 0u64;
+        for j in y..y + dy {
+            for i in x..x + dx {
+                let [r, g, b, _] = image.get_pixel_checked(i, j).ok_or("missing pixel")?.0;
+                sum += u64::from(r) + u64::from(g) + u64::from(b);
+            }
+        }
+        let mean = sum / (3 * u64::from(dx) * u64::from(dy));
+        if mean.abs_diff(u64::from(target)) > 5 {
+            return Err(
+                format!("corner at ({x},{y}) averaged {mean}, expected {target} ±5").into(),
+            );
+        }
+    }
+    Ok(())
 }
 
 impl Sample {
@@ -75,60 +122,62 @@ impl Sample {
     fn test(&self, data: &[u8]) -> Result<()> {
         let ext = self.format().to_ascii_lowercase();
         for edge in [GRID_LONG_EDGE, 1920] {
-            let (image, model, orientation, size) =
-                match (&self.expected, prepare_media(data, &ext, edge)) {
-                    (
-                        Expected::Rejected { rejected },
-                        Err(icatalog_media::MediaError::Decode(reason)),
-                    ) if rejected == &reason => continue,
-                    (Expected::Rejected { .. }, Ok(_)) => {
-                        return Err("unexpected decode success, review the pinned rejection".into())
-                    }
-                    (_, Err(error)) => return Err(error.into()),
-                    (
-                        Expected::Preview {
-                            model,
-                            orientation,
-                            grid,
-                            preview,
-                        },
-                        Ok(image),
-                    ) => (
-                        image,
-                        model,
-                        orientation,
-                        if edge == GRID_LONG_EDGE {
-                            grid
-                        } else {
-                            preview
-                        },
-                    ),
-                };
+            let (image, expected) = match (&self.expected, prepare_media(data, &ext, edge)) {
+                (
+                    Expected::Rejected { rejected },
+                    Err(icatalog_media::MediaError::Decode(reason)),
+                ) if rejected == &reason => continue,
+                (Expected::Rejected { .. }, Ok(_)) => {
+                    return Err("unexpected decode success, review the pinned rejection".into())
+                }
+                (_, Err(error)) => return Err(error.into()),
+                (Expected::Preview(expected), Ok(image)) => (image, expected),
+            };
+            let size = if edge == GRID_LONG_EDGE {
+                expected.grid
+            } else {
+                expected.preview
+            };
             let thumb = &image.thumbnail;
+            if image.metadata_errors != 0 {
+                return Err(format!("{} metadata errors at {edge}", image.metadata_errors).into());
+            }
             let pixels = decode_preview_rgba(&thumb.bytes)?;
             if image.format != ext
-                || image.source != "raw_preview"
+                || image.source != expected.source()
+                || (image.width, image.height) != expected.original.map(|[w, h]| (w, h)).unzip()
                 || pixels.width.max(pixels.height) > edge
-                || [pixels.width, pixels.height] != *size
-                || image.exif.model != *model
-                || image.exif.orientation != *orientation
+                || [pixels.width, pixels.height] != size
+                || image.exif.model != expected.model
+                || image.exif.orientation != expected.orientation
+                || thumb.orientation_applied != matches!(expected.orientation, Some(1..=8))
                 || (i64::from(pixels.width), i64::from(pixels.height))
                     != (thumb.width, thumb.height)
             {
                 return Err(format!(
-                    "unexpected {edge} result: {} {} {}x{}, model {:?}, orientation {:?}",
+                    "unexpected {edge} result: {} {} {}x{}, original {:?}x{:?}, model {:?}, orientation {:?}, applied {}",
                     image.format,
                     image.source,
                     pixels.width,
                     pixels.height,
-                    image.exif.model,
-                    image.exif.orientation
+                    image.width, image.height, image.exif.model,
+                    image.exif.orientation, thumb.orientation_applied
                 )
                 .into());
+            }
+            if let Some(corners) = expected.corners {
+                check_corners(pixels, corners)?;
             }
         }
         Ok(())
     }
+}
+
+fn safe_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
 }
 
 fn select(text: &str, selector: &str) -> Result<Vec<Sample>> {
@@ -140,11 +189,8 @@ fn select(text: &str, selector: &str) -> Result<Vec<Sample>> {
     let mut ids = HashSet::new();
     let mut hashes = HashSet::new();
     for s in &manifest.sample {
-        if !s.file.starts_with(|c: char| c.is_ascii_alphabetic())
-            || !s
-                .file
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        if !safe_name(&s.file)
+            || s.sdcb_file.as_ref().is_some_and(|f| !safe_name(f))
             || !is_raw_extension(s.format())
             || s.camera.trim().is_empty()
             || !(1..=512 * 1024 * 1024).contains(&s.bytes)
@@ -263,11 +309,14 @@ pub fn run(
                     case.test(&data)
                         .map_err(|e| format!("{}: {e}", case.file))?;
                     match case.expected {
-                        Expected::Preview { grid, preview, .. } => {
+                        Expected::Preview(expected) => {
                             decoded += 1;
+                            let [gw, gh] = expected.grid;
+                            let [pw, ph] = expected.preview;
                             println!(
-                                "{}: PASS grid {}×{}, preview {}×{}",
-                                case.file, grid[0], grid[1], preview[0], preview[1]
+                                "{}: PASS {} grid {gw}×{gh}, preview {pw}×{ph}",
+                                case.file,
+                                expected.source()
                             );
                         }
                         Expected::Rejected { rejected: reason } => {

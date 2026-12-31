@@ -119,7 +119,12 @@ A root `Taskfile.yml` ([go-task](https://taskfile.dev)) wraps the common command
   `task raw:clean -- canon` manage the separate [on-demand RAW cache](media-corpus.md#on-demand-camera-raw-samples).
   Only fetch downloads photos. It uses curl by default or rsync with
   `task raw:fetch -- --rsync canon`. Use `task test:raw -- all` to require
-  every pin. Normal CI exercises the workflow with synthetic inputs.
+  every pin. Use `task raw:fetch -- dng` and `task test:raw -- dng` for
+  portrait orientation and sensor conversion. Normal CI uses synthetic
+  inputs. Run `cargo test -p icatalog-engine --test orientation` to check
+  both rotation directions through import, offline viewing and cache reuse.
+  Run **Update** with the originals connected to backfill missing OM-1
+  dimensions in existing catalogues (D252).
 - `task ui:run` opens the iCatalog Home screen. Pass an existing catalogue with `task ui:run -- photos.icatalog` to open it directly. Cargo shows build, lock-wait and launch messages in the terminal. `task ui:visual` and `task ui:smoke` run optional visual and native checks (see below).
 - `task ui:watch` accepts the same arguments as `ui:run` and restarts the app when you save Rust sources in the UI or its application dependencies, Cargo manifests, the lockfile, catalogue SQL, shared fonts in `assets/fonts/` or the [desktop SVG](#updating-the-desktop-icon-d234). The first run builds Watchexec under `target/ui-watch` and needs access to crates.io. Press Ctrl+C in the terminal to stop watching.
   - To reopen the same test catalogue on every restart, use `task ui:watch -- --read-only-media "Demo set.icatalog"`. The flag protects original media. Catalogue edits are still possible.

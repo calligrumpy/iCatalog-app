@@ -358,8 +358,9 @@ D46 desktop sync uses the same v7 replica baseline and L3 commands without a mig
 
 ### Generator invalidation (D105, D233, D251)
 
-`thumbnail.generator_version` is 4 for assets with format `heic`, `avif`, `crw` or `cr3`
-and 3 otherwise. Update checks this value before reusing a thumbnail.
+`thumbnail.generator_version` is 4 for assets with format `heic`, `avif`, `crw`,
+`cr3` or `orf` (D252) and 3 otherwise. Update checks this value before
+reusing a thumbnail.
 Stored preview generation uses the same version and records `metadata_raw` scheme
 `preview_generator`, key `jpeg`, seq 0, UTF-8 value
 `<generator-version>:<preview-hash>`. It complements the unchanged source hash

@@ -49,7 +49,15 @@ expected = {{grid = [8,4], preview = [8,4]}}
 fn selectors_filter_before_any_transfer() {
     let dir = tempfile::tempdir().unwrap();
     let cache = dir.path().join("samples");
-    for selector in ["canon", "CR2", "Canon-EOS-D60", "Sony-a7III.ARW", "all"] {
+    for selector in [
+        "canon",
+        "CR2",
+        "Canon-EOS-D60",
+        "Sony-a7III.ARW",
+        "dng",
+        "Sigma",
+        "all",
+    ] {
         run(
             &cache,
             MANIFEST,
@@ -103,7 +111,13 @@ fn verifies_before_publication_and_on_reuse_then_cleans_only_selected_files() {
     }
     run(cache, &manifest, &args("fetch all"), offline).unwrap();
     run(cache, &manifest, &args("test"), offline).unwrap();
+    let corners = manifest.replace("grid =", "corners = [90,90,90,90], grid =");
+    run(cache, &corners, &args("test"), offline).unwrap();
     for wrong in [
+        corners.replace("90,90,90,90", "90,90,90,60"),
+        manifest.replace("grid =", "sensor = true, grid ="),
+        manifest.replace("grid =", "original = [8,4], grid ="),
+        manifest.replace("grid =", "orientation = 6, grid ="),
         manifest.replace("[8,4]", "[4,8]"),
         manifest.replace("grid = [8,4], preview = [8,4]", "rejected = \"unexpected\""),
     ] {
@@ -130,6 +144,8 @@ fn manifest_and_rsync_paths_are_constrained() {
         manifest.replace("CC0-1.0", "unknown"),
         manifest.replace("Test-card", "../Test-card"),
         manifest.replace("Test-card", "C:\\card"),
+        manifest.replace("pixls_id", "sdcb_file = \"../other.dng\"\npixls_id"),
+        manifest.replace("pixls_id", "sdcb_file = \"file?query\"\npixls_id"),
         manifest.replace("sha256 = \"", "sha256 = \"x"),
     ] {
         assert!(run(dir.path(), &invalid, &args("fetch all"), offline).is_err());

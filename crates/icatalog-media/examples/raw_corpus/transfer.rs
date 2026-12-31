@@ -8,6 +8,7 @@ use std::{
 
 const MIRROR: &str =
     "https://github.com/tellodaniel/revelraw-sample-raw-files/releases/download/v1";
+const SDCB: &str = "https://raw.githubusercontent.com/sdcb/Sdcb.LibRaw.TestData/3126723f0f79aa9dd7333fe0a46503d36ada78cf/files";
 const INDEX_LIMIT: u64 = 8 * 1024 * 1024;
 
 pub struct Source<'a> {
@@ -26,6 +27,10 @@ impl<'a> Source<'a> {
     pub fn fetch(&mut self, sample: &Sample, dir: &Path, rsync: bool) -> Result<PathBuf> {
         if !rsync {
             let dest = dir.join("download");
+            let url = match &sample.sdcb_file {
+                Some(file) => format!("{SDCB}/{file}"),
+                None => format!("{MIRROR}/{}", sample.file),
+            };
             let status = Command::new("curl")
                 .args([
                     "-q",
@@ -44,7 +49,7 @@ impl<'a> Source<'a> {
                     "--output",
                 ])
                 .arg(&dest)
-                .arg(format!("{MIRROR}/{}", sample.file))
+                .arg(url)
                 .status()
                 .map_err(|e| format!("cannot start curl: {e}"))?;
             if !status.success() {

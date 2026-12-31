@@ -433,7 +433,7 @@ payload and decodes only the preview through the existing 1,920-pixel,
 64 MiB JPEG reader. No IPTC annotations are imported.
 
 Update checks the thumbnail generator version for the detected format
-(4 for HEIC, AVIF, CRW and CR3, 3 otherwise). For
+(4 for HEIC, AVIF, CRW, CR3 and ORF, 3 otherwise). For
 stored previews, Generate checks the generator marker, recorded source hash,
 preview checksum and JPEG header dimensions. It can reuse a preview without
 decoding its pixels. See [preview cache checks](media-support.md#preview-cache-checks)

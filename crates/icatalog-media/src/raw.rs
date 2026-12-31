@@ -13,7 +13,7 @@ const MAX_ENTRIES: usize = 4096;
 const MAX_CANDIDATES: usize = 64;
 const MAX_BOX_DEPTH: usize = 4;
 const MAX_BOXES: usize = 4096;
-const RAF_MAGIC: &[u8; 16] = b"FUJIFILMCCD-RAW ";
+pub(crate) const RAF_MAGIC: &[u8; 16] = b"FUJIFILMCCD-RAW ";
 
 fn err(msg: &str) -> MediaError {
     MediaError::Decode(msg.to_owned())
@@ -327,9 +327,12 @@ fn tiff_candidates(bytes: &[u8], out: &mut Vec<(usize, usize)>) {
 /// NewSubfileType bit 0 is clear, i.e. not a reduced-resolution preview).
 /// Returns None when it cannot be determined (e.g. CR3/RAF, or tags absent).
 pub fn raw_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    match sniff(bytes)? {
-        Kind::Crw => return crw::dimensions(bytes),
-        Kind::Tiff => {}
+    match sniff(bytes) {
+        Some(Kind::Crw) => return crw::dimensions(bytes),
+        Some(Kind::Tiff) => {}
+        // OM-1 uses a TIFF directory with an ORF signature. Use its
+        // dimensions independently of the saved JPEG and sensor decoder.
+        None if bytes.starts_with(b"IIRO") => {}
         _ => return None,
     }
     let t = Tiff {
@@ -685,6 +688,23 @@ mod tests {
         f.extend_from_slice(&[0u8; 10]);
         assert!(is_raw(&f));
         assert_eq!(raw_preview(&f).unwrap(), j);
+        assert_eq!(
+            crate::prepare_media(&f, "raf", 256)
+                .unwrap()
+                .metadata_errors,
+            0
+        );
+
+        // A readable JPEG with a broken EXIF packet still reports the error.
+        let mut bad = RAF_MAGIC.to_vec();
+        bad.extend(b"\xff\xd8\xff\xe1\0\x0bExif\0\0bad");
+        bad.extend(&j[2..]);
+        assert_eq!(
+            crate::prepare_media(&bad, "raf", 256)
+                .unwrap()
+                .metadata_errors,
+            1
+        );
     }
 
     #[test]
@@ -947,6 +967,22 @@ mod tests {
             out.extend_from_slice(&next.to_le_bytes());
         }
         out
+    }
+
+    #[test]
+    fn orf_dimensions_ignore_reduced_images_and_invalid_offsets() {
+        let mut bytes = tiff_ifds(
+            &[
+                vec![(256, 5220), (257, 3912)],
+                vec![(254, 1), (256, 6400), (257, 4800)],
+            ],
+            None,
+        );
+        bytes[..4].copy_from_slice(b"IIRO");
+        assert_eq!(raw_dimensions(&bytes), Some((5220, 3912)));
+        assert_eq!(crate::generator_version(Some("orf")), 4);
+        bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(raw_dimensions(&bytes), None);
     }
 
     #[test]

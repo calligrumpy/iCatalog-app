@@ -1,4 +1,4 @@
-# CC0 raw.pixls.us IDs and unchanged individual assets from
+# CC0 raw.pixls.us IDs and unchanged assets. Default mirror:
 # https://github.com/tellodaniel/revelraw-sample-raw-files/releases/tag/v1
 # See docs/media-corpus.md for provenance and verification.
 license = "CC0-1.0"
@@ -9,7 +9,7 @@ camera = "Canon EOS 5D Mark IV"
 pixls_id = 983
 bytes = 33900585
 sha256 = "02b23f9cc6dc4c99fb39aa4d1f65ac227804d06461ac1bd0f842aa2f3beb8fe4"
-expected = { model = "Canon EOS 5D Mark IV", orientation = 1, grid = [256, 171], preview = [1920, 1280] }
+expected = { model = "Canon EOS 5D Mark IV", orientation = 1, original = [6880, 4544], grid = [256, 171], preview = [1920, 1280] }
 
 [[sample]]
 file = "Canon-EOS-D60.CRW"
@@ -17,7 +17,7 @@ camera = "Canon EOS D60"
 pixls_id = 2010
 bytes = 8591234
 sha256 = "2b98659ecff170af1dfe44f89b493139e75e995b2979686f6ff0847cfb56b97f"
-expected = { model = "Canon EOS D60", orientation = 1, grid = [256, 170], preview = [1920, 1275] }
+expected = { model = "Canon EOS D60", orientation = 1, original = [3072, 2048], grid = [256, 170], preview = [1920, 1275] }
 
 [[sample]]
 file = "Canon-EOS-R.CR3"
@@ -25,7 +25,7 @@ camera = "Canon EOS R"
 pixls_id = 4611
 bytes = 29045112
 sha256 = "cfd118af4477ef37538eb953421572a7a5c80694e59764049223107cc0c9ae83"
-expected = { model = "Canon EOS R", orientation = 1, grid = [256, 171], preview = [1920, 1280] }
+expected = { model = "Canon EOS R", orientation = 1, original = [6888, 4546], grid = [256, 171], preview = [1920, 1280] }
 
 [[sample]]
 file = "Fujifilm-X-T4.RAF"
@@ -33,7 +33,7 @@ camera = "Fujifilm X-T4"
 pixls_id = 3918
 bytes = 26971008
 sha256 = "871836938ffa695f4c41765ddb107c2703ce755f7f3ced7e10f9e04746f1734e"
-expected = { model = "X-T4", orientation = 1, grid = [256, 171], preview = [1920, 1280] }
+expected = { model = "X-T4", orientation = 1, original = [6384, 4182], grid = [256, 171], preview = [1920, 1280] }
 
 [[sample]]
 file = "Nikon-Coolpix-P1000.NRW"
@@ -41,7 +41,7 @@ camera = "Nikon COOLPIX P1000"
 pixls_id = 3381
 bytes = 26472704
 sha256 = "1d9470ee083f914e51aa0be782161b432f27f87dbef551a59ec435f5dbc289dd"
-expected = { model = "COOLPIX P1000", orientation = 1, grid = [256, 192], preview = [1920, 1440] }
+expected = { model = "COOLPIX P1000", orientation = 1, original = [4624, 3470], grid = [256, 192], preview = [1920, 1440] }
 
 [[sample]]
 file = "Nikon-Z6III.NEF"
@@ -49,7 +49,7 @@ camera = "Nikon Z6III"
 pixls_id = 7819
 bytes = 32956558
 sha256 = "17180e80555c149c5954a8a2f09459ede593b49731f1941f7094be105f3520e2"
-expected = { model = "NIKON Z6_3", orientation = 1, grid = [256, 171], preview = [1920, 1280] }
+expected = { model = "NIKON Z6_3", orientation = 1, original = [6064, 4040], grid = [256, 171], preview = [1920, 1280] }
 
 [[sample]]
 file = "OM-System-OM-1.ORF"
@@ -57,7 +57,7 @@ camera = "OM System OM-1"
 pixls_id = 5283
 bytes = 21820729
 sha256 = "bf2eef6becc0851e48231617c3e2eac27a2cdb44c75b93035c561d837952c18b"
-expected = { model = "OM-1", orientation = 1, grid = [256, 192], preview = [1920, 1440] }
+expected = { model = "OM-1", orientation = 1, original = [5220, 3912], grid = [256, 192], preview = [1920, 1440] }
 
 [[sample]]
 file = "Panasonic-G9.RW2"
@@ -65,7 +65,7 @@ camera = "Panasonic DC-G9"
 pixls_id = 3219
 bytes = 24272896
 sha256 = "cfb015a89d7af92306328868e6d87ac7974c427612608016821dfb336e8e3faa"
-expected = { model = "DC-G9", orientation = 1, grid = [256, 192], preview = [1920, 1440] }
+expected = { model = "DC-G9", orientation = 1, original = [5264, 3904], grid = [256, 192], preview = [1920, 1440] }
 
 [[sample]]
 file = "Ricoh-GR-III.DNG"
@@ -73,7 +73,7 @@ camera = "Ricoh GR III"
 pixls_id = 3115
 bytes = 33374940
 sha256 = "05513ee72f7cac4165534c9f64995412084f414a033c80c473c79fd94154292e"
-expected = { model = "RICOH GR III", orientation = 1, grid = [256, 171], preview = [1920, 1280] }
+expected = { model = "RICOH GR III", orientation = 1, original = [6112, 4064], grid = [256, 171], preview = [1920, 1280] }
 
 [[sample]]
 file = "Sony-a7III.ARW"
@@ -81,7 +81,7 @@ camera = "Sony ILCE-7M3"
 pixls_id = 2414
 bytes = 25639680
 sha256 = "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f"
-expected = { model = "ILCE-7M3", orientation = 1, grid = [256, 171], preview = [1616, 1080] }
+expected = { model = "ILCE-7M3", orientation = 1, original = [6048, 4024], grid = [256, 171], preview = [1616, 1080] }
 
 [[sample]]
 file = "Sony-DSC-F828.SRF"
@@ -89,7 +89,7 @@ camera = "Sony DSC-F828"
 pixls_id = 1351
 bytes = 17393344
 sha256 = "07739f94bcab0c7e198d418ac65172d0dce04bb84a7683ecffd0bfe4b32f6d79"
-expected = { model = "DSC-F828", orientation = 1, grid = [256, 192], preview = [640, 480] }
+expected = { model = "DSC-F828", orientation = 1, original = [3360, 2460], grid = [256, 192], preview = [640, 480] }
 
 [[sample]]
 file = "Sony-DSC-R1.SR2"
@@ -97,4 +97,32 @@ camera = "Sony DSC-R1"
 pixls_id = 3221
 bytes = 21035488
 sha256 = "921c5f2513dd1671a9089e73fc778fc3573bc4cb70a3a555d0414661d0e62274"
-expected = { model = "DSC-R1", orientation = 1, grid = [256, 170], preview = [640, 424] }
+expected = { model = "DSC-R1", orientation = 1, original = [3984, 2608], grid = [256, 170], preview = [640, 424] }
+
+# Sdcb.LibRaw.TestData at the fixed revision in transfer.rs.
+[[sample]]
+file = "Samsung-SM-S901E.DNG"
+camera = "Samsung SM-S901E"
+pixls_id = 7783
+sdcb_file = "jxl_dng_load_raw_placeholder_20250305_173647.dng"
+bytes = 42970855
+sha256 = "8f0ddc0a672503a840995a6901b16d3650f4c41b8c775e66a553b30222a69864"
+expected = { model = "SM-S901E", orientation = 6, original = [4000, 3000], grid = [192, 256], preview = [1440, 1920], corners = [198, 179, 158, 139] }
+
+[[sample]]
+file = "Canon-EOS-60D.DNG"
+camera = "Canon EOS 60D"
+pixls_id = 2671
+sdcb_file = "lossless_dng_load_raw_M14-1451_000085_cDNG_compressed.dng"
+bytes = 471476
+sha256 = "5d826ccdde8f31569c4f147f97610e423107cba3cbb26edcb89df86055824d97"
+expected = { model = "Canon EOS 60D", orientation = 1, original = [960, 540], grid = [256, 144], preview = [960, 540], sensor = true, corners = [78, 66, 58, 75] }
+
+[[sample]]
+file = "Sigma-fp.DNG"
+camera = "Sigma fp"
+pixls_id = 7280
+sdcb_file = "packed_dng_load_raw_A002_653_20240229_000001_2k_8bit.DNG"
+bytes = 2190336
+sha256 = "80ae0b8fdce3f58286fc194513c6ec0080ab07caca753408b00ca72c90e5ad0c"
+expected = { model = "SIGMA fp", orientation = 1, original = [1936, 1090], grid = [256, 144], preview = [1920, 1080], sensor = true, corners = [69, 100, 89, 104] }

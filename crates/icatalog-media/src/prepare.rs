@@ -348,6 +348,11 @@ fn prepare_raw(bytes: &[u8], long_edge: u32) -> Result<RawPrepared> {
     };
     if let Ok(supplement) = craft_exif(bytes) {
         merge_missing(&mut exif, supplement);
+        // The generic EXIF reader doesn't recognise ORF and RW2 signatures.
+        // Only a complete bounded directory read can clear that failure.
+        if craft_allowed && matches!(bytes.get(..4), Some(b"IIRO" | b"IIU\0")) {
+            errors = 0;
+        }
     }
     if cr3_bounded {
         if let Some(supplement) = cr3
@@ -373,6 +378,10 @@ fn prepare_raw(bytes: &[u8], long_edge: u32) -> Result<RawPrepared> {
         if let Ok(pixels) = crate::decode_image(&preview) {
             if let Ok(supplement) = crate::read_exif(Cursor::new(preview.as_ref())) {
                 merge_missing(&mut exif, supplement);
+                // RAF carries EXIF in the saved JPEG.
+                if bytes.starts_with(crate::raw::RAF_MAGIC) {
+                    errors = 0;
+                }
             }
             if let Some(info) = &info {
                 exif.make = exif.make.or_else(|| info.camera.make.clone());
